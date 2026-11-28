@@ -16,11 +16,11 @@ import { Info } from "lucide-react";
  */
 
 const glgc = [
-	{
-		name: "魔法喵",
-		url: "https://umami.galzy.moe/q/e7AV4Eccd",
-		desc: "价格实惠、最低 9.9￥- 768 GB 流量、中转高速、GPT & 流媒体解锁",
-	},
+	// {
+	// 	name: "魔法喵",
+	// 	url: "https://umami.galzy.moe/q/e7AV4Eccd",
+	// 	desc: "价格实惠、最低 9.9￥- 768 GB 流量、中转高速、GPT & 流媒体解锁",
+	// },
 	{
 		name: "从雨云",
 		url: "https://umami.galzy.moe/q/d4Jso3Ga8",
