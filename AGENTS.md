@@ -223,7 +223,7 @@ export const route = defineRoute("/tags/[tagId]")
 ### 页面渲染（源站全部 SSR + CDN 边缘缓存）
 
 - **源站不缓存**：所有页面（含 `pages/root.tsx`）一律 `config({ mode: "ssr" })`，不接 furin 页面缓存后端（`pageCache`）、不订阅缓存失效频道。每次请求都实时 SSR，数据直连 DB / Meilisearch。
-- **CDN 缓存公开页**：`apps/web/src/lib/cdn-cache.ts` 在 `server.ts` 的 `.wrap()` 里把 furin 的 `no-store` 改写成 `public, max-age=0, s-maxage=<N>, stale-while-revalidate=<N>`（首页 60s、列表 60–120s、详情 300s、contact/tools 3600s）。评论页（`/*/comment`）、后台、用户中心、登录、创建编辑页保持 `no-store`。
+- **CDN 缓存公开页**：`apps/web/src/lib/cdn-cache.ts` 在 `server.ts` 的 `.wrap()` 里把 furin 的 `no-store` 改写成 `public, max-age=0, s-maxage=<N>, stale-while-revalidate=<N>`（首页 60s、列表 60–120s、详情 60s、contact/tools 3600s）。评论页（`/*/comment`）、后台、用户中心、登录、创建编辑页保持 `no-store`。
 - **写后主动清 CDN**：API 写操作成功后，service 层按精确 id 调 `libs/cloudflare-cache.ts` 的语义 helper（`purgeGamePages` / `purgeTagPages` / `purgeAfterSync` …），API 层再用 `libs/cdn-invalidation.ts` 按路由前缀兜底；两者都直接调 Cloudflare `purge_cache`（`CLOUDFLARE_ZONE_ID` / `CLOUDFLARE_API_TOKEN`，origin 用 `SITE_URL` 或 `WEB_HOST`）。列表页的查询串变体无法枚举，靠较短的 s-maxage 自愈。
 - **登录态**：`getServerSession()` 只在**当前请求内**做 single-flight 合并（基于 `request-context` 的 AsyncLocalStorage，随请求结束丢弃），**无跨请求 TTL 缓存**；root 按 `isPersonalizedPath(path)` 决定是否服务端 seed `['auth']`。公开页不读会话，避免 `Set-Cookie` 让 CDN 无法缓存。
 - **统计改为写时增量聚合**：浏览量/下载量不再「每次事件写一行明细 + 读时聚合 + Redis 缓存」，而是写时自增 `galrc_stat_windows`（每对象每周一行），热榜/累计都只做小范围求和，见 `libs/stats.ts` 的 `bumpStatWindows()`。

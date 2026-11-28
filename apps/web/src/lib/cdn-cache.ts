@@ -37,6 +37,16 @@ const rule = (
 	staleWhileRevalidate,
 });
 
+/**
+ * 详情页的 CDN 缓存时长。
+ *
+ * 部署后存在一个「边缘还留着旧文档、源站已经换了新产物」的时间窗：旧 HTML 引用的
+ * 入口 chunk 是内容哈希命名的，新构建不再产出它，拿到旧文档的用户会因入口 404
+ * 而整页没有 JS。详情页是外链最常落地的页面，因此这里取和首页/列表同档的最短
+ * 60s，把窗口压到最小；数据更新仍由 API 的 purge 主动清（见文件头注释）。
+ */
+const DETAIL_S_MAXAGE = 60;
+
 const EXACT_RULES: Readonly<Record<string, CdnCacheRule>> = {
 	"/": rule(60),
 	"/games": rule(60, 120),
@@ -100,20 +110,20 @@ export function cdnCacheRuleFor(pathname: string): CdnCacheRule | null {
 
 	// 标签分类 / 标签详情
 	if (/^\/tags\/category\/[^/]+$/.test(path)) return rule(300);
-	if (/^\/tags\/[^/]+$/.test(path)) return rule(300);
+	if (/^\/tags\/[^/]+$/.test(path)) return rule(DETAIL_S_MAXAGE);
 	// 合集详情
-	if (/^\/collections\/[^/]+$/.test(path)) return rule(300);
+	if (/^\/collections\/[^/]+$/.test(path)) return rule(DETAIL_S_MAXAGE);
 	// 厂商详情
-	if (/^\/producer\/[^/]+$/.test(path)) return rule(300);
+	if (/^\/producer\/[^/]+$/.test(path)) return rule(DETAIL_S_MAXAGE);
 	// 论坛主题详情
 	if (/^\/topics\/[^/]+$/.test(path)) return rule(120);
 	// 游戏详情页签：/[id]、/[id]/walkthrough(/[walkthroughId])、/[id]/relations、
 	// /[id]/translate、/[id]/characters（详情页签的角色名册，公开只读、内容随同步变化）
-	if (/^\/[^/]+$/.test(path)) return rule(300);
+	if (/^\/[^/]+$/.test(path)) return rule(DETAIL_S_MAXAGE);
 	if (
 		/^\/[^/]+\/(walkthrough|relations|translate|characters)(\/.*)?$/.test(path)
 	) {
-		return rule(300);
+		return rule(DETAIL_S_MAXAGE);
 	}
 
 	return null;

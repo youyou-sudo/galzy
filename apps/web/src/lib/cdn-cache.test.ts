@@ -20,16 +20,17 @@ describe("cdnCacheRuleFor", () => {
 	it("caches public pages with the expected s-maxage", () => {
 		expect(cdnCacheRuleFor("/")?.sMaxAge).toBe(60);
 		expect(cdnCacheRuleFor("/games")?.sMaxAge).toBe(60);
-		expect(cdnCacheRuleFor("/v123")?.sMaxAge).toBe(300);
-		expect(cdnCacheRuleFor("/v123/walkthrough")?.sMaxAge).toBe(300);
-		expect(cdnCacheRuleFor("/v123/walkthrough/42")?.sMaxAge).toBe(300);
-		expect(cdnCacheRuleFor("/v123/relations")?.sMaxAge).toBe(300);
-		expect(cdnCacheRuleFor("/v123/translate")?.sMaxAge).toBe(300);
-		expect(cdnCacheRuleFor("/v123/characters")?.sMaxAge).toBe(300);
+		// 详情页压到 60s：部署后「旧文档 + 已删入口 chunk」的窗口要尽量短
+		expect(cdnCacheRuleFor("/v123")?.sMaxAge).toBe(60);
+		expect(cdnCacheRuleFor("/v123/walkthrough")?.sMaxAge).toBe(60);
+		expect(cdnCacheRuleFor("/v123/walkthrough/42")?.sMaxAge).toBe(60);
+		expect(cdnCacheRuleFor("/v123/relations")?.sMaxAge).toBe(60);
+		expect(cdnCacheRuleFor("/v123/translate")?.sMaxAge).toBe(60);
+		expect(cdnCacheRuleFor("/v123/characters")?.sMaxAge).toBe(60);
 		expect(cdnCacheRuleFor("/tags/category/theme")?.sMaxAge).toBe(300);
-		expect(cdnCacheRuleFor("/tags/123")?.sMaxAge).toBe(300);
-		expect(cdnCacheRuleFor("/collections/12")?.sMaxAge).toBe(300);
-		expect(cdnCacheRuleFor("/producer/p1")?.sMaxAge).toBe(300);
+		expect(cdnCacheRuleFor("/tags/123")?.sMaxAge).toBe(60);
+		expect(cdnCacheRuleFor("/collections/12")?.sMaxAge).toBe(60);
+		expect(cdnCacheRuleFor("/producer/p1")?.sMaxAge).toBe(60);
 		expect(cdnCacheRuleFor("/topics/42")?.sMaxAge).toBe(120);
 		expect(cdnCacheRuleFor("/contact")?.sMaxAge).toBe(3600);
 	});
@@ -68,9 +69,9 @@ describe("applyCdnCacheHeaders", () => {
 	it("rewrites no-store to a CDN-cacheable header on public documents", () => {
 		const out = applyCdnCacheHeaders(request("/v123"), htmlResponse());
 		expect(out.headers.get("cache-control")).toBe(
-			"public, max-age=0, s-maxage=300, stale-while-revalidate=300",
+			"public, max-age=0, s-maxage=60, stale-while-revalidate=60",
 		);
-		expect(out.headers.get("cdn-cache-control")).toBe("max-age=300");
+		expect(out.headers.get("cdn-cache-control")).toBe("max-age=60");
 	});
 
 	it("leaves realtime pages on no-store", () => {
