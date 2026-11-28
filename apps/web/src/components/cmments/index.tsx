@@ -17,6 +17,13 @@ import { Avatar, AvatarFallback, AvatarImage } from '../ui/avatar'
 import { Badge } from '../ui/badge'
 import { ReplyEidtInput } from './reply-edit-input'
 import { CommentMarkdown } from './comment-markdown'
+import {
+  commentPrimaryAvatar,
+  commentPrimaryRow,
+  commentReplyAvatar,
+  commentReplyRail,
+  commentThread,
+} from './thread-classes'
 
 /**
  * 评论类型徽标：只用语义色（info / primary / warning）+ 同色淡底，
@@ -89,14 +96,16 @@ const ReplyItem = memo(function ReplyItem({
   if (replies.length === 0) return null
 
   return (
-    // 缩进引导线贴评论最左侧（与父级头像左缘齐平），一级回复在引导线内缩进 10px；
-    // 更深层不再继续加缩进（扁平化），靠「回复@xx」保留上下文，
+    // 引导线落在上级一级评论头像的垂直中轴（x = 头像宽 / 2）上，回复行整体缩进到
+    // 上级正文列（x = 头像宽 + 头像与正文的间距）；两者都由 .comment-thread 上的
+    // 几何变量派生，class 统一来自 ./thread-classes（与论坛帖子详情页共用）。
+    // 更深层不再继续加缩进也不画线（扁平化），靠「回复@xx」保留上下文，
     // 避免 3 层嵌套后正文被挤到半屏宽。
-    <div className={depth === 0 ? "pl-2.5 mt-1 border-l border-border/60" : "mt-1"}>
+    <div className={depth === 0 ? commentReplyRail : 'mt-1'}>
       {replies.map((reply) => (
         <div className="py-1.5 first:pt-0 last:pb-0" key={reply.id}>
           <div className="flex gap-2">
-            <Avatar className="size-6">
+            <Avatar className={commentReplyAvatar}>
               <AvatarImage src={reply.user?.image || ''} alt={reply.user?.name} />
               <AvatarFallback className="text-[10px] text-muted-foreground bg-muted">
                 {reply.user?.name.slice(0, 2).toUpperCase()}
@@ -195,14 +204,14 @@ export function CommentItem({ targetType }: { targetType: string }) {
     )
 
   return (
-    <div className="mt-3 divide-y divide-border/60">
+    <div className={`${commentThread} mt-3 divide-y divide-border/60`}>
       {data?.comments?.map((items: any) => {
         const typeMeta = typeLabelMap[items.type]
         const IconComponent = typeMeta?.icon
         return (
           <div key={items.id} className="py-3 first:pt-0 last:pb-0">
-            <div className="flex gap-2.5">
-              <Avatar className="size-7">
+            <div className={commentPrimaryRow}>
+              <Avatar className={commentPrimaryAvatar}>
                 <AvatarImage
                   src={items.user?.image || ''}
                   alt={items.user?.name}

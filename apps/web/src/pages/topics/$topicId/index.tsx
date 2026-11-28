@@ -6,6 +6,13 @@ import { Link, useNavigate } from "@web/lib/nav";
 import { CommentMarkdown } from "@web/components/cmments/comment-markdown";
 import { CommentThreadSkeleton } from "@web/components/cmments/comment-skeleton";
 import { ReplyEidtInput } from "@web/components/cmments/reply-edit-input";
+import {
+	commentPrimaryAvatar,
+	commentPrimaryRow,
+	commentReplyAvatar,
+	commentReplyRail,
+	commentThread,
+} from "@web/components/cmments/thread-classes";
 import { RichContent } from "@web/components/RichContent";
 import { TopicDetailSkeleton } from "@web/components/topics/topic-detail-skeleton";
 import {
@@ -444,7 +451,7 @@ function TopicComments({
 			)}
 
 			{comments.length > 0 ? (
-				<div className="divide-y divide-border/60">
+				<div className={`${commentThread} divide-y divide-border/60`}>
 					{comments.map((comment: any) => (
 						<CommentCard
 							key={comment.id}
@@ -483,8 +490,8 @@ function CommentCard({
 }) {
 	return (
 		<div className="py-3 first:pt-0 last:pb-0">
-			<div className="flex gap-2.5">
-				<Avatar className="size-7">
+			<div className={commentPrimaryRow}>
+				<Avatar className={commentPrimaryAvatar}>
 					<AvatarImage
 						src={comment.user?.image || ""}
 						alt={comment.user?.name}
@@ -533,21 +540,22 @@ function CommentCard({
 							showTypeSelector={false}
 						/>
 					)}
-
-					{comment.re?.length > 0 && (
-						<div className="mt-1">
-							<ReplyList
-								replies={comment.re}
-								targetType={targetType}
-								targetId={targetId}
-								session={session}
-								readOnly={readOnly}
-								depth={0}
-							/>
-						</div>
-					)}
 				</div>
 			</div>
+
+			{/* 二级回复挂在 flex 行之外（与游戏评论区一致）：容器左缘回到线程左缘，
+			    引导线才能落在上级头像中轴、回复整体缩进到上级正文列。mt-1 由
+			    commentReplyRail 自带，别在外面再包一层间距。 */}
+			{comment.re?.length > 0 && (
+				<ReplyList
+					replies={comment.re}
+					targetType={targetType}
+					targetId={targetId}
+					session={session}
+					readOnly={readOnly}
+					depth={0}
+				/>
+			)}
 		</div>
 	);
 }
@@ -570,11 +578,11 @@ function ReplyList({
 	const sorted = useMemo(() => [...replies].sort(byCreatedAtAsc), [replies]);
 
 	return (
-		<div className={depth === 0 ? "pl-2.5 border-l border-border/60" : ""}>
+		<div className={depth === 0 ? commentReplyRail : ""}>
 			{sorted.map((reply) => (
 				<div className="py-1.5 first:pt-0 last:pb-0" key={reply.id}>
 					<div className="flex gap-2">
-						<Avatar className="size-6">
+						<Avatar className={commentReplyAvatar}>
 							<AvatarImage
 								src={reply.user?.image || ""}
 								alt={reply.user?.name}

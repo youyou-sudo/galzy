@@ -742,3 +742,27 @@ html:active-view-transition .galzy-vt-no-blur {
     animation: none;
   }
 }
+
+/* ── 评论线程几何（components/cmments） ───────────────────────────────
+   一级评论行 = 头像 + 间距 + 正文列。二级回复的引导线要落在上级头像的
+   垂直中轴（x = 头像宽 / 2），回复行整体缩进到上级正文列
+   （x = 头像宽 + 头像与正文的间距），两者都从同一组变量派生。
+
+   尺子用 Tailwind v4 的 --spacing（0.25rem）：size-7 / gap-2.5 / size-6
+   编译成 calc(var(--spacing) * N)，这里写同一套算式，改头像尺寸或行间距
+   时引导线不用单独重算，也不会与组件里的 size-* / gap-* 失同步。
+
+   变量挂在线程根上（.comment-thread），二级回复行及其伪元素按继承取值；
+   游戏详情评论区与论坛帖子详情的评论列表都通过
+   components/cmments/thread-classes.ts 的 commentThread 挂这个类。
+   深层回复已扁平化（不缩进、不画线），不消费这些值。 */
+.comment-thread {
+    --comment-avatar: calc(var(--spacing) * 7); /* size-7  → 1.75rem */
+    --comment-gap: calc(var(--spacing) * 2.5); /* gap-2.5 → 0.625rem */
+    --comment-reply-avatar: calc(var(--spacing) * 6); /* size-6  → 1.5rem */
+    /* 引导线中心：头像左缘 + 半个头像宽。线本身宽 1px，用 -translate-x-1/2
+       让 1px 的盒子跨在中轴上（13.5–14.5px），而不是从 14px 往右长。 */
+    --comment-rail: calc(var(--comment-avatar) / 2);
+    /* 正文列左缘：头像宽 + 头像与正文的间距，与 flex 行内正文起点同源。 */
+    --comment-inset: calc(var(--comment-avatar) + var(--comment-gap));
+}
