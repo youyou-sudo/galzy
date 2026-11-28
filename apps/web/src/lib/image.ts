@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { thumbHashToDataURL } from "thumbhash";
 import { gateCommit } from "./reveal-gate";
+import { createThumbhashWorker } from "./thumbhash-worker";
 
 export const DEFAULT_GAME_IMAGE_RATIO = 9 / 13;
 
@@ -155,10 +156,7 @@ function getWorker(): Worker | null {
 		return worker;
 	}
 	try {
-		const instance = new Worker(
-			new URL("./thumbhash.worker.ts", import.meta.url),
-			{ type: "module" },
-		);
+		const instance = createThumbhashWorker();
 		instance.onmessage = (
 			event: MessageEvent<{ value: string; dataUrl: string | null }>,
 		) => {
