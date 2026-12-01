@@ -10,16 +10,23 @@ import {
 	DropdownMenuTrigger,
 } from "@web/components/ui/dropdown-menu";
 import { cn } from "@web/lib/utils";
-import { ChevronDownIcon, FilterIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, XIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 /**
- * 全站唯一的筛选 chip：一个「筛选图标 + 名称（| 当前值）+ 下拉箭头」的按钮，
- * 展开的菜单里是同一批选项。
+ * 全站唯一的筛选下拉：一枚紧凑的 Select 触发器（当前值 + 箭头），展开后是
+ * 同款圆角菜单，选中项右侧带对勾。
  *
- * 后台列表工具条（DataTableToolbar）、任务筛选条、公开页的排序筛选全部复用这一份，
- * 不要再各自拼 Button/Select：外观只有这一套 —— 未生效时虚线描边，生效后实线 +
- * 常规文字色（不铺主色底，避免默认就是一片淡蓝），尺寸固定 h-8 / rounded-xl。
+ * 外观对齐 `ui/select` 的 sm 触发器（也是 newapi-index 里排序下拉的写法）：
+ * 实线描边、h-8、rounded-lg、px-2.5、text-sm；未选中时值文案用 placeholder 的
+ * 灰色（原来的「全部状态 / 全部类型」就是这个位置）。
+ *
+ * 不铺主色底：accent 是从品牌蓝派生的极淡蓝，铺上之后凡是「默认就有值」的筛选
+ * （排序、默认状态）整排都是淡蓝底，既像禁用又抢视线。
+ *
+ * 后台列表工具条（DataTableToolbar）、任务筛选条、公开页的排序/语言全部复用这一份；
+ * 需要多选或气泡式高级筛选的控件（任务队列多选）仍用 DropdownMenu/Popover，但触发器
+ * 必须用这里的 {@link filterTriggerClassName}。
  */
 
 export type FilterOption = {
@@ -33,7 +40,7 @@ export type FilterOption = {
 type FilterBase = {
 	/** 用于 key 与无障碍名称 */
 	id: string;
-	/** chip 上显示的名称，如「状态」「排序」 */
+	/** 这个筛选维度的名称，如「状态」「排序」；未选中时拼成「全部{label}」 */
 	label: string;
 	options: FilterOption[];
 	/** 「全部」选项的展示文案，默认「全部{label}」 */
@@ -44,14 +51,16 @@ type FilterBase = {
 	 */
 	hideAll?: boolean;
 	/**
-	 * 清空这一个维度的筛选。传入后 chip 右侧出现独立的「×」按钮，
+	 * 清空这一个维度的筛选。传入后触发器右侧出现独立的「×」按钮，
 	 * 用户不必为去掉一个条件再点开下拉去找「全部」。
 	 */
 	onClear?: () => void;
-	/** chip 左侧图标，默认漏斗（FilterIcon）。 */
+	/** 触发器开头的图标（默认没有；语言这类需要标识的维度才用） */
 	icon?: ReactNode;
 	/** 触发器附加类名（如固定宽度） */
 	triggerClassName?: string;
+	/** 菜单附加类名（如更宽的下拉） */
+	contentClassName?: string;
 };
 
 /** 单选（value: string）或多选（value: string[]）。 */
@@ -61,7 +70,7 @@ export type Filter = FilterBase &
 		| { multi: true; value: string[]; onChange: (value: string[]) => void }
 	);
 
-/** chip 上要显示的「当前值」文案；null 表示这个维度未生效。 */
+/** 触发器上要显示的「当前值」文案；null 表示这个维度未生效。 */
 export function activeFilterLabel(filter: Filter): string | null {
 	const selected = filter.multi
 		? filter.value.length === 1
@@ -81,19 +90,17 @@ export function activeFilterLabel(filter: Filter): string | null {
 }
 
 /**
- * 筛选触发器的统一外观：未生效时虚线描边，生效后实线 + 常规文字色。
+ * 筛选触发器的统一外观：与 `ui/select` 的 sm 触发器同一套材质。
+ * `unset` 时文字走 placeholder 灰，和 Select 未选中时的视觉一致。
  *
- * 刻意不铺 `bg-accent`：accent 是从品牌蓝派生出的极淡蓝（styles.css），
- * 铺上之后只要是「默认就有值」的筛选（排序、默认状态）整排都是淡蓝底，
- * 既像被禁用又抢视线。需要区分生效与否时靠描边虚实与文字色即可。
- *
- * 不走 FilterChip（如自定义下拉/气泡）的筛选控件也应该用它，保证同一排控件
- * 是同一种材质。
+ * 不走 FilterChip（如任务队列多选、高级筛选气泡）的控件也用这个，
+ * 保证同一排控件是同一种材质。
  */
-export function filterTriggerClassName(active: boolean, extra?: string) {
+export function filterTriggerClassName(unset: boolean, extra?: string) {
 	return cn(
-		"gap-1.5 h-8 rounded-xl border-dashed font-normal",
-		active && "border-solid text-foreground",
+		"gap-1.5 h-8 w-fit rounded-lg border border-input bg-background px-2.5 text-sm font-normal",
+		"hover:bg-muted/60",
+		unset && "text-muted-foreground",
 		extra,
 	);
 }
@@ -109,6 +116,7 @@ export function FilterChip({
 	const active = current != null;
 	const showClear = !!filter.onClear;
 	const showAll = !filter.hideAll;
+	const shown = current ?? filter.allLabel ?? `全部${filter.label}`;
 
 	const toggleOption = (value: string, isSelected: boolean) => {
 		if (filter.multi) {
@@ -124,6 +132,8 @@ export function FilterChip({
 	const isSelected = (value: string) =>
 		filter.multi ? filter.value.includes(value) : filter.value === value;
 
+	const itemClassName = "py-1.5 pl-2";
+
 	const menu = (
 		<DropdownMenu>
 			<DropdownMenuTrigger
@@ -132,23 +142,20 @@ export function FilterChip({
 						variant="outline"
 						size="sm"
 						className={cn(
-							filterTriggerClassName(active, filter.triggerClassName),
+							filterTriggerClassName(!active, filter.triggerClassName),
 							className,
 						)}
 					/>
 				}
 			>
-				{filter.icon ?? <FilterIcon className="size-3.5 opacity-60" />}
-				{filter.label}
-				{active && (
-					<>
-						<span className="w-px h-3.5 bg-border" />
-						<span className="font-medium text-foreground">{current}</span>
-					</>
-				)}
-				<ChevronDownIcon className="size-3 opacity-50" />
+				{filter.icon}
+				<span className="truncate max-w-48">{shown}</span>
+				<ChevronDownIcon className="size-3.5 text-muted-foreground" />
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="start" className="w-52">
+			<DropdownMenuContent
+				align="start"
+				className={cn("w-52", filter.contentClassName)}
+			>
 				{/* GroupLabel 必须在 Menu.Group 内，否则 Base UI 抛 MenuGroupContext is missing */}
 				<DropdownMenuGroup>
 					<DropdownMenuLabel>{filter.label}</DropdownMenuLabel>
@@ -157,6 +164,7 @@ export function FilterChip({
 							{filter.options.map((option) => (
 								<DropdownMenuCheckboxItem
 									key={option.value}
+									className={itemClassName}
 									checked={isSelected(option.value)}
 									onCheckedChange={(checked) =>
 										toggleOption(option.value, checked === true)
@@ -180,12 +188,19 @@ export function FilterChip({
 							}
 						>
 							{showAll && (
-								<DropdownMenuRadioItem value="__all__">
+								<DropdownMenuRadioItem
+									className={itemClassName}
+									value="__all__"
+								>
 									{filter.allLabel ?? `全部${filter.label}`}
 								</DropdownMenuRadioItem>
 							)}
 							{filter.options.map((option) => (
-								<DropdownMenuRadioItem key={option.value} value={option.value}>
+								<DropdownMenuRadioItem
+									key={option.value}
+									className={itemClassName}
+									value={option.value}
+								>
 									{option.icon}
 									<span className="flex-1 truncate">{option.label}</span>
 									{typeof option.count === "number" && (

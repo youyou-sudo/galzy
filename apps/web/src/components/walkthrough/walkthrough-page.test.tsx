@@ -307,8 +307,7 @@ describe("WalkthroughPage", () => {
 		for (const label of ["按角色", "按顺序", "流程图"]) {
 			expect(html).toContain(label);
 		}
-		// 语言与全站筛选下拉同款 chip：SSR 直出图标 + 名称 + 当前档
-		expect(html).toContain("语言");
+		// 语言与全站筛选下拉同款触发器：SSR 直出当前档 + 箭头
 		expect(html).toContain(">中文<");
 		// 默认 character 视图：段落概览 + 正文段落锚点
 		// （React 会在文本节点间插注释，分段断言而不是整串匹配）
@@ -320,20 +319,21 @@ describe("WalkthroughPage", () => {
 		expect(html).not.toContain("<details open");
 	});
 
-	// 语言三档收进筛选 chip：点开才列出「中文 / 原文 / 双语」，选中后 chip 回显
-	it("语言切换是筛选 chip：展开列出三档，选后回显", async () => {
+	// 语言三档收进筛选下拉：点开才列出「中文 / 原文 / 双语」，选中后回显
+	it("语言切换是筛选下拉：展开列出三档，选后回显", async () => {
 		render(<WalkthroughPage data={multiCharacterData} />);
-		const trigger = () => screen.getByRole("button", { name: /^语言/ });
-		expect(trigger().textContent).toContain("中文");
+		// 触发器上只有当前档（与站点 Select 的触发器一致），因此先抓住节点再点
+		const trigger = screen.getByRole("button", { name: /中文/ });
+		expect(trigger.textContent).toContain("中文");
 
-		fireEvent.click(trigger());
+		fireEvent.click(trigger);
 		const menu = await screen.findByRole("menu");
 		for (const label of ["中文", "原文", "双语"]) {
 			expect(within(menu).getByText(label)).toBeDefined();
 		}
 		const option = within(menu).getByRole("menuitemradio", { name: "原文" });
 		fireEvent.click(option);
-		await waitFor(() => expect(trigger().textContent).toContain("原文"));
+		await waitFor(() => expect(trigger.textContent).toContain("原文"));
 	});
 
 	// 角色选择排在视图选项卡之后：先选看哪张视图，再用角色卡过滤这张视图。

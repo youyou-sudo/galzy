@@ -76,12 +76,11 @@ export function WalkthroughToolbar({
 }
 
 /**
- * 语言三档切换：与全站筛选下拉同一套 chip（shared/filter-chip）。
+ * 语言三档切换：与全站筛选下拉同一个触发器（shared/filter-chip）。
  *
- * 之前这里是 ui/select 给 shadcn 表单用的默认外观（带边框、圆角 10），
- * 放在这排工具条里和左边的「视图切换」药丸组不是一套东西。现在改用
- * 全站统一的筛选 chip：尺寸 h-8 / rounded-xl，图标换成语言图标，
- * 视觉与后台列表的筛选、公开页的排序筛选完全一致。
+ * 触发器对齐站点 Select 的 sm 样式：实线描边、h-8、rounded-lg、px-2.5，
+ * 内容只有当前档 + 箭头（语言图标保留，避免「中文」单看不知道是什么开关）。
+ * 展开后是同款圆角菜单，选中项右侧带对勾。
  */
 export function WalkthroughLangSwitch({
 	lang,

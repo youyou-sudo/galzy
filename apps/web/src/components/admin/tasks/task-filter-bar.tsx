@@ -81,7 +81,7 @@ export type TaskFilterBarProps = {
 
 /** 筛选按钮的统一外观：与 DataTableToolbar / 公开页共用 shared/filter-chip。 */
 function filterTriggerClass(active: boolean, extra?: string) {
-	return filterTriggerClassName(active, extra);
+	return filterTriggerClassName(!active, extra);
 }
 
 function CountBadge({ value }: { value: number }) {

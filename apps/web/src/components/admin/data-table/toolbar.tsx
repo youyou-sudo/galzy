@@ -249,7 +249,7 @@ export function DataTableToolbar({
 									<Button
 										variant="outline"
 										size="sm"
-										className={cn(filterTriggerClassName(advancedBadge > 0))}
+										className={cn(filterTriggerClassName(advancedBadge === 0))}
 									/>
 								}
 							>

@@ -205,10 +205,8 @@ describe("DataTableToolbar 筛选 chip", () => {
 		const clear = screen.getByRole("button", { name: "移除筛选：状态" });
 		fireEvent.click(clear);
 		expect(onClear).toHaveBeenCalledTimes(1);
-		// 下拉触发器仍然独立存在
-		expect(
-			screen.getAllByRole("button", { name: /状态/ }).length,
-		).toBeGreaterThan(1);
+		// 下拉触发器仍然独立存在（值是当前选项的文案）
+		expect(screen.getByRole("button", { name: /运行中/ })).toBeDefined();
 	});
 
 	it("removable=false 时不渲染移除按钮", () => {

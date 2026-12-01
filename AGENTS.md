@@ -270,7 +270,7 @@ export const myActions = {
 - Icons from `lucide-react`
 - Toasts from `sonner`
 - Theme: light/dark/auto via `document.documentElement.classList` + CSS variables (OKLCH), persisted to localStorage
-- 筛选 / 排序下拉全站只用 `@web/components/shared/filter-chip` 的 `FilterChip`（后台 `DataTableToolbar`、任务筛选条、游戏与标签列表的排序都走它）：chip = 漏斗图标 + 名称（| 当前值）+ 箭头，未生效虚线描边、生效实线 + 常规文字色（**不铺 `bg-accent`**，那会变成一片淡蓝）。不要再手写 `Select` / `Button` 拼筛选控件
+- 筛选 / 排序下拉全站只用 `@web/components/shared/filter-chip` 的 `FilterChip`（后台 `DataTableToolbar`、任务筛选条、游戏与标签列表的排序、攻略页语言都走它），外观与站点 Select 的 sm 触发器一致：实线描边、`h-8 / rounded-lg / px-2.5`，触发器上只有「当前值 + 箭头」（未选中显示「全部X」并用 placeholder 灰），展开后是同款圆角菜单、选中项右侧带对勾。**不铺 `bg-accent`**（那是极淡蓝，会让默认就有值的排序整排发蓝）。不要再手写 `Select` / `Button` 拼筛选控件
 
 ### Error Handling
 
