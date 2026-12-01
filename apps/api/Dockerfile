@@ -17,6 +17,8 @@ COPY packages/libs/package.json packages/libs/package.json
 # 此时 apps/api 源码尚未 COPY、node_modules 布局未建立，postinstall 无意义；
 # 源码 COPY 后的第二次 install 会正常触发 postinstall 完成 patch。
 COPY scripts scripts
+# bun 的 patchedDependencies（见根 package.json）在 install 阶段读取补丁文件
+COPY patches patches
 
 RUN bun install --ignore-scripts
 

@@ -19,6 +19,8 @@ COPY apps/api/package.json apps/api/package.json
 COPY packages/libs/package.json packages/libs/package.json
 COPY packages/config/package.json packages/config/package.json
 COPY scripts scripts
+# bun 的 patchedDependencies（见根 package.json）在 install 阶段读取补丁文件
+COPY patches patches
 RUN bun install --frozen-lockfile
 
 # 构建期防线：react / react-dom 版本不一致或存在多个副本时直接失败

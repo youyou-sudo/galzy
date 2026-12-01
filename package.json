@@ -38,5 +38,8 @@
     "radash": "^12.1.1",
     "try": "^1.0.3",
     "zod": "^4.6.7"
+  },
+  "patchedDependencies": {
+    "typebox@1.4.7": "patches/typebox@1.4.7.patch"
   }
 }

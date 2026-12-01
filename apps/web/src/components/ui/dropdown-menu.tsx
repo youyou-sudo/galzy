@@ -191,10 +191,19 @@ function DropdownMenuRadioGroup({ ...props }: MenuPrimitive.RadioGroup.Props) {
 	);
 }
 
+/**
+ * 单选菜单项：默认点完就关菜单。
+ *
+ * Base UI 1.9 的 `Menu.RadioItem` 把 `closeOnClick` 默认设成了 `false`（和
+ * CheckboxItem 一样，为多选场景服务），所以「排序 / 行高 / 时间范围」这类
+ * 单选下拉点完会一直开着。单选语义下选完就关才是标准行为，这里统一改默认，
+ * 需要保持展开的调用方可以显式传 `closeOnClick={false}`。
+ */
 function DropdownMenuRadioItem({
 	className,
 	children,
 	inset,
+	closeOnClick = true,
 	...props
 }: MenuPrimitive.RadioItem.Props & {
 	inset?: boolean;
@@ -203,6 +212,7 @@ function DropdownMenuRadioItem({
 		<MenuPrimitive.RadioItem
 			data-slot="dropdown-menu-radio-item"
 			data-inset={inset}
+			closeOnClick={closeOnClick}
 			className={cn(
 				"flex relative gap-1.5 items-center py-1 pr-8 pl-1.5 text-sm rounded-md outline-hidden cursor-default select-none focus:text-accent-foreground focus:bg-accent focus:**:text-accent-foreground data-disabled:opacity-50 data-disabled:pointer-events-none data-inset:pl-7 [&_svg:not([class*='size-'])]:size-4 [&_svg]:shrink-0 [&_svg]:pointer-events-none",
 				className,

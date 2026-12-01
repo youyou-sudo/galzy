@@ -1,0 +1,10 @@
+diff --git a/build/system/system.mjs b/build/system/system.mjs
+index 4319007bc623ecbb5c8628dc92cc34645d6232dc..12558ac14ffc0ba393fb3054805c3a0a679b0fb5 100644
+--- a/build/system/system.mjs
++++ b/build/system/system.mjs
+@@ -1,4 +1,4 @@
+-export * from './arguments/index.mjs';
++export { Arguments } from './arguments/index.mjs';
+ export * from './environment/index.mjs';
+ export * from './hashing/index.mjs';
+ export * from './locale/index.mjs';

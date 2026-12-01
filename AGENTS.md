@@ -332,6 +332,10 @@ export const myActions = {
 - `package.json` declares `"packageManager": "bun@1.4.4"`
 - `.npmrc` enforces `engine-strict=true`
 
+### 依赖补丁（patches/）
+- `bun patch <pkg>` 产生的补丁放 `patches/`，通过根 `package.json` 的 `patchedDependencies` 生效；Dockerfile 在 install 前必须 `COPY patches patches`（web / api 两个都已加）。
+- 现有补丁 `typebox@1.4.7`：把 `build/system/system.mjs` 里的 `export * from './arguments/index.mjs'` 改成按名重导出。Bun 1.4 的**开发期 HMR** 会把 `export *` 编译成 `var [arguments, …] = hmr.imports`，而 `arguments` 在严格模式 ESM 里非法，浏览器整包解析失败（`Unexpected eval or arguments in strict mode`，页面无 JS）。生产构建不生成 HMR 包装，只有 `bun --hot` 会中招；等 Bun 修掉这条命名后可以删补丁。
+
 ### Linting & Formatting
 - **Formatter:** Biome (`bun run format` or `biome format --write`)
 - **Linter (API):** Biome (`bun run lint` in api)
