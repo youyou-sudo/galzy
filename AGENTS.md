@@ -270,7 +270,7 @@ export const myActions = {
 - Icons from `lucide-react`
 - Toasts from `sonner`
 - Theme: light/dark/auto via `document.documentElement.classList` + CSS variables (OKLCH), persisted to localStorage
-- 筛选 / 排序下拉全站只用 `@web/components/shared/filter-chip` 的 `FilterChip`（后台 `DataTableToolbar`、任务筛选条、游戏与标签列表的排序都走它）：chip = 漏斗图标 + 名称（| 当前值）+ 箭头，未生效虚线描边、生效实线 + 淡底。不要再手写 `Select` / `Button` 拼筛选控件
+- 筛选 / 排序下拉全站只用 `@web/components/shared/filter-chip` 的 `FilterChip`（后台 `DataTableToolbar`、任务筛选条、游戏与标签列表的排序都走它）：chip = 漏斗图标 + 名称（| 当前值）+ 箭头，未生效虚线描边、生效实线 + 常规文字色（**不铺 `bg-accent`**，那会变成一片淡蓝）。不要再手写 `Select` / `Button` 拼筛选控件
 
 ### Error Handling
 

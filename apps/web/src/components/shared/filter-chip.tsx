@@ -18,8 +18,8 @@ import type { ReactNode } from "react";
  * 展开的菜单里是同一批选项。
  *
  * 后台列表工具条（DataTableToolbar）、任务筛选条、公开页的排序筛选全部复用这一份，
- * 不要再各自拼 Button/Select：外观只有这一套 —— 未生效时虚线描边、生效后实线 +
- * 淡色底，尺寸固定 h-8 / rounded-xl。
+ * 不要再各自拼 Button/Select：外观只有这一套 —— 未生效时虚线描边，生效后实线 +
+ * 常规文字色（不铺主色底，避免默认就是一片淡蓝），尺寸固定 h-8 / rounded-xl。
  */
 
 export type FilterOption = {
@@ -81,7 +81,11 @@ export function activeFilterLabel(filter: Filter): string | null {
 }
 
 /**
- * 筛选触发器的统一外观：未生效时虚线描边，生效后实线 + 淡色底。
+ * 筛选触发器的统一外观：未生效时虚线描边，生效后实线 + 常规文字色。
+ *
+ * 刻意不铺 `bg-accent`：accent 是从品牌蓝派生出的极淡蓝（styles.css），
+ * 铺上之后只要是「默认就有值」的筛选（排序、默认状态）整排都是淡蓝底，
+ * 既像被禁用又抢视线。需要区分生效与否时靠描边虚实与文字色即可。
  *
  * 不走 FilterChip（如自定义下拉/气泡）的筛选控件也应该用它，保证同一排控件
  * 是同一种材质。
@@ -89,7 +93,7 @@ export function activeFilterLabel(filter: Filter): string | null {
 export function filterTriggerClassName(active: boolean, extra?: string) {
 	return cn(
 		"gap-1.5 h-8 rounded-xl border-dashed font-normal",
-		active && "border-solid bg-accent/60 text-foreground",
+		active && "border-solid text-foreground",
 		extra,
 	);
 }
