@@ -1,3 +1,10 @@
+import {
+	activeFilterLabel,
+	FilterChip,
+	type Filter,
+	filterTriggerClassName,
+	type FilterOption,
+} from "@web/components/shared/filter-chip";
 import { SearchField } from "@web/components/shared/search-field";
 import { Button } from "@web/components/ui/button";
 import {
@@ -17,9 +24,7 @@ import {
 } from "@web/components/ui/popover";
 import { cn } from "@web/lib/utils";
 import {
-	ChevronDownIcon,
 	Columns3Icon,
-	FilterIcon,
 	Rows3Icon,
 	SlidersHorizontalIcon,
 	XIcon,
@@ -29,26 +34,13 @@ import type { AdminTableDensity } from "./data-table";
 
 /* ── 筛选器 ─────────────────────────────────────────────────── */
 
-export type AdminFilterOption = {
-	value: string;
-	label: string;
-	/** 可选：数量徽标（如「运行中 3」） */
-	count?: number;
-	icon?: ReactNode;
-};
+/**
+ * 工具条的筛选维度：共用 shared/filter-chip 的 Filter，
+ * 额外带「常驻 / 高级」分组与「×」开关。
+ */
+export type AdminFilterOption = FilterOption;
 
-type FilterBase = {
-	/** 用于 key 与 chip 的可读名称 */
-	id: string;
-	label: string;
-	options: AdminFilterOption[];
-	/** 「全部」选项的展示文案，默认「全部{label}」 */
-	allLabel?: string;
-	/**
-	 * 清空这一个维度的筛选。传入后 chip 右侧出现独立的「×」按钮，
-	 * 用户不必为去掉一个条件再点开下拉去找「全部」。
-	 */
-	onClear?: () => void;
+export type AdminFilter = Filter & {
 	/**
 	 * primary（默认）= 常用筛选，常驻工具条；
 	 * advanced = 高级筛选，收进「高级筛选」气泡，仅在生效时浮成 chip。
@@ -57,155 +49,6 @@ type FilterBase = {
 	/** 是否渲染 chip 上的「×」，默认跟随 onClear（传 false 可强制不显示） */
 	removable?: boolean;
 };
-
-export type AdminFilter =
-	| (FilterBase & {
-			multi?: false;
-			value: string;
-			onChange: (value: string) => void;
-	  })
-	| (FilterBase & {
-			multi: true;
-			value: string[];
-			onChange: (value: string[]) => void;
-	  });
-
-function activeLabelOf(filter: AdminFilter): string | null {
-	const selected = filter.multi
-		? filter.value.length === 1
-			? filter.value[0]
-			: filter.value.length > 1
-				? "__multi__"
-				: ""
-		: filter.value;
-	if (!selected) return null;
-	if (selected === "__multi__" && filter.multi) {
-		return `${filter.value.length} 项`;
-	}
-	return (
-		filter.options.find((option) => option.value === selected)?.label ??
-		selected
-	);
-}
-
-function FilterChip({ filter }: { filter: AdminFilter }) {
-	const current = activeLabelOf(filter);
-	const active = current != null;
-	const showClear = !!filter.onClear && filter.removable !== false;
-
-	const toggleOption = (value: string, isSelected: boolean) => {
-		if (filter.multi) {
-			const next = isSelected
-				? filter.value.filter((item) => item !== value)
-				: [...filter.value, value];
-			filter.onChange(next);
-			return;
-		}
-		filter.onChange(isSelected ? value : "");
-	};
-
-	const isSelected = (value: string) =>
-		filter.multi ? filter.value.includes(value) : filter.value === value;
-
-	const menu = (
-		<DropdownMenu>
-			<DropdownMenuTrigger
-				render={
-					<Button
-						variant="outline"
-						size="sm"
-						className={cn(
-							"gap-1.5 h-8 rounded-xl border-dashed font-normal",
-							active && "border-solid bg-accent/60 text-foreground",
-						)}
-					/>
-				}
-			>
-				<FilterIcon className="size-3.5 opacity-60" />
-				{filter.label}
-				{active && (
-					<>
-						<span className="w-px h-3.5 bg-border" />
-						<span className="font-medium text-foreground">{current}</span>
-					</>
-				)}
-				<ChevronDownIcon className="size-3 opacity-50" />
-			</DropdownMenuTrigger>
-			<DropdownMenuContent align="start" className="w-52">
-				<DropdownMenuGroup>
-					<DropdownMenuLabel>{filter.label}</DropdownMenuLabel>
-					{filter.multi ? (
-						<>
-							{filter.options.map((option) => (
-								<DropdownMenuCheckboxItem
-									key={option.value}
-									checked={isSelected(option.value)}
-									onCheckedChange={(checked) =>
-										toggleOption(option.value, checked === true)
-									}
-								>
-									{option.icon}
-									<span className="flex-1 truncate">{option.label}</span>
-									{typeof option.count === "number" && (
-										<span className="text-xs tabular-nums text-muted-foreground">
-											{option.count}
-										</span>
-									)}
-								</DropdownMenuCheckboxItem>
-							))}
-						</>
-					) : (
-						<DropdownMenuRadioGroup
-							value={filter.value}
-							onValueChange={(value) =>
-								filter.onChange(value === "__all__" ? "" : value)
-							}
-						>
-							<DropdownMenuRadioItem value="__all__">
-								{filter.allLabel ?? `全部${filter.label}`}
-							</DropdownMenuRadioItem>
-							{filter.options.map((option) => (
-								<DropdownMenuRadioItem key={option.value} value={option.value}>
-									{option.icon}
-									<span className="flex-1 truncate">{option.label}</span>
-									{typeof option.count === "number" && (
-										<span className="text-xs tabular-nums text-muted-foreground">
-											{option.count}
-										</span>
-									)}
-								</DropdownMenuRadioItem>
-							))}
-						</DropdownMenuRadioGroup>
-					)}
-				</DropdownMenuGroup>
-			</DropdownMenuContent>
-		</DropdownMenu>
-	);
-
-	if (!showClear) return menu;
-
-	// 「×」与下拉按钮是兄弟节点：button 内再套 button 是无效 HTML，
-	// 且读屏会把「清空」念成筛选开关的一部分。
-	return (
-		<div className="inline-flex items-center">
-			{menu}
-			<Button
-				type="button"
-				variant="ghost"
-				size="icon-sm"
-				aria-label={`移除筛选：${filter.label}`}
-				title={`移除筛选：${filter.label}`}
-				onClick={(event) => {
-					event.stopPropagation();
-					filter.onClear?.();
-				}}
-				className="-ml-1 size-7 shrink-0 text-muted-foreground hover:text-foreground"
-			>
-				<XIcon className="size-3.5" />
-			</Button>
-		</div>
-	);
-}
 
 /* ── 列显隐 ─────────────────────────────────────────────────── */
 
@@ -355,12 +198,13 @@ export function DataTableToolbar({
 		(filter) => filter.group !== "advanced",
 	);
 	const activeAdvancedFilters = filters.filter(
-		(filter) => filter.group === "advanced" && activeLabelOf(filter) != null,
+		(filter) =>
+			filter.group === "advanced" && activeFilterLabel(filter) != null,
 	);
 	const visibleFilters = [...primaryFilters, ...activeAdvancedFilters];
 	const advancedBadge = advancedCount ?? activeAdvancedFilters.length;
 	const hasActiveFilter = filters.some(
-		(filter) => activeLabelOf(filter) != null,
+		(filter) => activeFilterLabel(filter) != null,
 	);
 	const searchIsActive =
 		searchActive ?? (search ? search.value.trim().length > 0 : false);
@@ -389,7 +233,14 @@ export function DataTableToolbar({
 			{(visibleFilters.length > 0 || advanced) && (
 				<div className="flex flex-wrap gap-1.5 items-center">
 					{visibleFilters.map((filter) => (
-						<FilterChip key={filter.id} filter={filter} />
+						<FilterChip
+							key={filter.id}
+							filter={
+								filter.removable === false
+									? { ...filter, onClear: undefined }
+									: filter
+							}
+						/>
 					))}
 					{advanced && (
 						<Popover>
@@ -398,11 +249,7 @@ export function DataTableToolbar({
 									<Button
 										variant="outline"
 										size="sm"
-										className={cn(
-											"gap-1.5 h-8 rounded-xl border-dashed font-normal",
-											advancedBadge > 0 &&
-												"border-solid bg-accent/60 text-foreground",
-										)}
+										className={cn(filterTriggerClassName(advancedBadge > 0))}
 									/>
 								}
 							>

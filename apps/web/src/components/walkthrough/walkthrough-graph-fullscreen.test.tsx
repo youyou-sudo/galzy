@@ -50,8 +50,8 @@ describe("WalkthroughGraphFullscreen", () => {
 		);
 		const dialog = screen.getByRole("dialog");
 		expect(within(dialog).getByText("选项流程图")).toBeDefined();
-		// 语言是 Select（combobox），当前档回显在触发器上
-		const lang = within(dialog).getByRole("combobox", { name: "语言切换" });
+		// 语言是与后台筛选同款 chip，当前档回显在 chip 上
+		const lang = within(dialog).getByRole("button", { name: /^语言/ });
 		expect(lang.textContent).toContain("中文");
 		expect(
 			within(dialog).getByRole("button", { name: /全部路线/ }),

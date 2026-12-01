@@ -92,11 +92,7 @@ function CategoryNotFound() {
 			title="分类不存在"
 			description="该标签分类可能已下线，回标签库换个分类看看"
 			action={
-				<Button
-					variant="outline"
-					size="sm"
-					render={<Link to="/tags" />}
-				>
+				<Button variant="outline" size="sm" render={<Link to="/tags" />}>
 					返回标签库
 				</Button>
 			}
@@ -191,8 +187,8 @@ function CategoryTagList({
 				meta={`${category.tagCount} 个标签`}
 			/>
 
-			{/* 排序条：与游戏列表同一条发丝底工具条，垂直节奏一致 */}
-			<div className="flex flex-wrap gap-2 items-center px-3 py-2 mb-4 bg-muted/40 rounded-2xl ring-1 ring-border/60">
+			{/* 排序条：与游戏列表同一套筛选 chip（不再套一层圆角条） */}
+			<div className="flex flex-wrap gap-2 items-center mb-4">
 				<TagSortBar
 					scope="category"
 					categoryKey={category.key}
@@ -299,7 +295,7 @@ export function TagCategoryPageSkeleton({
 				}
 			/>
 
-			<div className="flex flex-wrap gap-2 items-center px-3 py-2 mb-4 bg-muted/40 rounded-2xl ring-1 ring-border/60">
+			<div className="flex flex-wrap gap-2 items-center mb-4">
 				<TagSortBar
 					scope="category"
 					categoryKey={categoryKey}

@@ -14,16 +14,13 @@ import {
 	BreadcrumbSeparator,
 } from "@web/components/shared/breadcrumb";
 import { GameCardGridSkeleton } from "@web/components/shared/route-skeletons";
+import {
+	FilterChip,
+	type FilterOption,
+} from "@web/components/shared/filter-chip";
 import { EmptyState } from "@web/components/shared/empty-state";
 import { PageHeader } from "@web/components/shared/page-header";
 import { Button } from "@web/components/ui/button";
-import {
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
-} from "@web/components/ui/select";
 import { Skeleton } from "@web/components/ui/skeleton";
 import { seoTemplate } from "@web/config/seoTemplate";
 import { setViewportPreloadPaused } from "@web/hooks/use-viewport-preload";
@@ -41,7 +38,7 @@ import {
 	getGameList,
 } from "@web/server/game";
 import { r18Store } from "@web/stores/r18Store";
-import { Gamepad2, ListFilter } from "lucide-react";
+import { Gamepad2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as z from "zod/mini";
 
@@ -132,8 +129,9 @@ function readSnapshot(): SnapshotRow[] | null {
 }
 
 /**
- * 排序筛选与标签页（TagSortBar）共用同一套控件：
- * 「依据」下拉（发布时间 / 下载量 / 浏览量）+「方向」分段按钮（降序 / 升序）。
+ * 排序筛选与标签页（TagSortBar）共用同一套控件：两者最终都落到
+ * shared/filter-chip，和后台列表的筛选 chip 是同一套外观 ——
+ * 「排序」「方向」各是一枚 chip，点开在同款下拉菜单里选。
  */
 const GAME_SORT_ITEMS: ReadonlyArray<{ key: GameSortKey; label: string }> = [
 	{ key: "released", label: "发布时间" },
@@ -146,22 +144,19 @@ const GAME_ORDER_ITEMS: ReadonlyArray<{ key: GameOrderKey; label: string }> = [
 	{ key: "asc", label: "升序" },
 ];
 
-/**
- * Select.Root 的 items：触发按钮上的文字由它解析。
- *
- * 不传的话 base-ui 只能从弹层里已注册的 Item 取标签，而弹层走 Portal、
- * SSR 时段并不渲染 —— 首屏会先渲染出原始值 "released"，hydration 后再跳成
- * 「发布时间」，既难看又会报水合不一致。
- */
-const SORT_SELECT_ITEMS = GAME_SORT_ITEMS.map(({ key, label }) => ({
-	label,
-	value: key,
-}));
+const GAME_SORT_OPTIONS: FilterOption[] = GAME_SORT_ITEMS.map(
+	({ key, label }) => ({
+		value: key,
+		label,
+	}),
+);
 
-const ORDER_SELECT_ITEMS = GAME_ORDER_ITEMS.map(({ key, label }) => ({
-	label,
-	value: key,
-}));
+const GAME_ORDER_OPTIONS: FilterOption[] = GAME_ORDER_ITEMS.map(
+	({ key, label }) => ({
+		value: key,
+		label,
+	}),
+);
 
 const searchSchema = z.object({
 	q: z._default(z.optional(z.string()), ""),
@@ -645,68 +640,40 @@ function GamesRoute({
 				<SearchInput />
 			</div>
 
-			{/* 排序条：一条发丝底工具条，与页头/搜索同一垂直节奏 */}
-			<div className="flex flex-wrap gap-2 items-center px-3 py-2 mb-6 bg-muted/40 rounded-2xl ring-1 ring-border/60">
-				<span className="flex shrink-0 gap-1.5 items-center text-sm text-muted-foreground">
-					<ListFilter aria-hidden="true" className="size-4" />
-					排序
-				</span>
-				<Select
-					value={sortBy}
-					onValueChange={(next) => {
-						if (!next || next === sortBy) return;
-						navigate({
-							to: "/games",
-							search: { q, startDate, endDate, sortBy: next, order },
-						});
+			{/* 排序条：两枚筛选 chip，外观与后台列表工具条一致 */}
+			<div className="flex flex-wrap gap-2 items-center mb-6">
+				<FilterChip
+					filter={{
+						id: "sortBy",
+						label: "排序",
+						value: sortBy,
+						hideAll: true,
+						options: GAME_SORT_OPTIONS,
+						onChange: (next) => {
+							if (!next || next === sortBy) return;
+							navigate({
+								to: "/games",
+								search: { q, startDate, endDate, sortBy: next, order },
+							});
+						},
 					}}
-					items={SORT_SELECT_ITEMS}
-				>
-					<SelectTrigger
-						size="sm"
-						className="px-2 w-28 h-8 font-medium text-foreground hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/50"
-						aria-label="排序依据"
-					>
-						<SelectValue />
-					</SelectTrigger>
-					<SelectContent alignItemWithTrigger={false} sideOffset={6}>
-						{GAME_SORT_ITEMS.map((item) => (
-							<SelectItem key={item.key} value={item.key}>
-								{item.label}
-							</SelectItem>
-						))}
-					</SelectContent>
-				</Select>
-				<Select
-					value={order}
-					onValueChange={(next) => {
-						if (!next || next === order) return;
-						navigate({
-							to: "/games",
-							search: { q, startDate, endDate, sortBy, order: next },
-						});
+				/>
+				<FilterChip
+					filter={{
+						id: "order",
+						label: "方向",
+						value: order,
+						hideAll: true,
+						options: GAME_ORDER_OPTIONS,
+						onChange: (next) => {
+							if (!next || next === order) return;
+							navigate({
+								to: "/games",
+								search: { q, startDate, endDate, sortBy, order: next },
+							});
+						},
 					}}
-					items={ORDER_SELECT_ITEMS}
-				>
-					<SelectTrigger
-						size="sm"
-						className="px-2 w-20 h-8 font-medium text-foreground hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/50"
-						aria-label="排序方向"
-					>
-						<SelectValue />
-					</SelectTrigger>
-					<SelectContent
-						alignItemWithTrigger={false}
-						sideOffset={6}
-						className="min-w-32"
-					>
-						{GAME_ORDER_ITEMS.map((item) => (
-							<SelectItem key={item.key} value={item.key}>
-								{item.label}
-							</SelectItem>
-						))}
-					</SelectContent>
-				</Select>
+				/>
 			</div>
 
 			<div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
@@ -740,10 +707,7 @@ function GamesRoute({
 
 			{hasNextPage && (
 				<div className="flex justify-center mt-8">
-					<Button
-						onClick={() => fetchNextPage()}
-						disabled={isFetchingNextPage}
-					>
+					<Button onClick={() => fetchNextPage()} disabled={isFetchingNextPage}>
 						{isFetchingNextPage ? "加载中..." : "加载更多"}
 					</Button>
 				</div>
@@ -780,11 +744,7 @@ function GamesRoute({
 								清空搜索
 							</Button>
 						) : (
-							<Button
-								variant="outline"
-								size="sm"
-								render={<Link to="/" />}
-							>
+							<Button variant="outline" size="sm" render={<Link to="/" />}>
 								返回首页
 							</Button>
 						)
@@ -833,9 +793,11 @@ function GamesPagePending() {
 					}}
 				/>
 			</div>
-			<Skeleton className="mb-6 w-full h-12 rounded-2xl" />
+			<div className="flex gap-2 items-center mb-6">
+				<Skeleton className="h-8 w-40 rounded-xl" />
+				<Skeleton className="h-8 w-24 rounded-xl" />
+			</div>
 			<GameCardGridSkeleton />
 		</div>
 	);
 }
-

@@ -1,14 +1,10 @@
-import { useNavigate } from "@web/lib/nav";
 import {
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
-} from "@web/components/ui/select";
+	FilterChip,
+	type FilterOption,
+} from "@web/components/shared/filter-chip";
+import { useNavigate } from "@web/lib/nav";
 import { formatCount } from "@web/lib";
 import type { TagOrderKey, TagSortKey } from "@web/server/tags";
-import { ListFilter } from "lucide-react";
 
 /**
  * 排序筛选的「依据」维度。顺序即下拉里的顺序；标签库这边「热度」同时给出
@@ -50,14 +46,16 @@ const remapOrder = (
 };
 
 /**
- * Select.Root 的 items：触发按钮上的文字由它解析。
- *
- * 不传的话 base-ui 只能从弹层里已注册的 Item 取标签，而弹层走 Portal、
- * SSR 时段并不渲染 —— 首屏会先渲染出原始值 "views"，hydration 后再跳成
- * 「总浏览量」，既难看又会报水合不一致。
+ * 排序 chip 的选项：与 games 列表共用 shared/filter-chip，外观即后台列表的
+ * 筛选 chip（filter 图标 + 名称 | 当前值 + 下拉）。这里不再用 ui/select ——
+ * 全站的下拉筛选只保留一种材质。
  */
-const SORT_SELECT_ITEMS: ReadonlyArray<{ label: string; value: TagSortKey }> =
-	TAG_SORT_ITEMS.map(({ key, label }) => ({ label, value: key }));
+const TAG_SORT_OPTIONS: FilterOption[] = TAG_SORT_ITEMS.map(
+	({ key, label }) => ({
+		value: key,
+		label,
+	}),
+);
 
 type TagMetric = {
 	name: string;
@@ -82,9 +80,9 @@ type TagSortBarProps = { value: TagSortKey; order: TagOrderKey } & (
 );
 
 /**
- * 标签排序筛选条：「依据」下拉（收录数 / 总浏览量 / 本周热门 / 本月热门 /
- * 名称）+「方向」分段按钮（正序 / 倒序）。标签库（一次切换对所有分类块生效）
- * 与分类页共用同一套 UI；两个维度都是同一款 Select 组件。
+ * 标签排序筛选条：「排序」chip（本周热门 / 本月热门 / 总浏览量 / 收录数量 /
+ * 名称）+「方向」chip（正序 / 倒序），与后台列表工具条、游戏列表是同一个
+ * shared/filter-chip 组件。标签库（一次切换对所有分类块生效）与分类页共用。
  *
  * 排序状态进 URL（sort + order）：可分享、可回退，SSR 直出目标顺序，路由
  * loader 也能按这个值预取。两个维度相互独立 —— 换依据时「正序 / 倒序」的
@@ -93,14 +91,10 @@ type TagSortBarProps = { value: TagSortKey; order: TagOrderKey } & (
 export function TagSortBar(props: TagSortBarProps) {
 	const navigate = useNavigate();
 	// 默认（总浏览量 + 正序）就是热榜自然顺序：第一名在前
-	const orderItems = [
+	const orderOptions: FilterOption[] = [
 		{ value: naturalOrder(props.value), label: "正序" },
 		{ value: reverseOrder(naturalOrder(props.value)), label: "倒序" },
 	];
-	const orderSelectItems = orderItems.map(({ value, label }) => ({
-		label,
-		value,
-	}));
 
 	const go = (next: { sort?: TagSortKey; order?: TagOrderKey }) => {
 		const search = {
@@ -134,64 +128,31 @@ export function TagSortBar(props: TagSortBarProps) {
 
 	return (
 		<div className="flex flex-wrap gap-2 items-center">
-			<span className="flex shrink-0 gap-1.5 items-center text-sm text-muted-foreground">
-				<ListFilter aria-hidden="true" className="size-4" />
-				排序
-			</span>
-			<Select
-				value={props.value}
-				onValueChange={(next) => {
-					if (next && next !== props.value) go({ sort: next });
+			<FilterChip
+				filter={{
+					id: "sort",
+					label: "排序",
+					value: props.value,
+					hideAll: true,
+					options: TAG_SORT_OPTIONS,
+					onChange: (next) => {
+						if (next && next !== props.value) go({ sort: next as TagSortKey });
+					},
 				}}
-				items={SORT_SELECT_ITEMS}
-			>
-				{/* 工具条里的下拉：去掉独立边框，靠 hover 底和箭头表达可点，
-				    避免「圆角条里再套一个圆角框」的割裂感；弹层从触发器下方展开，
-				    不再盖住触发器本身造成悬浮割裂。 */}
-				<SelectTrigger
-					size="sm"
-					className="px-2 w-28 h-8 font-medium text-foreground hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/50"
-					aria-label="排序依据"
-				>
-					<SelectValue />
-				</SelectTrigger>
-				<SelectContent alignItemWithTrigger={false} sideOffset={6}>
-					{TAG_SORT_ITEMS.map((item) => (
-						<SelectItem key={item.key} value={item.key}>
-							{item.label}
-						</SelectItem>
-					))}
-				</SelectContent>
-			</Select>
-
-			{/* 方向与「排序依据」用同一个 Select 组件与同一套 ghost 触发器，
-			    两个控件在工具条里是同一种东西，不再一个是下拉、一个是分段按钮 */}
-			<Select
-				value={props.order}
-				onValueChange={(next) => {
-					if (next && next !== props.order) go({ order: next });
+			/>
+			<FilterChip
+				filter={{
+					id: "order",
+					label: "方向",
+					value: props.order,
+					hideAll: true,
+					options: orderOptions,
+					onChange: (next) => {
+						if (next && next !== props.order)
+							go({ order: next as TagOrderKey });
+					},
 				}}
-				items={orderSelectItems}
-			>
-				<SelectTrigger
-					size="sm"
-					className="px-2 w-20 h-8 font-medium text-foreground hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/50"
-					aria-label="排序方向"
-				>
-					<SelectValue />
-				</SelectTrigger>
-				<SelectContent
-					alignItemWithTrigger={false}
-					sideOffset={6}
-					className="min-w-32"
-				>
-					{orderItems.map((item) => (
-						<SelectItem key={item.value} value={item.value}>
-							{item.label}
-						</SelectItem>
-					))}
-				</SelectContent>
-			</Select>
+			/>
 		</div>
 	);
 }

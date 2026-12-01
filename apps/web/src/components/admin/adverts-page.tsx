@@ -37,6 +37,7 @@ import {
 } from "@web/components/admin/admin-table";
 import { ConfirmDialog } from "@web/components/admin/confirm-dialog";
 import { DataTableToolbar } from "@web/components/admin/data-table";
+import { FilterChip } from "@web/components/shared/filter-chip";
 import { EmptyState } from "@web/components/shared/empty-state";
 import { Button } from "@web/components/ui/button";
 import {
@@ -1232,12 +1233,6 @@ function AdvertsPanel() {
 		reorder.mutate({ slotId, ids: next.map((item) => item.id) });
 	};
 
-	const handleSlotFilterChange = (value: string | null) => {
-		if (value === null) return;
-		setOrderOverride(null);
-		setSlotFilter(value === ALL_SLOTS ? ALL_SLOTS : Number(value));
-	};
-
 	const openCreate = () => {
 		setEditing(null);
 		setFormOpen(true);
@@ -1251,22 +1246,29 @@ function AdvertsPanel() {
 			<DataTableToolbar
 				leading={
 					<div className="flex flex-wrap gap-2 items-center">
-						<Select
-							value={slotFilter === ALL_SLOTS ? ALL_SLOTS : String(slotFilter)}
-							onValueChange={handleSlotFilterChange}
-						>
-							<SelectTrigger size="sm" className="w-44">
-								<SelectValue placeholder="选择广告位" />
-							</SelectTrigger>
-							<SelectContent>
-								<SelectItem value={ALL_SLOTS}>全部广告位</SelectItem>
-								{slots.map((slot) => (
-									<SelectItem key={slot.id} value={String(slot.id)}>
-										{slot.name}
-									</SelectItem>
-								))}
-							</SelectContent>
-						</Select>
+						<FilterChip
+							filter={{
+								id: "slot",
+								label: "广告位",
+								value: slotId === null ? "" : String(slotId),
+								allLabel: "全部广告位",
+								onClear:
+									slotId === null
+										? undefined
+										: () => {
+												setOrderOverride(null);
+												setSlotFilter(ALL_SLOTS);
+											},
+								options: slots.map((slot) => ({
+									value: String(slot.id),
+									label: slot.name,
+								})),
+								onChange: (next) => {
+									setOrderOverride(null);
+									setSlotFilter(next ? Number(next) : ALL_SLOTS);
+								},
+							}}
+						/>
 						<p className="text-xs text-muted-foreground">
 							{isLoading
 								? "正在加载…"

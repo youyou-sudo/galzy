@@ -305,7 +305,7 @@ function TagHubBrowser({
 
 	return (
 		<div className="flex flex-col gap-8">
-			<div className="flex flex-wrap gap-x-4 gap-y-2 justify-between items-center px-3 py-2 bg-muted/40 rounded-2xl ring-1 ring-border/60">
+			<div className="flex flex-wrap gap-x-4 gap-y-2 justify-between items-center">
 				<p className="text-sm tabular-nums text-muted-foreground">
 					共 {totalTagCount} 个标签
 				</p>
@@ -483,9 +483,12 @@ function TagHubCategoriesSkeleton() {
 function TagHubBrowserSkeleton() {
 	return (
 		<div className="flex flex-col gap-8">
-			<div className="flex flex-wrap gap-3 justify-between items-center px-3 py-2 bg-muted/40 rounded-2xl ring-1 ring-border/60">
+			<div className="flex flex-wrap gap-3 justify-between items-center">
 				<Skeleton className="w-24 h-4" />
-				<Skeleton className="w-48 h-8" />
+				<div className="flex gap-2 items-center">
+					<Skeleton className="w-28 h-8 rounded-xl" />
+					<Skeleton className="w-24 h-8 rounded-xl" />
+				</div>
 			</div>
 			<TagHubCategoriesSkeleton />
 		</div>

@@ -1,3 +1,4 @@
+import { filterTriggerClassName } from "@web/components/shared/filter-chip";
 import { Button } from "@web/components/ui/button";
 import {
 	DropdownMenu,
@@ -78,13 +79,9 @@ export type TaskFilterBarProps = {
 	className?: string;
 };
 
-/** 筛选按钮的统一外观：未生效时虚线边框，生效后实线 + 淡底，与工具条一致。 */
+/** 筛选按钮的统一外观：与 DataTableToolbar / 公开页共用 shared/filter-chip。 */
 function filterTriggerClass(active: boolean, extra?: string) {
-	return cn(
-		"gap-1.5 h-8 rounded-xl font-normal",
-		active ? "border-solid bg-accent/60 text-foreground" : "border-dashed",
-		extra,
-	);
+	return filterTriggerClassName(active, extra);
 }
 
 function CountBadge({ value }: { value: number }) {

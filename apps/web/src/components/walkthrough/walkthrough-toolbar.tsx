@@ -1,12 +1,6 @@
-import { Select as SelectPrimitive } from "@base-ui/react/select";
-import {
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectValue,
-} from "@web/components/ui/select";
+import { FilterChip } from "@web/components/shared/filter-chip";
 import { cn } from "@web/lib/utils";
-import { ChevronDown, Languages } from "lucide-react";
+import { Languages } from "lucide-react";
 import {
 	isWalkthroughLang,
 	WALKTHROUGH_LANG_LABELS,
@@ -82,14 +76,12 @@ export function WalkthroughToolbar({
 }
 
 /**
- * 语言三档切换：下拉 Select（中文 / 原文 / 双语）。
+ * 语言三档切换：与全站筛选下拉同一套 chip（shared/filter-chip）。
  *
- * 之前的触发器是 ui/select 给 shadcn 表单用的默认外观（带 1px 边框、
- * 圆角 10、hover 变底色），放在这排工具条里跟左边的「视图切换」药丸组
- * 不是一套东西（那组是 h-8 / rounded-xl / bg-muted/40 / ring-1）。
- *
- * 这里改用 Base UI 的 Trigger 原语自己画（避开 ui/select 的默认尺寸类）：尺寸、圆角、底色、描边环全部对齐
- * 视图切换那组，只是多一个下拉箭头 —— 整排控件因此是同一种材质。
+ * 之前这里是 ui/select 给 shadcn 表单用的默认外观（带边框、圆角 10），
+ * 放在这排工具条里和左边的「视图切换」药丸组不是一套东西。现在改用
+ * 全站统一的筛选 chip：尺寸 h-8 / rounded-xl，图标换成语言图标，
+ * 视觉与后台列表的筛选、公开页的排序筛选完全一致。
  */
 export function WalkthroughLangSwitch({
 	lang,
@@ -99,38 +91,18 @@ export function WalkthroughLangSwitch({
 	onLangChange: (lang: WalkthroughLang) => void;
 }) {
 	return (
-		<Select
-			items={LANG_ITEMS}
-			onValueChange={(next) => {
-				if (isWalkthroughLang(next)) onLangChange(next);
+		<FilterChip
+			filter={{
+				id: "lang",
+				label: "语言",
+				value: lang,
+				hideAll: true,
+				icon: <Languages aria-hidden className="size-3.5 opacity-60" />,
+				options: LANG_ITEMS,
+				onChange: (next) => {
+					if (isWalkthroughLang(next)) onLangChange(next);
+				},
 			}}
-			value={lang}
-		>
-			<SelectPrimitive.Trigger
-				aria-label="语言切换"
-				className="inline-flex h-8 cursor-pointer select-none items-center gap-1.5 rounded-xl bg-muted/40 px-2.5 font-medium text-foreground text-sm ring-1 ring-border/60 outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/60"
-			>
-				<Languages
-					aria-hidden
-					className="size-3.5 shrink-0 text-muted-foreground"
-				/>
-				<SelectValue />
-				<SelectPrimitive.Icon
-					render={
-						<ChevronDown
-							aria-hidden
-							className="size-3.5 shrink-0 text-muted-foreground"
-						/>
-					}
-				/>
-			</SelectPrimitive.Trigger>
-			<SelectContent alignItemWithTrigger={false} sideOffset={6}>
-				{LANG_ITEMS.map((item) => (
-					<SelectItem key={item.value} value={item.value}>
-						{item.label}
-					</SelectItem>
-				))}
-			</SelectContent>
-		</Select>
+		/>
 	);
 }

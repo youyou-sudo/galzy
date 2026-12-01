@@ -307,8 +307,8 @@ describe("WalkthroughPage", () => {
 		for (const label of ["按角色", "按顺序", "流程图"]) {
 			expect(html).toContain(label);
 		}
-		// 语言改成 Select：SSR 只直出当前档（默认中文），三档在弹层里
-		expect(html).toContain("语言切换");
+		// 语言与全站筛选下拉同款 chip：SSR 直出图标 + 名称 + 当前档
+		expect(html).toContain("语言");
 		expect(html).toContain(">中文<");
 		// 默认 character 视图：段落概览 + 正文段落锚点
 		// （React 会在文本节点间插注释，分段断言而不是整串匹配）
@@ -320,22 +320,19 @@ describe("WalkthroughPage", () => {
 		expect(html).not.toContain("<details open");
 	});
 
-	// 语言三档收进 Select：点开才列出「中文 / 原文 / 双语」，选中后触发器回显
-	it("语言切换是 Select：展开列出三档，选后回显", async () => {
+	// 语言三档收进筛选 chip：点开才列出「中文 / 原文 / 双语」，选中后 chip 回显
+	it("语言切换是筛选 chip：展开列出三档，选后回显", async () => {
 		render(<WalkthroughPage data={multiCharacterData} />);
-		const trigger = () => screen.getByRole("combobox", { name: "语言切换" });
+		const trigger = () => screen.getByRole("button", { name: /^语言/ });
 		expect(trigger().textContent).toContain("中文");
 
 		fireEvent.click(trigger());
-		const list = await screen.findByRole("listbox");
+		const menu = await screen.findByRole("menu");
 		for (const label of ["中文", "原文", "双语"]) {
-			expect(within(list).getByText(label)).toBeDefined();
+			expect(within(menu).getByText(label)).toBeDefined();
 		}
-		// Base UI 的 select 只认「在选项上按下过指针」之后的鼠标点击（防误选中），
-		// jsdom 没有真实指针：在 option 上补 pointerDown，再派发 detail=1 的点击
-		const option = within(list).getByRole("option", { name: "原文" });
-		fireEvent.pointerDown(option);
-		fireEvent.click(option, { detail: 1 });
+		const option = within(menu).getByRole("menuitemradio", { name: "原文" });
+		fireEvent.click(option);
 		await waitFor(() => expect(trigger().textContent).toContain("原文"));
 	});
 
