@@ -51,3 +51,27 @@ export const createCmments = defineBff(z.object({
 		elysiaErrorF(error);
 		return res as StripUnknown<NonNullable<typeof res>> | null;
 	});
+
+/**
+ * 编辑本人评论（12 小时内）。归属与时限由 API 强校验：非作者本人或超过
+ * 12 小时 API 返回 403，评论不存在/已删除返回 404。
+ */
+export const updateComment = defineBff(z.object({
+			id: z.string(),
+			content: z.string().check(z.minLength(1)),
+		}), async ({ data }) => {
+		const { data: res, error } = await api
+			.comments({ id: data.id })
+			.put({ content: data.content }, cookiePass());
+		elysiaErrorF(error);
+		return res as StripUnknown<NonNullable<typeof res>> | null;
+	});
+
+/** 删除本人评论（12 小时内），归属与时限校验同样在 API 侧。 */
+export const deleteComment = defineBff(z.object({ id: z.string() }), async ({ data }) => {
+		const { data: res, error } = await api
+			.comments({ id: data.id })
+			.delete(undefined, cookiePass());
+		elysiaErrorF(error);
+		return res as StripUnknown<NonNullable<typeof res>> | null;
+	});
