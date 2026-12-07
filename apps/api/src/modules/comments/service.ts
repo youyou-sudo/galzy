@@ -19,6 +19,9 @@ import {
 import { status } from 'elysia'
 import type { CommentModel } from './model'
 
+/** 用户本人发表的评论可编辑 / 可删除的时限：12 小时。 */
+export const COMMENT_EDIT_WINDOW_MS = 12 * 60 * 60 * 1000
+
 export const CommentService = {
   // 查询评论
   async getComments(
@@ -373,25 +376,58 @@ export const CommentService = {
     userId: string,
     role?: string | null,
   ) {
-    role = role ?? 'user'
+    const isAdmin = (role ?? 'user') === 'admin'
 
-    // Build ownership check — admin bypasses userId check
-    const whereConditions: any[] = [
-      eq(comments.id, id),
-      eq(comments.status, 'normal'),
-    ]
-    if (role !== 'admin') {
-      whereConditions.push(eq(comments.userId, userId))
+    // 先按 id 取一行，把「不存在 / 已删除 / 不是本人 / 超过时限」区分开再写；
+    // 直接 update + returning 判空无法说明到底哪条规则没过。
+    const row = await db
+      .select({
+        id: comments.id,
+        userId: comments.userId,
+        status: comments.status,
+        createdAt: comments.createdAt,
+      })
+      .from(comments)
+      .where(eq(comments.id, id))
+      .then((r) => r[0])
+
+    if (row?.status !== 'normal') {
+      throw status(404, '评论不存在或已被删除')
+    }
+
+    if (!isAdmin) {
+      if (row.userId !== userId) {
+        throw status(403, '只能操作自己发表的评论喵～')
+      }
+
+      // driver 返回的 createdAt 不保证是 Date，统一转时间戳再比较。
+      const createdAtMs = new Date(row.createdAt).getTime()
+      if (Date.now() - createdAtMs > COMMENT_EDIT_WINDOW_MS) {
+        throw status(403, '评论发表超过 12 小时，已无法编辑喵～')
+      }
     }
 
     const [updated] = await db
       .update(comments)
       .set({ content, updatedAt: new Date() })
-      .where(and(...whereConditions))
+      .where(and(eq(comments.id, id), eq(comments.status, 'normal')))
       .returning({ id: comments.id })
 
     if (!updated) {
-      throw new Error('评论不存在、已被删除或无权编辑')
+      throw status(404, '评论不存在或已被删除')
+    }
+
+    // 改完也要重新送审：否则「先发正常内容过审、再改成广告」就绕过了审核。
+    // 入队失败只记日志，绝不影响编辑结果。
+    try {
+      await ModerationService.enqueueInspection({
+        targetType: 'comment',
+        targetId: String(row.id),
+        userId: row.userId,
+        content,
+      })
+    } catch (error) {
+      console.error('[moderation] 评论编辑送审入队失败:', error)
     }
 
     return { success: true }
@@ -402,25 +438,44 @@ export const CommentService = {
     userId: string,
     isAdmin: boolean,
   ) {
-    const whereConditions: any[] = [
-      eq(comments.id, id),
-      eq(comments.status, 'normal'),
-    ]
-    if (!isAdmin) {
-      whereConditions.push(eq(comments.userId, userId))
+    const row = await db
+      .select({
+        id: comments.id,
+        userId: comments.userId,
+        status: comments.status,
+        createdAt: comments.createdAt,
+      })
+      .from(comments)
+      .where(eq(comments.id, id))
+      .then((r) => r[0])
+
+    if (row?.status !== 'normal') {
+      throw status(404, '评论不存在或已被删除')
     }
 
+    if (!isAdmin) {
+      if (row.userId !== userId) {
+        throw status(403, '只能操作自己发表的评论喵～')
+      }
+
+      const createdAtMs = new Date(row.createdAt).getTime()
+      if (Date.now() - createdAtMs > COMMENT_EDIT_WINDOW_MS) {
+        throw status(403, '评论发表超过 12 小时，已无法删除喵～')
+      }
+    }
+
+    // 并发保护：查行与写行之间评论可能已被删 / 改状态，写不到行仍按 404。
     const [updated] = await db
       .update(comments)
       .set({
         status: 'deleted',
         deletedAt: new Date(),
       })
-      .where(and(...whereConditions))
+      .where(and(eq(comments.id, id), eq(comments.status, 'normal')))
       .returning({ id: comments.id })
 
     if (!updated) {
-      throw new Error('评论不存在、已被删除或无权删除')
+      throw status(404, '评论不存在或已被删除')
     }
 
     return { success: true }
