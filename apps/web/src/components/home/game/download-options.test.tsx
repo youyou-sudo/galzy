@@ -4,6 +4,14 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FileExplorer } from "./download-options";
 
+// 图片文件点击会向网盘换 raw_url（真实 BFF 调用）：单测里换成固定地址，只验证
+// 「图片分支走灯箱、不打开文件信息弹窗」。
+vi.mock("@web/server/game", () => ({
+	dwAcConst: vi.fn(async () => ({ raw_url: "https://example.com/shot.png" })),
+	getFileList: vi.fn(),
+	refreshFileList: vi.fn(),
+}));
+
 /**
  * 服务端按 alistb.path 的每条网盘目录各返回一个「根文件夹」节点；
  * 同一作品落在多个目录时（如「生肉」和「汉化」两个文件夹），
@@ -46,7 +54,13 @@ describe("FileExplorer", () => {
 			file("【汉化补丁】.rar", "/GalZY/[vndb-v55370] 中文/【汉化补丁】.rar"),
 		]);
 
-		render(<FileExplorer items={[raw, translated]} onFileClick={() => {}} />);
+		render(
+			<FileExplorer
+				gameId="v55370"
+				items={[raw, translated]}
+				onFileClick={() => {}}
+			/>,
+		);
 
 		expect(screen.getByText("【PC电脑端生肉】.rar")).toBeTruthy();
 		expect(screen.getByText("【PC电脑端中文】.rar")).toBeTruthy();
@@ -66,6 +80,7 @@ describe("FileExplorer", () => {
 
 		render(
 			<FileExplorer
+				gameId="v55370"
 				items={[raw, translated, doubled]}
 				onFileClick={() => {}}
 			/>,
@@ -86,7 +101,13 @@ describe("FileExplorer", () => {
 		]);
 		const onClick = vi.fn();
 
-		render(<FileExplorer items={[translated]} onFileClick={onClick} />);
+		render(
+			<FileExplorer
+				gameId="v55370"
+				items={[translated]}
+				onFileClick={onClick}
+			/>,
+		);
 		fireEvent.click(screen.getByText("【汉化补丁】.rar"));
 
 		expect(onClick).toHaveBeenCalledWith(
@@ -101,9 +122,47 @@ describe("FileExplorer", () => {
 			file("game.rar", "/GalZY/[vndb-v1] 唯一/game.rar"),
 		]);
 
-		render(<FileExplorer items={[only]} onFileClick={() => {}} />);
+		render(<FileExplorer gameId="v1" items={[only]} onFileClick={() => {}} />);
 
 		expect(screen.getByText("game.rar")).toBeTruthy();
 		expect(screen.queryByText("[vndb-v1] 唯一")).toBeNull();
+	});
+
+	it("图片文件点击打开灯箱，不打开文件信息弹窗", async () => {
+		const onClick = vi.fn();
+		const translated = root("/GalZY/[vndb-v1] 截图", [
+			file("shot.PNG", "/GalZY/[vndb-v1] 截图/shot.PNG"),
+		]);
+
+		render(
+			<FileExplorer gameId="v1" items={[translated]} onFileClick={onClick} />,
+		);
+
+		fireEvent.click(screen.getByRole("button", { name: "查看图片 shot.PNG" }));
+
+		expect(await screen.findByRole("dialog")).toBeTruthy();
+		expect(onClick).not.toHaveBeenCalled();
+	});
+
+	it("分卷名按压缩包处理：不开灯箱，点击走文件信息", () => {
+		const onClick = vi.fn();
+		const dir = root("/GalZY/[vndb-v1] 截图", [
+			file("xxx.png.001", "/GalZY/[vndb-v1] 截图/xxx.png.001"),
+		]);
+
+		render(<FileExplorer gameId="v1" items={[dir]} onFileClick={onClick} />);
+
+		// 分卷名最后一段是序号，不是图片：没有灯箱触发器
+		expect(
+			screen.queryByRole("button", { name: "查看图片 xxx.png.001" }),
+		).toBeNull();
+
+		fireEvent.click(screen.getByText("xxx.png.001"));
+
+		expect(onClick).toHaveBeenCalledWith(
+			expect.objectContaining({
+				id: "/GalZY/[vndb-v1] 截图/xxx.png.001",
+			}),
+		);
 	});
 });

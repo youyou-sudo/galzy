@@ -13,6 +13,7 @@ import {
 import { Copy } from "@web/components/animate-ui/icons/copy";
 import { Download } from "@web/components/animate-ui/icons/download";
 import { AnimateIcon } from "@web/components/animate-ui/icons/icon";
+import { GameCoverLightbox } from "@web/components/game/game-cover-lightbox";
 import { FileListSkeleton } from "@web/components/game/game-tab-skeleton";
 import { MarkdownAsync } from "@web/components/markdownAync";
 import { CopyButton } from "@web/components/shadcn-io/copy-button";
@@ -38,7 +39,7 @@ import {
 } from "@web/components/ui/item";
 import { Skeleton } from "@web/components/ui/skeleton";
 import { useBrowserBackModal } from "@web/hooks/use-browser-back-modal";
-import { getFileIcon } from "@web/lib/file-icon";
+import { getFileIcon, isImageFile } from "@web/lib/file-icon";
 import { commitAfterViewTransition } from "@web/lib/reveal-gate";
 import { buildFileTreeView, displayFolderName } from "@web/lib/file-tree";
 import { cn } from "@web/lib/utils";
@@ -167,6 +168,7 @@ export const DownloadOptions = () => {
 				{settledFilelist.canManage && <FileListAdminRefresh id={id} />}
 				<UnzipPasswordAlert />
 				<FileExplorer
+					gameId={id}
 					items={settledFilelist.game}
 					onFileClick={(item) => {
 						downmodalActions.open(item);
@@ -227,9 +229,12 @@ const FileListAdminRefresh = ({ id }: { id: string }) => {
 // ---------- 文件浏览器组件 ----------
 // 导出给单测直接渲染（download-options.test.tsx 覆盖多目录作品的显示）
 export const FileExplorer = ({
+	gameId,
 	items,
 	onFileClick,
 }: {
+	/** 条目 id：图片文件点击时要拿它向网盘换真实地址 */
+	gameId: string;
 	items: GameModel.TreeNode[];
 	onFileClick: (item: GameModel.TreeNode) => void;
 }) => {
@@ -255,6 +260,40 @@ export const FileExplorer = ({
 					</FolderItem>
 				);
 			}
+			// 图片文件：点击直接用封面那套灯箱看大图，而不是打开「文件信息」弹窗。
+			// 网盘路径换真实地址要一次网络往返，交给灯箱在点击时异步解析。
+			if (item.type !== "folder" && isImageFile(item.name, item.format)) {
+				return (
+					<GameCoverLightbox
+						alt={item.name}
+						key={item.id}
+						loadSrc={async () => {
+							const res = await dwAcConst({
+								data: { path: item.id, game_id: gameId },
+							});
+							const rawUrl = res?.raw_url;
+							if (!rawUrl) throw new Error("raw_url 缺失");
+							return rawUrl;
+						}}
+						onError={() => toast.error("图片地址获取失败喵～")}
+					>
+						{/*
+						 * FileItem 不是 forwardRef，且没有 onClick 时是 pointer-events-none，
+						 * 所以外面包一层原生 button 当灯箱触发器（cloneElement 要注入 onClick/ref）。
+						 */}
+						<button
+							aria-label={`查看图片 ${item.name}`}
+							className="w-full text-left cursor-zoom-in outline-none rounded-lg focus-visible:ring-2 focus-visible:ring-ring/60"
+							type="button"
+						>
+							<FileItem icon={getFileIcon(item.name, item.format)}>
+								{item.name}
+							</FileItem>
+						</button>
+					</GameCoverLightbox>
+				);
+			}
+
 			// 文件行按扩展名显示图标（映射与下载弹窗共用 lib/file-icon）
 			return (
 				<FileItem
