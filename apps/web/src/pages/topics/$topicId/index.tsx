@@ -3,6 +3,7 @@ import { defineRoute, notFound } from "@teyik0/furin";
 import { t } from "elysia";
 import { ApiError } from "@web/lib";
 import { Link, useNavigate } from "@web/lib/nav";
+import { CommentActions } from "@web/components/cmments/comment-actions";
 import { CommentMarkdown } from "@web/components/cmments/comment-markdown";
 import { CommentThreadSkeleton } from "@web/components/cmments/comment-skeleton";
 import { ReplyEidtInput } from "@web/components/cmments/reply-edit-input";
@@ -524,6 +525,13 @@ function CommentCard({
 									回复
 								</button>
 							)}
+							<CommentActions
+								comment={comment}
+								currentUserId={session?.user?.id}
+								targetType={targetType}
+								targetId={targetId}
+								disabled={readOnly}
+							/>
 						</span>
 					</div>
 
@@ -619,6 +627,13 @@ function ReplyList({
 										回复
 									</button>
 								)}
+								<CommentActions
+									comment={reply}
+									currentUserId={session?.user?.id}
+									targetType={targetType}
+									targetId={targetId}
+									disabled={readOnly}
+								/>
 							</div>
 
 							<div className="mt-0.5 text-sm text-foreground/80">

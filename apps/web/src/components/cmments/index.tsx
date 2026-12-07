@@ -17,6 +17,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '../ui/avatar'
 import { Badge } from '../ui/badge'
 import { ReplyEidtInput } from './reply-edit-input'
 import { CommentMarkdown } from './comment-markdown'
+import { CommentActions } from './comment-actions'
 import {
   commentPrimaryAvatar,
   commentPrimaryRow,
@@ -76,11 +77,15 @@ const ReplyItem = memo(function ReplyItem({
   comment,
   commentMap,
   targetId,
+  targetType,
+  currentUserId,
   depth = 0,
 }: {
   comment: CommentEntry | undefined
   commentMap: Map<string, CommentEntry>
   targetId: string
+  targetType: string
+  currentUserId?: string | null
   depth?: number
 }) {
   const replies = useMemo(
@@ -137,6 +142,12 @@ const ReplyItem = memo(function ReplyItem({
                 >
                   回复
                 </button>
+                <CommentActions
+                  comment={reply}
+                  currentUserId={currentUserId}
+                  targetType={targetType}
+                  targetId={targetId}
+                />
               </div>
 
               <div className="mt-0.5 text-sm text-foreground/80">
@@ -153,6 +164,8 @@ const ReplyItem = memo(function ReplyItem({
                 comment={commentMap.get(reply.id)}
                 commentMap={commentMap as any}
                 targetId={targetId}
+                targetType={targetType}
+                currentUserId={currentUserId}
                 depth={depth + 1}
               />
             </div>
@@ -255,6 +268,12 @@ export function CommentItem({ targetType }: { targetType: string }) {
                         回复
                       </button>
                     )}
+                    <CommentActions
+                      comment={items}
+                      currentUserId={session?.user?.id}
+                      targetType={targetType}
+                      targetId={id}
+                    />
                   </span>
                 </div>
 
@@ -275,6 +294,8 @@ export function CommentItem({ targetType }: { targetType: string }) {
                 comment={commentMap.get(items.id) as any}
                 commentMap={commentMap as any}
                 targetId={id}
+                targetType={targetType}
+                currentUserId={session?.user?.id}
                 depth={0}
               />
             )}
