@@ -1,6 +1,5 @@
 import type { GameModel } from "@api/modules/games/model";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { getRouteApi } from "@web/lib/nav";
 import { useSelector } from "@tanstack/react-store";
 import {
 	FileItem,
@@ -40,8 +39,13 @@ import {
 import { Skeleton } from "@web/components/ui/skeleton";
 import { useBrowserBackModal } from "@web/hooks/use-browser-back-modal";
 import { getFileIcon, isImageFile } from "@web/lib/file-icon";
+import {
+	buildFileTreeView,
+	displayFolderName,
+	middleTruncateName,
+} from "@web/lib/file-tree";
+import { getRouteApi } from "@web/lib/nav";
 import { commitAfterViewTransition } from "@web/lib/reveal-gate";
-import { buildFileTreeView, displayFolderName } from "@web/lib/file-tree";
 import { cn } from "@web/lib/utils";
 import { dwAcConst, refreshFileList } from "@web/server/game";
 import { downCardStore, downmodalActions } from "@web/stores/downCardData";
@@ -248,10 +252,14 @@ export const FileExplorer = ({
 	const renderTree = (nodes: GameModel.TreeNode[]): React.ReactNode => {
 		return nodes.map((item) => {
 			if (item.type === "folder" && !item.volumes) {
+				// 目录名只展示文本名：网盘里的 `[vndb-v…]` 锚点前缀对用户无意义；
+				// 过长的目录名同样中间截断，完整名字放 title。
+				const folderName = displayFolderName(item.name);
 				return (
 					<FolderItem value={item.id} key={item.id}>
-						{/* 目录名只展示文本名：网盘里的 `[vndb-v…]` 锚点前缀对用户无意义 */}
-						<FolderTrigger>{displayFolderName(item.name)}</FolderTrigger>
+						<FolderTrigger title={item.name}>
+							{middleTruncateName(folderName)}
+						</FolderTrigger>
 						{item.children?.length ? (
 							<FolderContent>
 								<SubFiles>{renderTree(item.children)}</SubFiles>
@@ -286,8 +294,11 @@ export const FileExplorer = ({
 							className="w-full text-left cursor-zoom-in outline-none rounded-lg focus-visible:ring-2 focus-visible:ring-ring/60"
 							type="button"
 						>
-							<FileItem icon={getFileIcon(item.name, item.format)}>
-								{item.name}
+							<FileItem
+								title={item.name}
+								icon={getFileIcon(item.name, item.format)}
+							>
+								{middleTruncateName(item.name)}
 							</FileItem>
 						</button>
 					</GameCoverLightbox>
@@ -297,11 +308,12 @@ export const FileExplorer = ({
 			// 文件行按扩展名显示图标（映射与下载弹窗共用 lib/file-icon）
 			return (
 				<FileItem
+					title={item.name}
 					icon={getFileIcon(item.name, item.format)}
 					key={item.id}
 					onClick={() => onFileClick(item)}
 				>
-					{item.name}
+					{middleTruncateName(item.name)}
 				</FileItem>
 			);
 		});
@@ -421,8 +433,11 @@ export const DownCardDialog = () => {
 									<FileTypeIcon name={item.name} className="size-4" />
 								</ItemMedia>
 								<ItemContent className="min-w-0">
-									<ItemTitle className="w-full text-xs leading-snug line-clamp-2 break-all">
-										{item.name}
+									<ItemTitle
+										title={item.name}
+										className="w-full text-xs leading-snug line-clamp-2 break-all"
+									>
+										{middleTruncateName(item.name)}
 									</ItemTitle>
 									<ItemDescription className="text-xs leading-none tabular-nums">
 										{item.size}
