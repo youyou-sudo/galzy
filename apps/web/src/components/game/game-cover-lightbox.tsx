@@ -59,12 +59,24 @@ export function GameCoverLightbox({
 	alt,
 	children,
 	src,
+	loadSrc,
+	onError,
 }: {
 	alt: string;
 	children: ReactElement;
-	src: string;
+	/** 同步大图地址（封面灯箱的现有用法） */
+	src?: string;
+	/**
+	 * 异步解析大图地址，点击时才调用：文件列表里只有网盘路径，真实地址必须
+	 * 点击时向网盘换 `raw_url`。与 `src` 同时存在时以 `loadSrc` 为准（解析成功
+	 * 后复用，不再重复请求）。
+	 */
+	loadSrc?: () => Promise<string>;
+	/** `loadSrc` 失败回调；不传则静默不打开灯箱 */
+	onError?: (error: unknown) => void;
 }) {
 	const [visible, setVisible] = useState(false);
+	const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
 	const visibleRef = useRef(visible);
 	visibleRef.current = visible;
 	/** 当前历史栈顶是否是本灯箱压入的条目。 */
@@ -72,12 +84,16 @@ export function GameCoverLightbox({
 	/** 主动 close 已调用 history.back()，等这次 popstate 回来时不要重复处理。 */
 	const historyBackPendingRef = useRef(false);
 	const originRef = useRef<HTMLElement | null>(null);
+	/** loadSrc 请求进行中：忽略重复点击，避免并发换地址 / 重复压历史栈。 */
+	const loadPendingRef = useRef(false);
 	const closeButtonRef = useRef<HTMLButtonElement | null>(null);
 	const previousFocusRef = useRef<HTMLElement | null>(null);
 
+	/** 已解析到的大图地址；为空时连 PhotoSlider 都不渲染（库拿空 src 会破图）。 */
+	const effectiveSrc = loadedSrc ?? src ?? "";
 	const images = useMemo(
-		() => [{ key: "cover", src, originRef }],
-		[src, originRef],
+		() => [{ key: "cover", src: effectiveSrc, originRef }],
+		[effectiveSrc, originRef],
 	);
 
 	const open = useCallback(() => {
@@ -91,6 +107,28 @@ export function GameCoverLightbox({
 		}
 		setVisible(true);
 	}, []);
+
+	/**
+	 * 先异步换到真实地址，再走原有 open()。
+	 *
+	 * 失败时只回调 onError：不压历史栈、不打开灯箱（历史栈里多留一个空条目
+	 * 会让返回手势多退一次）。
+	 */
+	const openWithLoadSrc = useCallback(async () => {
+		if (!loadSrc || loadPendingRef.current) return;
+		if (visibleRef.current || historyBackPendingRef.current) return;
+		loadPendingRef.current = true;
+		try {
+			const resolved = await loadSrc();
+			if (!resolved) throw new Error("image src is empty");
+			setLoadedSrc(resolved);
+			open();
+		} catch (error) {
+			onError?.(error);
+		} finally {
+			loadPendingRef.current = false;
+		}
+	}, [loadSrc, onError, open]);
 
 	const close = useCallback(() => {
 		if (!visibleRef.current) return;
@@ -157,6 +195,11 @@ export function GameCoverLightbox({
 	const trigger = cloneElement(triggerChild, {
 		onClick: (event: ReactMouseEvent<HTMLElement>) => {
 			triggerChild.props.onClick?.(event);
+			// 需要先去网盘换真实地址时走异步分支；已拿到地址保持原有同步 open()。
+			if (loadSrc && !loadedSrc) {
+				void openWithLoadSrc();
+				return;
+			}
 			open();
 		},
 		ref: originRef,
@@ -165,33 +208,36 @@ export function GameCoverLightbox({
 	return (
 		<>
 			{trigger}
-			<PhotoSlider
-				className="galzy-lightbox galzy-lightbox--single"
-				easing={() => "cubic-bezier(0.32, 0.72, 0, 1)"}
-				images={images}
-				index={0}
-				maskClosable
-				maskOpacity={0.94}
-				onClose={close}
-				pullClosable
-				speed={() => 340}
-				toolbarRender={() => (
-					<button
-						aria-label="关闭大图"
-						className="galzy-lightbox__close"
-						onClick={close}
-						onKeyDown={(event) => {
-							// 灯箱内只有关闭按钮可聚焦，Tab 不应逃逸到背后的页面。
-							if (event.key === "Tab") event.preventDefault();
-						}}
-						ref={closeButtonRef}
-						type="button"
-					>
-						<X aria-hidden="true" className="size-4.5" strokeWidth={2.25} />
-					</button>
-				)}
-				visible={visible}
-			/>
+			{/* 地址为空时不渲染：react-photo-view 拿到空 src 会渲染成破图。 */}
+			{effectiveSrc ? (
+				<PhotoSlider
+					className="galzy-lightbox galzy-lightbox--single"
+					easing={() => "cubic-bezier(0.32, 0.72, 0, 1)"}
+					images={images}
+					index={0}
+					maskClosable
+					maskOpacity={0.94}
+					onClose={close}
+					pullClosable
+					speed={() => 340}
+					toolbarRender={() => (
+						<button
+							aria-label="关闭大图"
+							className="galzy-lightbox__close"
+							onClick={close}
+							onKeyDown={(event) => {
+								// 灯箱内只有关闭按钮可聚焦，Tab 不应逃逸到背后的页面。
+								if (event.key === "Tab") event.preventDefault();
+							}}
+							ref={closeButtonRef}
+							type="button"
+						>
+							<X aria-hidden="true" className="size-4.5" strokeWidth={2.25} />
+						</button>
+					)}
+					visible={visible}
+				/>
+			) : null}
 		</>
 	);
 }
