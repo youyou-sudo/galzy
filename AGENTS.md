@@ -229,6 +229,16 @@ export const route = defineRoute("/tags/[tagId]")
 - **统计改为写时增量聚合**：浏览量/下载量不再「每次事件写一行明细 + 读时聚合 + Redis 缓存」，而是写时自增 `galrc_stat_windows`（每对象每周一行），热榜/累计都只做小范围求和，见 `libs/stats.ts` 的 `bumpStatWindows()`。
 - 历史 ISR 设计见 `docs/isr-cdn-cache.md` 顶部说明（已废弃，CDN 部分以本段为准）。
 
+### 滚动部署：优雅停机与就绪
+
+- **不要在生产入口导出 `startServer`**：`apps/web/src/server.ts` 只在 `import.meta.main`（`bun --hot src/server.ts` 开发模式）里自己 `app.listen()`；生产构建**故意不导出** `startServer`，让 furin 的 Bun 运行时走 `startProductionServer()`。那条路径才有滚动部署需要的东西：
+  - `SIGTERM/SIGINT` → 预停窗口 → 拒绝新请求（除 health 外一律 503）→ `closeIdleConnections()` → `server.stop()` 等在途请求 → `onShutdown()`；
+  - `/_furin/health/live`（存活）与 `/_furin/health/ready`（draining 时 503）。
+  自己 `app.listen()` 会让上面这一切静默失效，SIGTERM 直接杀进程、切断在途 SSR。
+- **`/api/health` 是就绪探针**：回源 API 的 `/health`（`SELECT 1` + Redis ping），API 不可达或 `db: false` 返回 503（Redis 只在响应体上报、不作门槛——它缺失时业务降级）。容器 `HEALTHCHECK` 打的正是它，因此新副本在依赖未就绪时不会被挂到负载均衡器。
+- **部署顺序**：`.github/workflows/build-deploy.yml` 的 `deploy-web` 依赖 `deploy-api`；但真正挡住流量的仍是上面的就绪探针（Dokploy webhook 只代表「开始构建」）。
+- **停机窗口**：Docker 默认 `stop_grace_period` 是 10s，而 furin 的 shutdown 预算默认 30s；编排层需要把 stop timeout 配到 ≥30s，否则 drain 还没结束就被 SIGKILL。
+
 **BFF** — `apps/web/src/server`:
 ```ts
 // impl/admin/adverts.ts (server-only)

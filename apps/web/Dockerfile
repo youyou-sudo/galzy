@@ -63,7 +63,13 @@ USER 65532:65532
 # 运行镜像里没有 curl/wget：二进制自带健康检查（请求本机 /api/health）。
 # 兼容两种拼写：本文件用 --healthcheck；Dokploy 上该服务的既有配置是
 # ["CMD","/app/server","healthcheck"]（无前导 --），入口也认，避免被误判 unhealthy。
-HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+#
+# /api/health 是**就绪**探针：它回源 API 的 /health（SELECT 1 + Redis ping），
+# API 不可达或数据库不可用时返回 503，新副本因此不会在依赖未就绪时被加入
+# 负载均衡。代价是 API 自己的滚动部署期间 web 也会短暂不健康，所以 start-period
+# 放到 120s（Docker 在 start-period 内的失败不计入 retries），再叠加 3×30s 重试，
+# 给 API 侧留足构建/迁移窗口。
+HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
   CMD ["/app/server", "--healthcheck"]
 
 EXPOSE 3000

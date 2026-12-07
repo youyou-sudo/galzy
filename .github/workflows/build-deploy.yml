@@ -163,8 +163,13 @@ jobs:
           fi
 
   deploy-web:
-    needs: [changes, build]
-    if: ${{ success() && (needs.changes.outputs.web == 'true' || github.event_name == 'workflow_dispatch') }}
+    # 依赖 api 部署：web 的 SSR 首帧就要读 API（进而 PostgreSQL），滚动部署要求
+    # 「先跑完兼容迁移、共享依赖可达，再把新副本挂到负载均衡器」。
+    # 注意：Dokploy webhook 只是「触发」构建，返回 2xx 时 API 副本还没就绪，
+    # 真正的门槛是 web 自己的就绪探针（/api/health 回源 API /health，未就绪返回
+    # 503），编排层据此把新副本挡在 LB 之外。这里排序只是为了不再「同一秒并行上线」。
+    needs: [changes, build, deploy-api]
+    if: ${{ always() && !cancelled() && !failure() && (needs.deploy-api.result == 'success' || needs.deploy-api.result == 'skipped') && (needs.changes.outputs.web == 'true' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     steps:
       - name: Trigger Dokploy web webhook

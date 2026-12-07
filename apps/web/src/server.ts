@@ -86,14 +86,6 @@ function dropStylesheetPreloads(): void {
 }
 
 /**
- * 启动 HTTP 服务。
- *
- * 生产构建由 furin 生成的入口调用（`serverEntry` 契约：导出 `startServer` /
- * `onShutdown` / `port`）；开发模式由 `import.meta.main` 调用。不能只写在
- * `import.meta.main` 里——构建产物是被入口 import 的模块，那里它是 false。
- */
-
-/**
  * 让「本机自取」绕过 HTTP(S)_PROXY。
  *
  * Bun 的 fetch 会读 HTTP(S)_PROXY / NO_PROXY。开发模式下 furin 用
@@ -120,28 +112,48 @@ function bypassProxyForLocalOrigins(hostname: string): void {
 	}
 }
 
-export async function startServer(): Promise<void> {
+/**
+ * 开发模式（`bun --hot src/server.ts`）自己监听端口。
+ *
+ * **生产构建绝不能导出 `startServer`**：furin 的 Bun 运行时只有在应用模块
+ * 没有 `startServer` 时才走 `startProductionServer()`（见
+ * `@teyik0/furin/src/adapter/bun/server.ts`），而滚动部署需要的
+ * 「SIGTERM → 停止接新请求（其余路径一律 503）→ 等在途请求跑完 → `onShutdown`」
+ * 以及 `/_furin/health/live`、`/_furin/health/ready`（draining 时返回 503）
+ * 都长在那条路径里。自己 `app.listen()` 会把这整套静默跳过：SIGTERM 到达时
+ * Bun 默认直接退进程，正在 SSR 的请求被切断，旧副本也无法被负载均衡摘除。
+ */
+async function startDevServer(): Promise<void> {
 	if (app.server) return;
+	// 开发模式下 compile context 由上面的 `await furin()` 注册——那发生在模块体
+	// 之后，所以这里必须再修一次清单（生产环境由模块级调用处理）。
 	dropStylesheetPreloads();
 	const hostname = process.env.HOST ?? "0.0.0.0";
 	bypassProxyForLocalOrigins(hostname);
-	const instance = app.listen({
-		port,
-		hostname,
-	});
+	const instance = app.listen({ port, hostname });
 	console.log(
 		"[web] furin server listening on http://localhost:" +
 			String(instance.server?.port),
 	);
 }
 
-/** 优雅退出：停服务（furin 入口在 SIGTERM 时调用）。 */
+/**
+ * 生产收尾钩子：furin 的停机流程在做完「拒绝新请求 → 关闭空闲连接 →
+ * `server.stop()` 等在途请求 → `app.stop()`」之后调用它，用于释放应用自己
+ * 持有的资源（当前没有），因此这里只记录一行日志，供编排层核对 drain 完成。
+ */
 export async function onShutdown(): Promise<void> {
-	await app.stop();
+	console.log("[web] drained, shutting down");
 }
 
+// 修掉 furin 路由预加载清单里混进来的样式表（必须在 listen 之前执行）。
+// 生产环境由 furin 入口先注册 compile context、再 import 本模块，所以这里调用时
+// 清单已经就绪；开发模式的 `furin()` 插件晚于模块体注册，`startDevServer()`
+// 里会再修一次。
+dropStylesheetPreloads();
+
 if (import.meta.main) {
-	await startServer();
+	await startDevServer();
 }
 
 export type App = typeof app;
