@@ -12,6 +12,7 @@ import {
   type AlistbUpsertRow,
   type RawDataItem,
   diffCloudreveData,
+  diffCloudreveScoped,
   partitionCloudreveWrites,
 } from '../src/modules/cron/lib'
 
@@ -175,5 +176,45 @@ describe('cloudreve diff 收敛性', () => {
     expect(blocked.length + upserts.length).toBeGreaterThanOrEqual(0)
     // 覆盖行属于本次要删的 rename 源时不算冲突
     expect(blocked.every((b) => b.occupantId !== 'kgabc')).toBe(true)
+  })
+})
+
+describe('手动抓取（scoped diff）', () => {
+  test('只写指定的条目，绝不产生删除', () => {
+    const existing: AlistbRow[] = [
+      {
+        id: 'v1',
+        vid: 'v1',
+        other: null,
+        path: ['/Games/[vndb-v1]'],
+        anchorKind: 'vndb',
+        kungalId: null,
+        displayId: 'v1',
+      },
+      {
+        ...legacyMixedCase,
+        id: 'kgdead',
+        displayId: 'kgdead',
+        kungalId: 'dead',
+        path: ['/Games/[kungal-dead]'],
+      },
+    ]
+    const diff = diffCloudreveScoped([folder('[kungal-280232]')], existing, new Map())
+    // 只搜了一个 ID：库里其余条目一律不动，更不能被判成缺失
+    expect(diff.toDelete).toHaveLength(0)
+    expect(diff.toKeep).toHaveLength(0)
+    expect(diff.staleDeadRows).toHaveLength(0)
+    expect(diff.added).toBe(1)
+    expect(diff.chunks.map((r) => r.displayId)).toEqual(['kg280232'])
+  })
+
+  test('与全量 diff 对同一批数据算出同样的写入内容', async () => {
+    const data = [folder('[vndb-v123]'), folder('[kungal-abc]')]
+    const kungalDisplay = new Map([['abc', 'v123']])
+    const full = await diffCloudreveData(data, [], async () => false, kungalDisplay)
+    const scoped = diffCloudreveScoped(data, [], kungalDisplay)
+    expect(scoped.chunks).toEqual(full.chunks)
+    expect(scoped.renames).toEqual(full.renames)
+    expect(scoped.added).toBe(full.added)
   })
 })

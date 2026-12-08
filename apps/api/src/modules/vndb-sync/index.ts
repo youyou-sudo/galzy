@@ -2,7 +2,7 @@ import { QUEUE } from '@api/libs/queue'
 import { betterAuth } from '@api/modules/auth'
 import { CronService } from '@api/modules/cron/service'
 import { enqueue } from '@api/modules/tasks/service'
-import { Elysia } from 'elysia'
+import { Elysia, t } from 'elysia'
 import { VndbSync } from './service'
 
 export const vndbSync = new Elysia({ prefix: '/vndb-sync' })
@@ -41,6 +41,21 @@ export const vndbSync = new Elysia({ prefix: '/vndb-sync' })
       return await CronService.cloudreveSyncCheck()
     },
     { isAdmin: true },
+  )
+  .post(
+    '/cloudreve/manual',
+    async ({ body }) => {
+      // 只抓管理员指定的 ID：按分类精确搜目录名，写入走与全量同步同一套逻辑
+      return await CronService.cloudreveManualSync(body)
+    },
+    {
+      isAdmin: true,
+      body: t.Object({
+        category: t.Union([t.Literal('vndb'), t.Literal('kungal')]),
+        // 多个 ID 用逗号 / 空格 / 顿号分隔，服务端再归一
+        ids: t.String({ minLength: 1, maxLength: 2000 }),
+      }),
+    },
   )
   .post(
     '/full',

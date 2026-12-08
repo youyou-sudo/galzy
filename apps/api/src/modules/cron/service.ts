@@ -33,10 +33,15 @@ import { status } from 'elysia'
 import type { Index } from 'meilisearch'
 import {
   type AlistbRow,
+  type AlistbUpsertRow,
   CLOUDREVE_SYNC_TIME_KEY,
   type CloudreveSyncStats,
   diffCloudreveData,
+  diffCloudreveScoped,
+  extractAnchor,
   partitionCloudreveWrites,
+  type RawDataItem,
+  type RenameOp,
 } from './lib'
 
 /** 读取 alistb 全量行，path jsonb 在 drizzle 中类型为 unknown，此处归一为 string[] | null */
@@ -116,6 +121,100 @@ async function getKungalDisplayMap(): Promise<Map<string, string>> {
     }
   }
   return map
+}
+
+/** Cloudreve 写入事务（drizzle 事务回调的第一个参数） */
+type CloudreveTx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+/**
+ * Cloudreve 写入：先删后写。
+ *
+ * 顺序反了会撞 23505（display_id / lower(kungal_id)），且一条旧行就能让整轮
+ * 事务回滚，所以删除（改名/升级的旧主键行 + 已确认失效的行）必须全部排在
+ * insert 之前。全量同步与手动抓取共用这一个写入口。
+ */
+async function applyCloudreveWrites(
+  trx: CloudreveTx,
+  ops: {
+    renames: RenameOp[]
+    toDelete: AlistbRow[]
+    upserts: AlistbUpsertRow[]
+  },
+) {
+  const CHUNK_SIZE = 500
+
+  for (let i = 0; i < ops.renames.length; i += CHUNK_SIZE) {
+    const chunk = ops.renames.slice(i, i + CHUNK_SIZE)
+    await trx.delete(alistb).where(
+      inArray(
+        alistb.id,
+        chunk.map((r) => r.fromId),
+      ),
+    )
+  }
+
+  for (let i = 0; i < ops.toDelete.length; i += CHUNK_SIZE) {
+    const chunk = ops.toDelete.slice(i, i + CHUNK_SIZE)
+    await trx.delete(alistb).where(
+      inArray(
+        alistb.id,
+        chunk.map((r) => r.id),
+      ),
+    )
+  }
+
+  // Bulk UPSERT in chunks to avoid N per-row round trips。
+  // 仅覆盖 vid/anchor 相关列与 path：保留 existing.other，
+  // 防止覆盖管理员手工绑定的 other 关联。
+  for (let i = 0; i < ops.upserts.length; i += CHUNK_SIZE) {
+    const chunk = ops.upserts.slice(i, i + CHUNK_SIZE)
+    await trx
+      .insert(alistb)
+      .values(
+        chunk.map((r) => ({
+          id: r.id,
+          vid: r.vid,
+          other: r.other,
+          path: r.path,
+          anchorKind: r.anchorKind,
+          kungalId: r.kungalId,
+          displayId: r.displayId,
+        })),
+      )
+      .onConflictDoUpdate({
+        target: alistb.id,
+        set: {
+          vid: sql.raw('excluded.vid'),
+          other: sql.raw('galrc_alistb.other'),
+          path: sql.raw('excluded.path'),
+          anchorKind: sql.raw('excluded.anchor_kind'),
+          kungalId: sql.raw('excluded.kungal_id'),
+          displayId: sql.raw('excluded.display_id'),
+        },
+      })
+  }
+}
+
+/** 手动抓取单次上限：每个 ID 一次 Cloudreve 搜索请求 */
+const MANUAL_SYNC_MAX_IDS = 50
+
+/**
+ * 把管理员填的 ID 归一成锚点 id 与精确搜索关键词。
+ * vndb 允许 `v123` / `123` / `vndb-v123` / `[vndb-v123]`，
+ * kungal 允许 `280232` / `kungal-280232` / `[kungal-280232]`。
+ */
+function parseManualAnchor(
+  category: 'vndb' | 'kungal',
+  raw: string,
+): { id: string; keyword: string } | null {
+  const token = raw.trim().replace(/^\[/, '').replace(/\]$/, '')
+  if (!token) return null
+  if (category === 'vndb') {
+    const m = token.match(/^(?:vndb-)?v?(\d+)$/i)
+    return m ? { id: `v${m[1]}`, keyword: `[vndb-v${m[1]}]` } : null
+  }
+  const m = token.match(/^(?:kungal-)?([^\]\s/]+)$/i)
+  return m ? { id: m[1], keyword: `[kungal-${m[1]}]` } : null
 }
 
 /**
@@ -415,62 +514,11 @@ export const CronService = {
       }
 
       await db.transaction(async (trx) => {
-        const CHUNK_SIZE = 500
-
-        // ① 先删后写：改名/升级的旧主键行 + 已确认失效的行。
-        // 顺序反了会撞 23505（display_id / lower(kungal_id)），且一条旧行就能
-        // 让整轮事务回滚，所以删除必须全部排在 insert 之前。
-        for (let i = 0; i < diff.renames.length; i += CHUNK_SIZE) {
-          const chunk = diff.renames.slice(i, i + CHUNK_SIZE)
-          await trx.delete(alistb).where(
-            inArray(
-              alistb.id,
-              chunk.map((r) => r.fromId),
-            ),
-          )
-        }
-
-        for (let i = 0; i < diff.toDelete.length; i += CHUNK_SIZE) {
-          const chunk = diff.toDelete.slice(i, i + CHUNK_SIZE)
-          await trx.delete(alistb).where(
-            inArray(
-              alistb.id,
-              chunk.map((r) => r.id),
-            ),
-          )
-        }
-
-        // ② Bulk UPSERT in chunks to avoid N per-row round trips。
-        // 仅覆盖 vid/anchor 相关列与 path：保留 existing.other，
-        // 防止覆盖管理员手工绑定的 other 关联。
-        const upsertRows = upserts
-        for (let i = 0; i < upsertRows.length; i += CHUNK_SIZE) {
-          const chunk = upsertRows.slice(i, i + CHUNK_SIZE)
-          await trx
-            .insert(alistb)
-            .values(
-              chunk.map((r) => ({
-                id: r.id,
-                vid: r.vid,
-                other: r.other,
-                path: r.path,
-                anchorKind: r.anchorKind,
-                kungalId: r.kungalId,
-                displayId: r.displayId,
-              })),
-            )
-            .onConflictDoUpdate({
-              target: alistb.id,
-              set: {
-                vid: sql.raw('excluded.vid'),
-                other: sql.raw('galrc_alistb.other'),
-                path: sql.raw('excluded.path'),
-                anchorKind: sql.raw('excluded.anchor_kind'),
-                kungalId: sql.raw('excluded.kungal_id'),
-                displayId: sql.raw('excluded.display_id'),
-              },
-            })
-        }
+        await applyCloudreveWrites(trx, {
+          renames: diff.renames,
+          toDelete: diff.toDelete,
+          upserts,
+        })
 
         await trx
           .insert(siteConfig)
@@ -544,6 +592,173 @@ export const CronService = {
         truncated: Number(countRow?.count ?? 0) > 100,
         samples: vnNoAlistbSamples.map((r) => r.id),
       },
+    }
+  },
+
+  /**
+   * 手动抓取指定条目：按 ID 精确搜索 Cloudreve 目录，只写这几条，绝不删除。
+   *
+   * 用于全量同步漏掉个别目录的场景（新目录还没进 Cloudreve 搜索索引、
+   * 整批 `[kungal-` 搜索结果被分页截断等）：管理员直接给出 ID 与分类，
+   * 这里按 `[vndb-vNNN]` / `[kungal-X]` 精确搜名，再走与全量同步同一套
+   * 锚点解析、写入分流与事务。
+   *
+   * 路径取并集：手动抓取只看到部分目录，写入时保留库里已有的路径，
+   * 绝不因为「这次没搜到」就把同一作品的另一个目录抹掉。
+   */
+  async cloudreveManualSync({
+    category,
+    ids,
+  }: {
+    category: 'vndb' | 'kungal'
+    ids: string
+  }) {
+    const tokens = ids
+      .split(/[\s,，、;；]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    if (tokens.length === 0) throw status(400, '请至少填写一个 ID')
+    if (tokens.length > MANUAL_SYNC_MAX_IDS) {
+      throw status(400, `一次最多抓取 ${MANUAL_SYNC_MAX_IDS} 个 ID`)
+    }
+
+    const invalid: string[] = []
+    const targets: Array<{ id: string; keyword: string }> = []
+    for (const token of tokens) {
+      const parsed = parseManualAnchor(category, token)
+      if (parsed) targets.push(parsed)
+      else invalid.push(token)
+    }
+    if (targets.length === 0) {
+      throw status(400, `没有可识别的 ${category} ID：${invalid.join(', ')}`)
+    }
+
+    // 与全量同步共用同一把锁，避免两边同时写 alistb
+    const lockKey = 'galzy:lock:cron:runCloudreveData'
+    const lockValue = crypto.randomUUID()
+    const lock = await acquireLockKv(lockKey, lockValue, 120000)
+    if (!lock) {
+      return { ok: false, message: '已有 Cloudreve 同步正在运行，请稍后再试' }
+    }
+
+    const startedAt = Date.now()
+    try {
+      const seen = new Set<string>()
+      const items: RawDataItem[] = []
+      const requested: Array<{
+        id: string
+        keyword: string
+        folders: Array<{ name: string; path: string }>
+      }> = []
+
+      for (const target of targets) {
+        const found = await searchCloudreveFolders(target.keyword)
+        // 搜索是子串命中，按锚点精确过滤，避免 `[kungal-28]` 之类误抓
+        const matched = found.filter((item) => {
+          const anchor = extractAnchor(item.name)
+          return (
+            anchor !== null &&
+            anchor.kind === category &&
+            anchor.id.toLowerCase() === target.id.toLowerCase()
+          )
+        })
+        requested.push({
+          id: target.id,
+          keyword: target.keyword,
+          folders: matched.map((f) => ({ name: f.name, path: f.path })),
+        })
+        for (const item of matched) {
+          if (seen.has(item.path)) continue
+          seen.add(item.path)
+          items.push({
+            name: item.name,
+            path: item.path,
+            is_dir: item.type === 1,
+            size: item.size,
+            type: item.type,
+          })
+        }
+      }
+
+      const notFound = requested
+        .filter((r) => r.folders.length === 0)
+        .map((r) => r.id)
+
+      const [existing, kungalDisplay] = await Promise.all([
+        getAlistbRows(),
+        getKungalDisplayMap(),
+      ])
+      const diff = diffCloudreveScoped(items, existing, kungalDisplay)
+
+      // 路径并集：库里已有的路径保留，只补上这次搜到的
+      const byId = new Map(existing.map((r) => [r.id, r]))
+      const mergePaths = (
+        row: AlistbUpsertRow,
+        prev: AlistbRow | undefined,
+      ) => {
+        if (!prev?.path?.length) return
+        row.path = [...new Set([...row.path, ...prev.path])]
+      }
+      for (const row of diff.chunks) mergePaths(row, byId.get(row.id))
+      for (const op of diff.renames) mergePaths(op.row, byId.get(op.fromId))
+
+      const { upserts, blocked } = partitionCloudreveWrites(diff, existing)
+
+      if (upserts.length > 0 || diff.renames.length > 0) {
+        await db.transaction(async (trx) => {
+          await applyCloudreveWrites(trx, {
+            renames: diff.renames,
+            toDelete: [],
+            upserts,
+          })
+        })
+      }
+
+      const touched = [
+        ...upserts.map((r) => r.displayId),
+        ...diff.renames.map((r) => r.row.displayId),
+      ]
+      const meiliDocs =
+        touched.length > 0
+          ? await CronService.syncGamesByDisplayIds(touched)
+          : 0
+
+      const stats = {
+        foldersFound: items.length,
+        added: diff.added,
+        updated: diff.updated,
+        unchanged: diff.unchanged,
+        renamed: diff.renamed,
+        wrote: upserts.length,
+        blocked: blocked.length,
+        blockedRows: blocked,
+        addedRows: diff.addedRows,
+        updatedRows: diff.updatedRows,
+        renamedRows: diff.renamedRows,
+        meiliDocs,
+        tookMs: Date.now() - startedAt,
+      }
+      console.log('cloudreveManualSync 运行成功喵', {
+        category,
+        targets: targets.length,
+        ...stats,
+      })
+      return {
+        ok: true,
+        category,
+        requested,
+        notFound,
+        invalid,
+        ...stats,
+      }
+    } catch (e) {
+      console.error('cloudreveManualSync 运行失败喵', e)
+      return {
+        ok: false,
+        message: e instanceof Error ? e.message : String(e),
+      }
+    } finally {
+      await releaseLockKv(lockKey, lockValue)
     }
   },
 

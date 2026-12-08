@@ -104,6 +104,7 @@ export const bffRegistry: Record<string, BffImplLike> = {
 	"admin.vndb-sync.triggerProducersSync": admin_vndb_sync.triggerProducersSync,
 	"admin.vndb-sync.getCloudreveSyncStatus": admin_vndb_sync.getCloudreveSyncStatus,
 	"admin.vndb-sync.triggerCloudreveSync": admin_vndb_sync.triggerCloudreveSync,
+	"admin.vndb-sync.manualCloudreveSync": admin_vndb_sync.manualCloudreveSync,
 	"admin.vndb-sync.checkCloudreveFiles": admin_vndb_sync.checkCloudreveFiles,
 	"adverts.getAdSlot": adverts_index.getAdSlot,
 	"adverts.trackAdvert": adverts_index.trackAdvert,

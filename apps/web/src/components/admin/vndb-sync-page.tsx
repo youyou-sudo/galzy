@@ -11,6 +11,7 @@ import {
 	CardHeader,
 	CardTitle,
 } from "@web/components/ui/card";
+import { Input } from "@web/components/ui/input";
 import { Progress } from "@web/components/ui/progress";
 import { useAdminMutation } from "@web/hooks/use-admin-mutation";
 import { adminKeys } from "@web/lib/admin/query-keys";
@@ -19,6 +20,7 @@ import {
 	checkCloudreveFiles,
 	getCloudreveSyncStatus,
 	getSyncProgress,
+	manualCloudreveSync,
 	triggerCloudreveSync,
 	triggerDeltaSync,
 	triggerFullSync,
@@ -60,6 +62,11 @@ type CloudreveStatusData = NonNullable<
 /** 文件巡检结果 */
 type CloudreveCheckResult = NonNullable<
 	Awaited<ReturnType<typeof checkCloudreveFiles>>
+>;
+
+/** 手动抓取结果 */
+type ManualSyncResult = NonNullable<
+	Awaited<ReturnType<typeof manualCloudreveSync>>
 >;
 
 type SyncDisplayStatus = "idle" | "queued" | "running" | "completed" | "failed";
@@ -343,6 +350,39 @@ export default function RouteComponent() {
 			// 同步完成后自动巡检一次，展示修复结果
 			cloudreveCheck.mutate();
 		},
+	});
+
+	// ── 手动抓取指定 ID ────────────────────────────────────────
+	const [manualCategory, setManualCategory] = useState<"vndb" | "kungal">(
+		"vndb",
+	);
+	const [manualIds, setManualIds] = useState("");
+	const [manualResult, setManualResult] = useState<ManualSyncResult | null>(
+		null,
+	);
+
+	const manualSync = useAdminMutation<
+		ManualSyncResult | null | undefined,
+		void
+	>({
+		mutationFn: async () => {
+			const data = await manualCloudreveSync({
+				data: { category: manualCategory, ids: manualIds },
+			});
+			if (data && data.ok === false) {
+				throw new Error(
+					"message" in data && data.message ? data.message : "抓取失败",
+				);
+			}
+			return data;
+		},
+		affects: [adminKeys.vndbSyncCloudreve()],
+		successMessage: (data) =>
+			data && "notFound" in data && data.notFound.length > 0
+				? `抓取完成，${data.notFound.length} 个 ID 未找到目录`
+				: "抓取完成",
+		errorMessage: (error) => `手动抓取失败：${describeError(error)}`,
+		onSuccess: (data) => setManualResult(data ?? null),
 	});
 
 	// ── 派生状态 ───────────────────────────────────────────────
@@ -717,9 +757,120 @@ export default function RouteComponent() {
 						/>
 					)}
 
+					{/* ── 手动抓取指定条目 ─────────────────────────── */}
+					<div className="flex flex-col gap-3 pt-4 border-t border-border/60">
+						<div className="flex flex-col gap-1">
+							<p className="text-sm font-medium">手动抓取指定条目</p>
+							<p className="text-xs text-muted-foreground">
+								全量同步漏掉的目录在这里按 ID 精确抓取：多个 ID
+								用逗号分隔，只写入、不删除任何条目。
+							</p>
+						</div>
+						<div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+							<div className="flex gap-1">
+								{(["vndb", "kungal"] as const).map((category) => (
+									<Button
+										key={category}
+										size="sm"
+										variant={
+											manualCategory === category ? "default" : "outline"
+										}
+										onClick={() => setManualCategory(category)}
+									>
+										{category}
+									</Button>
+								))}
+							</div>
+							<Input
+								className="sm:max-w-md"
+								value={manualIds}
+								onChange={(event) => setManualIds(event.target.value)}
+								placeholder={
+									manualCategory === "vndb"
+										? "v123, v456（也可只填数字）"
+										: "280232, 280233"
+								}
+							/>
+							<Button
+								size="sm"
+								onClick={() => manualSync.mutate()}
+								disabled={manualSync.isPending || manualIds.trim() === ""}
+							>
+								{manualSync.isPending ? (
+									<Loader2Icon className="size-4 animate-spin" />
+								) : (
+									<FolderSearchIcon className="size-4" />
+								)}
+								{manualSync.isPending ? "抓取中…" : "抓取"}
+							</Button>
+						</div>
+						{manualResult && <ManualSyncReport result={manualResult} />}
+					</div>
+
 					{cloudreveReport && <CloudreveReport report={cloudreveReport} />}
 				</CardContent>
 			</Card>
+		</div>
+	);
+}
+
+// ── 手动抓取结果 ────────────────────────────────────
+
+function ManualSyncReport({ result }: { result: ManualSyncResult }) {
+	if (!("requested" in result)) {
+		return (
+			<p className="text-sm text-destructive">{result.message ?? "抓取失败"}</p>
+		);
+	}
+
+	const found = result.requested.filter((r) => r.folders.length > 0);
+
+	return (
+		<div className="flex flex-col gap-2">
+			<div className="flex flex-wrap gap-2">
+				<Badge variant="secondary">命中目录 {result.foldersFound}</Badge>
+				<Badge variant="secondary">新增 {result.added}</Badge>
+				<Badge variant="secondary">路径更新 {result.updated}</Badge>
+				<Badge variant="secondary">无变化 {result.unchanged}</Badge>
+				{result.renamed > 0 && (
+					<Badge variant="secondary">锚点升级 {result.renamed}</Badge>
+				)}
+				{result.blocked > 0 && (
+					<Badge variant="destructive">被占用跳过 {result.blocked}</Badge>
+				)}
+				<Badge variant="secondary">
+					耗时 {(result.tookMs / 1000).toFixed(1)}s
+				</Badge>
+			</div>
+			{result.notFound.length > 0 && (
+				<p className="text-xs text-destructive">
+					未找到目录：{result.notFound.join(", ")}
+					（Cloudreve 搜索没命中：目录名不含该锚点，或搜索索引还没更新）
+				</p>
+			)}
+			{result.invalid.length > 0 && (
+				<p className="text-xs text-muted-foreground">
+					无法识别的输入：{result.invalid.join(", ")}
+				</p>
+			)}
+			{found.length > 0 && (
+				<ul className="flex flex-col gap-1 text-xs text-muted-foreground">
+					{found.map((r) => (
+						<li key={r.id} className="truncate">
+							<span className="font-medium text-foreground">{r.id}</span>：
+							{r.folders.map((f) => f.name).join(" / ")}
+						</li>
+					))}
+				</ul>
+			)}
+			{result.blocked > 0 && (
+				<p className="text-xs text-destructive">
+					被唯一索引占用：
+					{result.blockedRows
+						.map((b) => `${b.displayId}(${b.reason} ← ${b.occupantId})`)
+						.join(", ")}
+				</p>
+			)}
 		</div>
 	);
 }
@@ -820,8 +971,8 @@ function CloudreveReport({ report }: { report: CloudreveCheckResult }) {
 			{(report.blockedRows?.length ?? 0) > 0 && (
 				<div className="flex flex-col gap-1">
 					<p className="text-sm font-medium">
-						以下条目同步时会被唯一索引挡下（展示身份 / kungal 锚点已被另一行占用），
-						修掉占用行后下一轮自动收口
+						以下条目同步时会被唯一索引挡下（展示身份 / kungal
+						锚点已被另一行占用）， 修掉占用行后下一轮自动收口
 					</p>
 					<div className="flex overflow-y-auto flex-col gap-1 p-3 max-h-40 font-mono text-xs bg-muted/40 rounded-xl ring-1 ring-border/60">
 						{report.blockedRows?.map((row) => (

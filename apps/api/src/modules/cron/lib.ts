@@ -320,12 +320,24 @@ function displayKey(displayId: string): string {
  * 一致性：同一展示身份在多处命名中出现时按「一个条目、多条路径」归并；
  * kungal 条目补到 vndb 锚点后以 rename 收口，不会产生第二条可见条目。
  */
-export async function diffCloudreveData(
+/** fresh 部分的中间结果：写入内容 + stale 判定要用的两个集合 */
+interface CloudreveFreshDiff {
+  result: CloudreveDiffResult
+  /** 本次搜索解析出的展示身份比较键（stale 判定用） */
+  freshDisplayKeys: Set<string>
+  /** 已被 rename 认领的旧行主键（stale 判定里不再走保留/删除） */
+  claimedOldIds: Set<string>
+}
+
+/**
+ * 只算「搜索结果里有什么、要写什么」，不做缺失/删除判定。
+ * 全量 diff 与手动指定 ID 的抓取共用，保证两条通道的写入口径完全一致。
+ */
+function diffCloudreveFresh(
   data: RawDataItem[],
   existing: AlistbRow[],
-  pathExists: (decodedPath: string) => Promise<boolean>,
-  kungalDisplay: Map<string, string> = new Map(),
-): Promise<CloudreveDiffResult> {
+  kungalDisplay: Map<string, string>,
+): CloudreveFreshDiff {
   const anchors = processData(data)
   const anchorHits = {
     vndb: anchors.filter((a) => a.kind === 'vndb').length,
@@ -422,6 +434,41 @@ export async function diffCloudreveData(
     chunks.push(row)
   }
 
+  return {
+    result: {
+      chunks,
+      renames,
+      added,
+      updated,
+      unchanged,
+      renamed,
+      addedRows,
+      updatedRows,
+      renamedRows,
+      toDelete: [],
+      toKeep: [],
+      staleDeadRows: [],
+      staleAliveRows: [],
+      anchorHits,
+      collapsed,
+    },
+    freshDisplayKeys,
+    claimedOldIds,
+  }
+}
+
+export async function diffCloudreveData(
+  data: RawDataItem[],
+  existing: AlistbRow[],
+  pathExists: (decodedPath: string) => Promise<boolean>,
+  kungalDisplay: Map<string, string> = new Map(),
+): Promise<CloudreveDiffResult> {
+  const { result, freshDisplayKeys, claimedOldIds } = diffCloudreveFresh(
+    data,
+    existing,
+    kungalDisplay,
+  )
+
   // 库中有条目但搜索结果缺失：先验证路径是否仍存在，再决定保留/删除。
   // 验证请求失败（网络/超时）视为"仍存在"保守保留 —— 只有 Cloudreve 明确返回
   // "路径不存在"（CloudreveError）才判定删除，避免瞬时故障导致批量误删。
@@ -460,23 +507,21 @@ export async function diffCloudreveData(
     }
   }
 
-  return {
-    chunks,
-    renames,
-    added,
-    updated,
-    unchanged,
-    renamed,
-    addedRows,
-    updatedRows,
-    renamedRows,
-    toDelete,
-    toKeep,
-    staleDeadRows,
-    staleAliveRows,
-    anchorHits,
-    collapsed,
-  }
+  return { ...result, toDelete, toKeep, staleDeadRows, staleAliveRows }
+}
+
+/**
+ * 手动指定 ID 的抓取：只算「这些文件夹要写什么」，绝不产生删除。
+ *
+ * 全量 diff 的删除判定依赖「搜索结果完整」，手动抓取只搜了指定的几个 ID，
+ * 其余条目一律视为仍然存在 —— 否则一次抓取就会把整库判成缺失并逐条验证路径。
+ */
+export function diffCloudreveScoped(
+  data: RawDataItem[],
+  existing: AlistbRow[],
+  kungalDisplay: Map<string, string> = new Map(),
+): CloudreveDiffResult {
+  return diffCloudreveFresh(data, existing, kungalDisplay).result
 }
 
 /**
