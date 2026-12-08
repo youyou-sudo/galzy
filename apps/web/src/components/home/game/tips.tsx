@@ -151,7 +151,7 @@ export const GlgczujmDl = () => {
 					如无法下载 / 速度慢，这里推荐机场
 				</p>
 
-				<AlertDescription>
+				<div>
 					<ul className="flex flex-col gap-1.5 text-sm list-disc list-inside text-muted-foreground">
 						{glgc.map((item) => (
 							<li key={item.name}>
@@ -173,7 +173,7 @@ export const GlgczujmDl = () => {
 							</li>
 						))}
 					</ul>
-				</AlertDescription>
+				</div>
 			</div>
 		</aside>
 	);
