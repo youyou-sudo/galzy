@@ -24,10 +24,21 @@ const FULL_WIDTH_RANGES: [number, number][] = [
 	[0x20000, 0x3fffd],
 ];
 
+/**
+ * 省略号 U+2026 不落在上面的全角区间里，但按约定记 2 个单位：
+ * CJK 字体里省略号按全角渲染，实现也按 2 个单位做预算，
+ * 这里显式声明同一个约定（仍不 import 实现的私有函数）。
+ */
+const ELLIPSIS_WIDTH = 2;
+
 const width = (text: string) => {
 	let total = 0;
 	for (const char of text) {
 		const cp = char.codePointAt(0) ?? 0;
+		if (cp === 0x2026) {
+			total += ELLIPSIS_WIDTH;
+			continue;
+		}
 		const full = FULL_WIDTH_RANGES.some(([lo, hi]) => cp >= lo && cp <= hi);
 		total += full ? 2 : 1;
 	}
