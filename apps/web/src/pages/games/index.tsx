@@ -21,7 +21,6 @@ import {
 import { EmptyState } from "@web/components/shared/empty-state";
 import { PageHeader } from "@web/components/shared/page-header";
 import { Button } from "@web/components/ui/button";
-import { Skeleton } from "@web/components/ui/skeleton";
 import { seoTemplate } from "@web/config/seoTemplate";
 import { setViewportPreloadPaused } from "@web/hooks/use-viewport-preload";
 import { Link, useNavigate } from "@web/lib/nav";
@@ -768,36 +767,5 @@ function GamesBreadcrumb() {
 				</BreadcrumbItem>
 			</BreadcrumbList>
 		</Breadcrumb>
-	);
-}
-
-/**
- * 路由 pending：面包屑与页头是真实内容（标题/描述/图标直接复用），
- * 只有搜索框、排序条与卡片网格出骨架，数据到达时不出现整页跳动。
- */
-function GamesPagePending() {
-	return (
-		<div>
-			<GamesBreadcrumb />
-			<PageHeader
-				icon={Gamepad2}
-				title="全部游戏"
-				description="浏览所有收录的 Galgame 作品"
-			/>
-			<div className="mb-4 w-full max-w-xl">
-				<Skeleton
-					className="w-full h-10 rounded-xl"
-					style={{
-						viewTransitionName: "site-search-bar",
-						viewTransitionClass: "site-search-bar",
-					}}
-				/>
-			</div>
-			<div className="flex gap-2 items-center mb-6">
-				<Skeleton className="h-8 w-40 rounded-xl" />
-				<Skeleton className="h-8 w-24 rounded-xl" />
-			</div>
-			<GameCardGridSkeleton />
-		</div>
 	);
 }
