@@ -29,6 +29,27 @@ export const getCmments = defineBff(z.object({
 		return res as StripUnknown<NonNullable<typeof res>> | null;
 	});
 
+/**
+ * 全站最新评论（根评论 + 各层回复，不按目标过滤）。
+ *
+ * 走专用的 `/comments/latest` 而不是 `/comments`：后者写死了只返回根评论
+ * （parentId 为 null），并且按 `isPinned desc, createdAt desc` 排——那是「某个
+ * 目标下」的置顶语义，全站流里只该按时间排。新接口按 createdAt desc 取
+ * `limit` 条，帖子可见性在 API 侧批量过滤（不可见帖子的评论被剔除，不整条 404）。
+ */
+export const getLatestComments = defineBff(z.object({
+			limit: z.optional(z.number()),
+		}), async ({ data }) => {
+		const { data: res, error } = await api.comments.latest.get({
+			query: {
+				limit: data.limit,
+			},
+			...cookiePass(),
+		});
+		elysiaErrorF(error);
+		return res as StripUnknown<NonNullable<typeof res>> | null;
+	});
+
 export const createCmments = defineBff(z.object({
 			targetType: z.string(),
 			targetId: z.string(),

@@ -1,3 +1,7 @@
+import {
+	SPOTLIGHT_SHOW_MS,
+	SpotlightFrame,
+} from "@web/components/shared/spotlight-frame";
 import { Button } from "@web/components/ui/button";
 import {
 	type AnchorScroll,
@@ -6,14 +10,7 @@ import {
 import { useNavigate } from "@web/lib/nav";
 import { cn } from "@web/lib/utils";
 import { Download } from "lucide-react";
-import {
-	useCallback,
-	useEffect,
-	useLayoutEffect,
-	useRef,
-	useState,
-} from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 /**
  * 「下载」定位按钮 + 文件列表高亮框。
@@ -26,34 +23,22 @@ import { createPortal } from "react-dom";
  * - 2 秒内按 Esc 或点列表/按钮之外的空白处，可提前淡出。
  *
  * 实现要点：
- * - 高亮框**常驻 DOM**、只切 `opacity`：淡入淡出都是一条 CSS transition，
- *   不需要「等动画播完再卸载」的相位机，也不依赖动画库的 fill-mode；
- * - `pointer-events: none`，永远不拦截列表的点击与悬停；
+ * - 高亮框本身是共用的 `@web/components/shared/spotlight-frame`（评论锚点跳转
+ *   也用同一份，视觉/动画不会两处漂移）；这里只负责「什么时候亮」；
  * - 定位滚动复用 `@web/lib/anchor-scroll` 的缓慢缓动（与攻略页签锚定同一套），
- *   不是原生 `scrollIntoView({ behavior: "smooth" })` 的浏览器时长；
- * - 只依赖 `react-dom` 的 portal + 原生 `ResizeObserver`，**不引入任何第三方库**；
- * - 高亮框处在**文档坐标**（portal 到 body + absolute），滚动时自动跟随，
- *   不需要 scroll 监听；只在「显示中」才挂 ResizeObserver / resize 监听。
+ *   不是原生 `scrollIntoView({ behavior: "smooth" })` 的浏览器时长。
  */
 
 /** 文件列表容器上的锚点属性（挂在页面 tab 内容的外层 div 上） */
 export const DOWNLOAD_TARGET_ATTR = "data-download-target";
 
 /** 高亮框展示时长：到点自动淡出。 */
-export const SHOW_MS = 2_000;
+export const SHOW_MS = SPOTLIGHT_SHOW_MS;
 
-/** 高亮框相对列表外扩的像素：形成「括号」而不是贴着内容。 */
-const SPOTLIGHT_OUTSET = 6;
-
-type SpotlightRect = {
-	top: number;
-	left: number;
-	width: number;
-	height: number;
-};
+const TARGET_SELECTOR = `[${DOWNLOAD_TARGET_ATTR}]`;
 
 function findTarget(): HTMLElement | null {
-	return document.querySelector<HTMLElement>(`[${DOWNLOAD_TARGET_ATTR}]`);
+	return document.querySelector<HTMLElement>(TARGET_SELECTOR);
 }
 
 export function DownloadSpotlight({
@@ -71,9 +56,6 @@ export function DownloadSpotlight({
 	const [shown, setShown] = useState(false);
 	/** 点击时不在下载页签：等切回来再高亮 */
 	const [pendingShow, setPendingShow] = useState(false);
-	/** 仅在客户端挂 portal，避免 SSR 访问 document */
-	const [mounted, setMounted] = useState(false);
-	const [rect, setRect] = useState<SpotlightRect | null>(null);
 
 	const hideTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
 		undefined,
@@ -92,7 +74,6 @@ export function DownloadSpotlight({
 	}, []);
 
 	useEffect(() => {
-		setMounted(true);
 		return () => {
 			clearHideTimer();
 			cancelScroll();
@@ -136,40 +117,6 @@ export function DownloadSpotlight({
 		clearHideTimer();
 		setShown(false);
 	}, [isDownloadTab, clearHideTimer]);
-
-	// 显示期间测量：存**文档坐标**，配合 portal + absolute，滚动时无需重算。
-	// 用 layout effect：在 paint 前完成测量，淡入的第一帧位置就是对的。
-	useLayoutEffect(() => {
-		if (!shown) return; // 隐藏时保留上次 rect，淡出期间位置不跳
-		const target = findTarget();
-		if (!target) return;
-		const measure = () => {
-			const r = target.getBoundingClientRect();
-			setRect({
-				top: r.top + window.scrollY - SPOTLIGHT_OUTSET,
-				left: r.left + window.scrollX - SPOTLIGHT_OUTSET,
-				width: r.width + SPOTLIGHT_OUTSET * 2,
-				height: r.height + SPOTLIGHT_OUTSET * 2,
-			});
-		};
-		measure();
-		// 文件树展开/收起、数据到达都会改变高度，跟着更新。
-		// 老 WebView 可能没有 ResizeObserver：缺失时退化为「显示那一刻测一次」，
-		// 不能让异常从 layout effect 抛出（会连累整棵详情页子树）。
-		const observer =
-			typeof ResizeObserver === "undefined"
-				? null
-				: new ResizeObserver(measure);
-		observer?.observe(target);
-		// 列表**上方**内容变化（字体切换、顶栏广告图到达）会让整块位移但不改自身尺寸，
-		// 顺带观察根元素高度变化，尽量把这类位移也跟上。
-		observer?.observe(document.documentElement);
-		window.addEventListener("resize", measure);
-		return () => {
-			observer?.disconnect();
-			window.removeEventListener("resize", measure);
-		};
-	}, [shown]);
 
 	// 显示期间：Esc / 点列表与按钮之外的空白处 → 提前淡出
 	useEffect(() => {
@@ -221,26 +168,14 @@ export function DownloadSpotlight({
 				<Download aria-hidden="true" />
 				下载
 			</Button>
-			{mounted
-				? createPortal(
-						// z-30：盖在正文卡片之上、顶栏(50)与弹窗(50)之下；
-						// pointer-events-none：绝不拦截列表的点击/悬停
-						<div
-							aria-hidden="true"
-							data-download-spotlight=""
-							data-shown={shown ? "" : undefined}
-							className="pointer-events-none absolute z-30 rounded-2xl bg-primary/[0.05] ring-2 ring-primary/70 transition-opacity duration-200 ease-out motion-reduce:transition-none"
-							style={{
-								top: rect?.top ?? 0,
-								left: rect?.left ?? 0,
-								width: rect?.width ?? 0,
-								height: rect?.height ?? 0,
-								opacity: shown ? 1 : 0,
-							}}
-						/>,
-						document.body,
-					)
-				: null}
+			<SpotlightFrame
+				target={TARGET_SELECTOR}
+				shown={shown}
+				attributes={{
+					"data-download-spotlight": "",
+					"data-shown": shown ? "" : undefined,
+				}}
+			/>
 		</>
 	);
 }

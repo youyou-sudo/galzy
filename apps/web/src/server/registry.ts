@@ -118,6 +118,7 @@ export const bffRegistry: Record<string, BffImplLike> = {
 	"collections.getCollectionPreview": collections.getCollectionPreview,
 	"collections.getCollectionsWithPreview": collections.getCollectionsWithPreview,
 	"comments.getCmments": comments_index.getCmments,
+	"comments.getLatestComments": comments_index.getLatestComments,
 	"comments.createCmments": comments_index.createCmments,
 	"comments.updateComment": comments_index.updateComment,
 	"comments.deleteComment": comments_index.deleteComment,

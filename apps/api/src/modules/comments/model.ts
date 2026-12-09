@@ -11,6 +11,14 @@ export namespace CommentModel {
     excludeReplies: t.Optional(t.Boolean()),
   })
 
+  /**
+   * 全站最新评论（含回复）。只按条数取，不做分页：消费方是首页卡片，
+   * 固定渲染几行，没有「下一页」入口。
+   */
+  export const Latest = t.Object({
+    limit: t.Optional(t.Number({ default: 6, minimum: 1, maximum: 50 })),
+  })
+
   export const Create = t.Object({
     targetType: t.String(),
     targetId: t.String(),
@@ -33,6 +41,7 @@ export namespace CommentModel {
   })
 
   export type list = typeof List.static
+  export type latest = typeof Latest.static
   export type create = typeof Create.static
   export type update = typeof Update.static
   export type changeStatus = typeof ChangeStatus.static

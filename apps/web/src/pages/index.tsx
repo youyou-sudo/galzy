@@ -4,6 +4,7 @@ import { CollectionsSection } from "@web/components/home/collections-section";
 import { HomeHero } from "@web/components/home/home-hero";
 import { HotGamesSection } from "@web/components/home/hot-games-section";
 import { HotTagsSection } from "@web/components/home/hot-tags-section";
+import { LatestActivitySection } from "@web/components/home/latest-activity-section";
 import SearchInput from "@web/components/home/search/Search";
 import { seoTemplate } from "@web/config/seoTemplate";
 import { useIdlePreload } from "@web/hooks/use-idle-preload";
@@ -68,6 +69,7 @@ function HomePage({
 			<HotTagsSection tags={rankings.tag} />
 			<HotGamesSection games={rankings.game} />
 			<CollectionsSection />
+			<LatestActivitySection />
 		</>
 	);
 }

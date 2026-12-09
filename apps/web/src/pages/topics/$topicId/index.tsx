@@ -5,6 +5,7 @@ import { ApiError } from "@web/lib";
 import { Link, useNavigate } from "@web/lib/nav";
 import { CommentActions } from "@web/components/cmments/comment-actions";
 import { CommentMarkdown } from "@web/components/cmments/comment-markdown";
+import { CommentPermalink } from "@web/components/cmments/comment-permalink";
 import { CommentThreadSkeleton } from "@web/components/cmments/comment-skeleton";
 import { ReplyEidtInput } from "@web/components/cmments/reply-edit-input";
 import {
@@ -15,6 +16,7 @@ import {
 	commentThread,
 } from "@web/components/cmments/thread-classes";
 import { RichContent } from "@web/components/RichContent";
+import { SpotlightFrame } from "@web/components/shared/spotlight-frame";
 import { TopicDetailSkeleton } from "@web/components/topics/topic-detail-skeleton";
 import {
 	AlertDialog,
@@ -42,7 +44,12 @@ import { Card, CardContent, CardHeader } from "@web/components/ui/card";
 import { EmptyState } from "@web/components/shared/empty-state";
 import { SectionHeader } from "@web/components/shared/section-header";
 import { seoTemplate } from "@web/config/seoTemplate";
+import {
+	commentAnchorId,
+	useCommentAnchor,
+} from "@web/hooks/use-comment-anchor";
 import { formatCount } from "@web/lib/format-count";
+import { formatRelativeTime } from "@web/lib/format-relative-time";
 import { cn } from "@web/lib/utils";
 import { seoMeta, truncateText } from "@web/lib/seo";
 import { authClient } from "@web/server/auth/auth-client";
@@ -65,21 +72,6 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-
-function formatTime(dateStr: string) {
-	const date = new Date(dateStr);
-	const now = new Date();
-	const diff = now.getTime() - date.getTime();
-	const minutes = Math.floor(diff / 60000);
-	const hours = Math.floor(diff / 3600000);
-	const days = Math.floor(diff / 86400000);
-
-	if (minutes < 1) return "刚刚";
-	if (minutes < 60) return `${minutes} 分钟前`;
-	if (hours < 24) return `${hours} 小时前`;
-	if (days < 30) return `${days} 天前`;
-	return date.toLocaleDateString("zh-CN");
-}
 
 const byCreatedAtAsc = (a: any, b: any) =>
 	Date.parse(a.createdAt) - Date.parse(b.createdAt);
@@ -264,7 +256,7 @@ function TopicDetailPage({
 							{(topic as any).user?.name}
 						</span>
 						<span className="text-xs tabular-nums text-muted-foreground">
-							{formatTime((topic as any).createdAt)}
+							{formatRelativeTime((topic as any).createdAt)}
 						</span>
 						{/* 阅读数：累计浏览量（galrc_stat_windows kind='topic_view'）。
 						    详情页 HTML 由 CDN 缓存（s-maxage=120），冷缓存命中的页面上
@@ -434,6 +426,11 @@ function TopicComments({
 		},
 	});
 
+	// 评论锚点：带 #comment-<id> 的链接进来时，缓慢滚到那条评论 + 淡入高亮框。
+	// 这里的评论是客户端 useQuery 拉的（SSR 时只有骨架），所以 hook 会先等元素
+	// 出现再定位；必须在 `if (isLoading)` 之前调用，否则 hook 顺序会错位。
+	const anchor = useCommentAnchor();
+
 	if (isLoading) {
 		return <TopicCommentsSkeleton />;
 	}
@@ -442,6 +439,11 @@ function TopicComments({
 
 	return (
 		<div className="space-y-4">
+			<SpotlightFrame
+				target={anchor.target}
+				shown={anchor.shown}
+				attributes={{ "data-comment-spotlight": "" }}
+			/>
 			{!readOnly && (
 				<ReplyEidtInput
 					targetType={targetType}
@@ -490,7 +492,9 @@ function CommentCard({
 	readOnly?: boolean;
 }) {
 	return (
-		<div className="py-3 first:pt-0 last:pb-0">
+		// id 是一级评论的锚点（链接 #comment-<id> 靠它定位）。不加 scroll-mt-*：
+		// 滚动统一走 @web/lib/anchor-scroll，它自己让位 html 的 scroll-padding-top。
+		<div id={commentAnchorId(comment.id)} className="py-3 first:pt-0 last:pb-0">
 			<div className={commentPrimaryRow}>
 				<Avatar className={commentPrimaryAvatar}>
 					<AvatarImage
@@ -508,7 +512,7 @@ function CommentCard({
 						</span>
 						<span className="flex shrink-0 gap-2 items-center ml-auto text-xs text-muted-foreground">
 							<span className="tabular-nums">
-								{formatTime(comment.createdAt)}
+								{formatRelativeTime(comment.createdAt)}
 							</span>
 							{session && !readOnly && (
 								<button
@@ -525,6 +529,7 @@ function CommentCard({
 									回复
 								</button>
 							)}
+							<CommentPermalink id={comment.id} />
 							<CommentActions
 								comment={comment}
 								currentUserId={session?.user?.id}
@@ -588,7 +593,12 @@ function ReplyList({
 	return (
 		<div className={depth === 0 ? commentReplyRail : ""}>
 			{sorted.map((reply) => (
-				<div className="py-1.5 first:pt-0 last:pb-0" key={reply.id}>
+				// 每一层回复的锚点（回复扁平化渲染，每条只出现一次，id 唯一）
+				<div
+					className="py-1.5 first:pt-0 last:pb-0"
+					key={reply.id}
+					id={commentAnchorId(reply.id)}
+				>
 					<div className="flex gap-2">
 						<Avatar className={commentReplyAvatar}>
 							<AvatarImage
@@ -610,7 +620,7 @@ function ReplyList({
 									</span>
 								)}
 								<span className="text-xs tabular-nums text-muted-foreground">
-									{formatTime(reply.createdAt)}
+									{formatRelativeTime(reply.createdAt)}
 								</span>
 								{session && !readOnly && (
 									<button
@@ -627,6 +637,7 @@ function ReplyList({
 										回复
 									</button>
 								)}
+								<CommentPermalink id={reply.id} />
 								<CommentActions
 									comment={reply}
 									currentUserId={session?.user?.id}

@@ -3,6 +3,7 @@ import { emailServer } from '@api/libs/seedMail'
 import { ModerationService } from '@api/modules/moderation/service'
 import {
   assertTopicVisible,
+  filterVisibleTopicIds,
   type TopicViewer,
 } from '@api/modules/topics/service'
 import {
@@ -135,6 +136,90 @@ export const CommentService = {
       total,
       totalPages: Math.ceil(total / limit),
     }
+  },
+
+  /**
+   * 全站最新评论（根评论 + 各层回复混排），给首页「最新评论」卡片用。
+   *
+   * 与 getComments 的三处差异都是有意的：
+   * - **不限 depth**：回复也是一条真实评论，首页流里要能出现；
+   * - **不按 isPinned 排**：置顶是「那个目标下」的置顶，全站聚合流按 createdAt
+   *   desc 排才成立；
+   * - 不改 getComments 的语义：游戏评论页 / 帖子详情页依赖「只返回根评论、
+   *   回复挂在 re 里」这个结构。
+   *
+   * 帖子可见性用**批量**过滤而不是像 getComments 那样 `assertTopicVisible`
+   * 整条 404：这是全站聚合流，某条评论所属帖子不可见只该剔除那一行，不能让
+   * 整页评论流消失。游戏等其它 targetType 没有状态概念，不额外过滤。
+   */
+  async getLatestComments(
+    { limit = 6 }: CommentModel.latest,
+    viewer?: TopicViewer | null,
+  ) {
+    // 可见性是在查完之后按 targetId 批量剔除的，剔完可能不足 limit 条，
+    // 所以先多取一些留余量；封顶 200 防止 limit 放大后一次拉太多行。
+    const fetchLimit = Math.min(limit * 4, 200)
+
+    const rows = await db
+      .select({
+        id: comments.id,
+        targetType: comments.targetType,
+        targetId: comments.targetId,
+        parentId: comments.parentId,
+        rootId: comments.rootId,
+        depth: comments.depth,
+        content: comments.content,
+        type: comments.type,
+        createdAt: comments.createdAt,
+        // 公开聚合流不带 email：getComments 带是因为后台/详情页在用，
+        // 首页卡片只需要展示昵称与头像，没必要扩大暴露面。
+        user: sql<{
+          id: string
+          name: string
+          image: string
+        } | null>`
+          CASE WHEN ${users.id} IS NOT NULL
+            THEN json_build_object('id', ${users.id}, 'name', ${users.name}, 'image', ${users.image})
+            ELSE NULL
+          END
+        `.as('user'),
+        // 被回复的人：回复行靠它渲染「回复 @某人」。
+        reUser: sql<{
+          id: string
+          name: string
+          image: string
+        } | null>`
+          CASE WHEN ${comments.replyToUserId} IS NOT NULL
+            THEN (SELECT row_to_json("ru".*) FROM (SELECT "id", "name", "image" FROM "galrc_user" WHERE "id" = ${comments.replyToUserId}) "ru")
+            ELSE NULL
+          END
+        `.as('reUser'),
+      })
+      .from(comments)
+      .leftJoin(users, eq(comments.userId, users.id))
+      .where(eq(comments.status, 'normal'))
+      .orderBy(desc(comments.createdAt))
+      .limit(fetchLimit)
+
+    // 帖子可见性：只有 topic 类目标有「未发布/已删除」状态，其余类型不查。
+    const topicIds = rows
+      .filter((row) => row.targetType === 'topic')
+      .map((row) => row.targetId)
+    const visibleTopicIds =
+      topicIds.length > 0
+        ? new Set(await filterVisibleTopicIds(topicIds, viewer))
+        : null
+
+    const visible = visibleTopicIds
+      ? rows.filter(
+          (row) =>
+            row.targetType !== 'topic' || visibleTopicIds.has(row.targetId),
+        )
+      : rows
+
+    // 不返回 total：过滤发生在查询之后，SQL count 会把不可见帖子的评论也算进去，
+    // 而首页卡片固定渲染 limit 行、没有分页入口，没有消费方，给个错的数字不如不给。
+    return { comments: visible.slice(0, limit) }
   },
 
   // 管理后台 - 获取所有评论（含回复，扁平化）

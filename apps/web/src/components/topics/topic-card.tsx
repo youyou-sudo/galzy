@@ -2,24 +2,9 @@ import { Link } from "@web/lib/nav";
 import { Avatar, AvatarFallback, AvatarImage } from "@web/components/ui/avatar";
 import { Card, CardContent, CardHeader } from "@web/components/ui/card";
 import { useViewportPreload } from "@web/hooks/use-viewport-preload";
+import { formatRelativeTime } from "@web/lib/format-relative-time";
 import { Heart, MessageSquare } from "lucide-react";
 import { useRef } from "react";
-
-function formatTime(dateStr: Date | string | null) {
-	if (!dateStr) return "未知";
-	const date = new Date(dateStr);
-	const now = new Date();
-	const diff = now.getTime() - date.getTime();
-	const minutes = Math.floor(diff / 60000);
-	const hours = Math.floor(diff / 3600000);
-	const days = Math.floor(diff / 86400000);
-
-	if (minutes < 1) return "刚刚";
-	if (minutes < 60) return `${minutes} 分钟前`;
-	if (hours < 24) return `${hours} 小时前`;
-	if (days < 30) return `${days} 天前`;
-	return date.toLocaleDateString("zh-CN");
-}
 
 interface TopicCardProps {
 	topic: {
@@ -85,7 +70,7 @@ export function TopicCard({ topic }: TopicCardProps) {
 							{topic.user?.name}
 						</span>
 						<span className="shrink-0 ml-auto text-xs tabular-nums text-muted-foreground">
-							{formatTime(topic.createdAt)}
+							{formatRelativeTime(topic.createdAt)}
 						</span>
 					</div>
 					<h3

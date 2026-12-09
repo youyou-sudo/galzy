@@ -3,7 +3,10 @@ import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@web/lib/nav'
 import { memo, useMemo } from 'react'
 import { EmptyState } from '@web/components/shared/empty-state'
+import { SpotlightFrame } from '@web/components/shared/spotlight-frame'
+import { commentAnchorId, useCommentAnchor } from '@web/hooks/use-comment-anchor'
 import { elysiaErrorF } from '@web/lib'
+import { formatRelativeTime } from '@web/lib/format-relative-time'
 import { authClient } from '@web/server/auth/auth-client'
 import { getCmments } from '@web/server/comments'
 import { replycardActions } from '@web/stores/reply-edit-input'
@@ -18,6 +21,7 @@ import { Badge } from '../ui/badge'
 import { ReplyEidtInput } from './reply-edit-input'
 import { CommentMarkdown } from './comment-markdown'
 import { CommentActions } from './comment-actions'
+import { CommentPermalink } from './comment-permalink'
 import {
   commentPrimaryAvatar,
   commentPrimaryRow,
@@ -49,23 +53,6 @@ const typeLabelMap: Record<
     className: 'text-warning bg-warning/10',
     icon: ShieldQuestionMark,
   },
-}
-
-// 兼容 string 与 Date 两种形态：API 经 Eden/Elysia 返回的时间戳是 ISO 字符串，
-// 而 SSR 序列化（seroval）或某些内部路径可能给到真正的 Date 对象。
-function formatTime(dateStr: string | Date) {
-  const date = new Date(dateStr)
-  const now = new Date()
-  const diff = now.getTime() - date.getTime()
-  const minutes = Math.floor(diff / 60000)
-  const hours = Math.floor(diff / 3600000)
-  const days = Math.floor(diff / 86400000)
-
-  if (minutes < 1) return '刚刚'
-  if (minutes < 60) return `${minutes} 分钟前`
-  if (hours < 24) return `${hours} 小时前`
-  if (days < 30) return `${days} 天前`
-  return date.toLocaleDateString('zh-CN')
 }
 
 const Route = getRouteApi('/:id/comment')
@@ -108,7 +95,14 @@ const ReplyItem = memo(function ReplyItem({
     // 避免 3 层嵌套后正文被挤到半屏宽。
     <div className={depth === 0 ? commentReplyRail : 'mt-1'}>
       {replies.map((reply) => (
-        <div className="py-1.5 first:pt-0 last:pb-0" key={reply.id}>
+        // id 是每层回复的锚点（链接 #comment-<id> 靠它定位）。回复是扁平化渲染的，
+        // 每条只出现一次，所以 id 唯一。不加 scroll-mt-*：滚动统一走
+        // @web/lib/anchor-scroll，它自己让位 html 的 scroll-padding-top。
+        <div
+          className="py-1.5 first:pt-0 last:pb-0"
+          key={reply.id}
+          id={commentAnchorId(reply.id)}
+        >
           <div className="flex gap-2">
             <Avatar className={commentReplyAvatar}>
               <AvatarImage src={reply.user?.image || ''} alt={reply.user?.name} />
@@ -127,7 +121,7 @@ const ReplyItem = memo(function ReplyItem({
                   </span>
                 )}
                 <span className="text-xs tabular-nums text-muted-foreground">
-                  {formatTime(reply.createdAt.toString())}
+                  {formatRelativeTime(reply.createdAt)}
                 </span>
                 <button
                   type="button"
@@ -142,6 +136,7 @@ const ReplyItem = memo(function ReplyItem({
                 >
                   回复
                 </button>
+                <CommentPermalink id={reply.id} />
                 <CommentActions
                   comment={reply}
                   currentUserId={currentUserId}
@@ -206,6 +201,11 @@ export function CommentItem({ targetType }: { targetType: string }) {
     [data?.comments],
   )
 
+  // 评论锚点：带 #comment-<id> 的链接进来时，缓慢滚到那条评论 + 淡入高亮框。
+  // loader 给了 initialData，所以 SSR HTML 里就有评论（原生 hash 跳转先到位的
+  // 情况下 anchor-scroll 会判定「已到位」跳过空动画，高亮照常显示）。
+  const anchor = useCommentAnchor()
+
   if (data?.comments.length === 0)
     return (
       <EmptyState
@@ -218,11 +218,22 @@ export function CommentItem({ targetType }: { targetType: string }) {
 
   return (
     <div className={`${commentThread} mt-3 divide-y divide-border/60`}>
+      <SpotlightFrame
+        target={anchor.target}
+        shown={anchor.shown}
+        attributes={{ 'data-comment-spotlight': '' }}
+      />
       {data?.comments?.map((items: any) => {
         const typeMeta = typeLabelMap[items.type]
         const IconComponent = typeMeta?.icon
         return (
-          <div key={items.id} className="py-3 first:pt-0 last:pb-0">
+          // 一级评论的锚点 id（链接 #comment-<id> 靠它定位）。unique 有保证：
+          // 列表只返回根评论，回复挂在各自的根下面各渲染一次。
+          <div
+            key={items.id}
+            id={commentAnchorId(items.id)}
+            className="py-3 first:pt-0 last:pb-0"
+          >
             <div className={commentPrimaryRow}>
               <Avatar className={commentPrimaryAvatar}>
                 <AvatarImage
@@ -251,7 +262,7 @@ export function CommentItem({ targetType }: { targetType: string }) {
                   )}
                   <span className="flex shrink-0 gap-2 items-center ml-auto text-xs text-muted-foreground">
                     <span className="tabular-nums">
-                      {formatTime(items.createdAt)}
+                      {formatRelativeTime(items.createdAt)}
                     </span>
                     {session && (
                       <button
@@ -268,6 +279,7 @@ export function CommentItem({ targetType }: { targetType: string }) {
                         回复
                       </button>
                     )}
+                    <CommentPermalink id={items.id} />
                     <CommentActions
                       comment={items}
                       currentUserId={session?.user?.id}

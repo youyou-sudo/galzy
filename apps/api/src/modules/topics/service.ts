@@ -64,6 +64,41 @@ export async function assertTopicVisible(
   }
 }
 
+/**
+ * 批量版可见性过滤：从一批帖子 id 里挑出当前访问者能看到的那些（返回字符串 id）。
+ *
+ * 给「挂在帖子下的数据」的**聚合流**用（如全站最新评论）：那里一条流里混着多条
+ * 不同帖子的数据，不能像详情页那样一条不可见就整条 404，只能把不可见帖子的行
+ * 剔掉。规则与 assertTopicVisible 共用 canViewTopic，不另写一套。
+ *
+ * 注意 id 的形态：调用方手里多是 `comments.targetId`（varchar），这里统一转成
+ * 数字查 articles.id，返回字符串，方便直接与 targetId 比对。
+ */
+export async function filterVisibleTopicIds(
+  ids: (string | number)[],
+  viewer?: TopicViewer | null,
+): Promise<string[]> {
+  const numericIds = [
+    ...new Set(
+      ids.map((id) => Number(id)).filter((id) => Number.isInteger(id)),
+    ),
+  ]
+  if (numericIds.length === 0) return []
+
+  const rows = await db
+    .select({
+      id: articles.id,
+      userId: articles.author,
+      status: articles.status,
+    })
+    .from(articles)
+    .where(and(inArray(articles.id, numericIds), eq(articles.type, 'topic')))
+
+  return rows
+    .filter((row) => canViewTopic(row, viewer))
+    .map((row) => String(row.id))
+}
+
 export const TopicService = {
   async getTopics(
     {

@@ -22,6 +22,25 @@ export const comments = new Elysia({ prefix: '/comments' })
       query: CommentModel.List,
     },
   )
+  // 首页「最新评论」：全站聚合流（根评论 + 各层回复），不按目标过滤。
+  // 该模块只有 GET `/` 与 GET `/admin` 两个字面量路由，没有 GET `/:id`，
+  // 所以 `/latest` 不会被参数路由吃掉。
+  .get(
+    '/latest',
+    async ({ query, request }) => {
+      // 聚合流里混着帖子评论，可见性要跟随帖子：不按 targetType 短路，
+      // 一律取会话交给 service 做批量过滤（未登录时 viewer 为 null，
+      // 只能看到已发布帖子下的评论）。
+      const session = await auth.api.getSession({ headers: request.headers })
+      return await CommentService.getLatestComments(
+        query,
+        topicViewerOf(session),
+      )
+    },
+    {
+      query: CommentModel.Latest,
+    },
+  )
   .get(
     '/admin',
     async ({ query }) => {

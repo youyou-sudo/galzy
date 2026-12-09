@@ -143,6 +143,29 @@ describe("HomePagePending", () => {
 		expect(collectionsContent).toContain("更多合集 →");
 	});
 
+	it("底部双栏：标题行是真实 HTML，只有 6 条帖子 / 6 条评论是骨架", () => {
+		const markup = renderPending();
+
+		expect(count(markup, "最新帖子")).toBe(1);
+		expect(count(markup, "最新评论")).toBe(1);
+
+		// 帖子栏有「更多帖子 →」真实链接；评论栏站内没有公开列表页，不放 action
+		const topicsContent = sectionOf(markup, "最新帖子", "最新评论");
+		expect(topicsContent).toContain("更多帖子 →");
+		expect(topicsContent).toContain('href="/topics?');
+		expect(topicsContent).toContain("page=1");
+		// 6 行骨架 × 3 片（头像 / 标题 / 昵称+时间）
+		expect(count(topicsContent, 'data-slot="skeleton"')).toBe(18);
+
+		const commentsContent = sectionOf(markup, "最新评论");
+		expect(commentsContent).not.toContain("更多评论");
+		// 6 行骨架 × 4 片（头像 / 昵称 / 两行正文）
+		expect(count(commentsContent, 'data-slot="skeleton"')).toBe(24);
+
+		// 两栏共用同一个 md 栅格
+		expect(markup).toContain("grid gap-4 md:grid-cols-2");
+	});
+
 	it("不再有整页骨架与假的标题骨架", () => {
 		const markup = renderPending();
 
