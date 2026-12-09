@@ -105,8 +105,9 @@ export function GameDetailPending({ id }: { id: string }) {
 				<Card className="ring-border/60">
 					<CardContent>
 						<GameTabSkeleton tab={currentTab as GameTabKey} />
+						{/* 下载提示与页内广告只属于下载页签，和 game-layout-page 同一套门控 */}
 						{currentTab === "download" ? <DownloadTips /> : null}
-			<Glgczujm />
+						{currentTab === "download" ? <Glgczujm /> : null}
 					</CardContent>
 				</Card>
 			</div>

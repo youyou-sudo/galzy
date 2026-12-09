@@ -1,5 +1,6 @@
 import { Tabs, TabsList, TabsTrigger } from "@web/components/ui/tabs";
 import { type AnchorScroll, scrollElementToTop } from "@web/lib/anchor-scroll";
+import { gameTabOf } from "@web/lib/game-tab";
 import { Link, usePathname, useRouter } from "@web/lib/nav";
 import { cn } from "@web/lib/utils";
 import {
@@ -12,13 +13,9 @@ import {
 } from "lucide-react";
 import { type RefObject, useLayoutEffect, useRef } from "react";
 
-const TAB_SEGMENTS = new Set([
-	"characters",
-	"walkthrough",
-	"comment",
-	"translate",
-	"relations",
-]);
+// 页签判定的实现在 `@web/lib/game-tab`（纯函数，根布局也要用，不能带 UI 依赖）；
+// 这里保留 re-export，现有 `import { gameTabOf } from ".../GameTabs"` 继续可用。
+export { gameTabOf };
 
 /** 页签容器：与顶栏同样的药丸底 + 发丝边；窄屏横向滚动但隐藏滚动条 */
 const tabListClass = cn(
@@ -36,17 +33,6 @@ const tabTriggerClass = cn(
 	"data-active:text-foreground data-active:bg-muted/60 data-active:shadow-none",
 	"focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
 );
-
-/**
- * 由 pathname 推断当前页签：/<id>/<segment> 的第二段属于页签段就用它，
- * 否则（含 /<id> 本身，以及 walkthrough 下嵌套的 /:walkthroughId）归到默认的下载页签。
- * 详情页 pending 态（game-detail-pending.tsx）复用同一判定，避免两处逻辑漂移：
- * 以后新增页签只改这里，pending 的内容区骨架不会掉回文件列表。
- */
-export function gameTabOf(pathname: string): string {
-	const segment = pathname.split("/").filter(Boolean)[1];
-	return segment && TAB_SEGMENTS.has(segment) ? segment : "download";
-}
 
 /** 页签栏根元素上的锚点属性：单测/浏览器调试靠它认出「被锚定的那一条」。 */
 export const GAME_TAB_ANCHOR_ATTR = "data-game-tab-anchor";

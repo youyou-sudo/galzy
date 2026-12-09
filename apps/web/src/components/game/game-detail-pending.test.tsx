@@ -186,4 +186,23 @@ describe("GameDetailPending", () => {
 		expect(markup).not.toContain("cover.webp");
 		expect(markup).toContain('data-slot="aspect-ratio"');
 	});
+
+	it("下载提示与页内广告只在下载页签出现", () => {
+		const download = renderToString(<GameDetailPending id="v17" />);
+		expect(download).toContain("IDM");
+		expect(download).toContain("如无法下载 / 速度慢");
+
+		for (const pathname of [
+			"/v17/characters",
+			"/v17/walkthrough",
+			"/v17/comment",
+			"/v17/translate",
+			"/v17/relations",
+		]) {
+			routerMock.pathname = pathname;
+			const markup = renderToString(<GameDetailPending id="v17" />);
+			expect(markup, pathname).not.toContain("IDM");
+			expect(markup, pathname).not.toContain("如无法下载 / 速度慢");
+		}
+	});
 });

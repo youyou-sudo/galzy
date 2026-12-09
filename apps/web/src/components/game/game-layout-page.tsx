@@ -82,9 +82,10 @@ export default function GameLayoutPage({
 				<CardContent>
 					{/* 下载定位按钮的高亮锚点：包住 tab 内容本体（不含下方推荐位） */}
 					<div data-download-target="">{children}</div>
-					{/* 下载提示只属于下载页签：攻略/讨论页没有文件可下，这句是噪音 */}
+					{/* 下载提示与页内广告都只属于下载页签：攻略/讨论/统计页没有文件可下，
+					    「如无法下载 / 速度慢」这类推荐在这些页面上只是噪音 */}
 					{isDownloadTab ? <DownloadTips /> : null}
-					<Glgczujm />
+					{isDownloadTab ? <Glgczujm /> : null}
 				</CardContent>
 			</Card>
 		</div>

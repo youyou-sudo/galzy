@@ -16,6 +16,7 @@ import {
 } from "@web/lib/adverts";
 import { loadNavAdSlot, loadTopAdSlot } from "@web/lib/adverts-data";
 import { AUTH_QUERY_KEY } from "@web/lib/auth-session-key";
+import { showsGameAds } from "@web/lib/game-tab";
 import { isPersonalizedPath } from "@web/lib/is-personalized-path";
 import { NavPathProvider, usePathname } from "@web/lib/nav";
 import { useSeedQueries } from "@web/lib/query-seed";
@@ -218,7 +219,11 @@ function AppChrome({
 				tabIndex={-1}
 				className="flex-1 px-4 pt-[var(--app-header-height)] mx-auto w-full max-w-7xl outline-none sm:px-6"
 			>
-				<TopAdSlot />
+				{/* 顶部横幅属于「下载页」：条目页只有下载页签显示，其它页签（详情/攻略/
+				    讨论/统计/系列）与全站其它页面的显示规则见 lib/game-tab.ts。
+				    pathname 来自 usePathname()，SSR 首帧取的是根布局下发的真实路径，
+				    因此服务端与 hydration 首帧判定一致，不会出现广告先出后消失。 */}
+				{showsGameAds(pathname) ? <TopAdSlot /> : null}
 				{children}
 			</main>
 			<Footer />
