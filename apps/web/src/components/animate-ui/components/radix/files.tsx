@@ -65,7 +65,8 @@ function FolderTrigger({
 					<FolderPrimitive className="flex gap-2 justify-between items-center p-2 pointer-events-none">
 						<div
 							className={cn(
-								"flex gap-2 items-center",
+								// min-w-0 + flex-1：长文件名可以靠 truncate 吃宽度、尾部顶到右缘
+								"flex gap-2 items-center min-w-0 flex-1",
 								gitStatus === "untracked" && "text-green-400",
 								gitStatus === "modified" && "text-amber-400",
 								gitStatus === "deleted" && "text-red-400",
@@ -136,7 +137,7 @@ function FileItem({
 				)}
 				onClick={onClick}
 			>
-				<div className="flex gap-2 items-center pointer-events-none">
+				<div className="flex gap-2 items-center min-w-0 flex-1 pointer-events-none">
 					<FileIconPrimitive>
 						<Icon className="size-4.5" />
 					</FileIconPrimitive>

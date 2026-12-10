@@ -17,12 +17,6 @@ export function displayFolderName(name: string): string {
 	return stripped || name;
 }
 
-/** 省略号统一用一个码点（U+2026），截断结果里只出现一次，位于中间 */
-const ELLIPSIS = "…";
-
-/** 省略号自身占 2 个半角宽度单位，做预算时要一起算进去 */
-const ELLIPSIS_WIDTH = 2;
-
 /**
  * 尾段（最后一个 `.` 之后）不超过这么多「半角宽度单位」才算扩展名，
  * 再长基本是标题的一部分。
@@ -68,32 +62,6 @@ const countWidth = (text: string) => {
 	return width;
 };
 
-/** 从头部按宽度取字符；一个都放不下时也至少取 1 个，保证头段非空 */
-function headByWidth(chars: string[], budget: number): string {
-	let width = 0;
-	let end = 0;
-	while (end < chars.length) {
-		const next = width + countWidth(chars[end]);
-		if (next > budget && end > 0) break;
-		width = next;
-		end += 1;
-	}
-	return chars.slice(0, end).join("");
-}
-
-/** 从尾部按宽度取字符；一个都放不下时也至少取 1 个，保证尾段非空 */
-function tailByWidth(chars: string[], budget: number): string {
-	let width = 0;
-	let start = chars.length;
-	while (start > 0) {
-		const next = width + countWidth(chars[start - 1]);
-		if (next > budget && start < chars.length) break;
-		width = next;
-		start -= 1;
-	}
-	return chars.slice(start).join("");
-}
-
 /**
  * 超长名字要保留的尾部：扩展名优先；数字分卷后缀（`.7z.001` / `.png.001`）
  * 连同前面那段扩展名一起保留，否则截断后只剩 `…001`，看不出是什么文件。
@@ -119,45 +87,18 @@ function nameTail(name: string): string {
 }
 
 /**
- * 文件名中间截断（纯展示变换，不改 item.id / 下载链接）。
+ * 把文件名拆成「头部 + 要保留的尾部」：尾部要保证贴住容器右缘时用。
  *
- * - `maxChars` 是「半角宽度预算」：ASCII / 半角符号算 1，CJK 与全角字符算 2，
- *   默认 48 ≈ 48 个 ASCII 字符或 24 个全角字符；
- * - 宽度不超过预算时原样返回，短名零改动；
- * - 超长时保留头尾、中间放一个 `…`（自身占 2 个宽度单位）：尾部优先保住
- *   扩展名与数字分卷后缀，头部预算约为剩余可分配宽度的 60%；
- * - 头部与尾部都保证非空；预算连「头 1 字 + 省略号 + 尾 1 字」都放不下时
- *   按该最小值处理，单个全角字可能让结果超出预算 1 个单位（已无更小的可用结果）。
+ * 宽度预算交给 CSS：头部用 `truncate` 吃掉多余宽度（省略号自然落在头尾之间），
+ * 尾部 `shrink-0` 永远完整显示并顶到边框 —— 这样不用测量容器像素，
+ * 宽屏窄屏都刚好填满一行。
+ *
+ * 认不出扩展名时 tail 为空串，调用方让头部独占整行即可。
  */
-export function middleTruncateName(name: string, maxChars = 48): string {
-	const limit = Math.max(
-		ELLIPSIS_WIDTH + 2,
-		Math.floor(Number.isFinite(maxChars) ? maxChars : 48),
-	);
-	if (countWidth(name) <= limit) return name;
-
-	const chars = Array.from(name);
-
-	// 尾段预算：扩展名优先；认不出扩展名时按比例取一小段尾巴。
-	// 同时给头部留 1 个宽度单位，避免头部被挤成空串。
-	const extensionWidth = countWidth(nameTail(name));
-	const tailBudget = Math.max(
-		1,
-		Math.min(
-			extensionWidth || Math.ceil(limit * 0.25),
-			limit - ELLIPSIS_WIDTH - 1,
-		),
-	);
-	const headBudget = Math.max(
-		1,
-		Math.floor((limit - ELLIPSIS_WIDTH - tailBudget) * 0.6),
-	);
-
-	return [
-		headByWidth(chars, headBudget),
-		ELLIPSIS,
-		tailByWidth(chars, tailBudget),
-	].join("");
+export function splitFileName(name: string): { head: string; tail: string } {
+	const tail = nameTail(name);
+	if (!tail || tail.length >= name.length) return { head: name, tail: "" };
+	return { head: name.slice(0, name.length - tail.length), tail };
 }
 
 /**

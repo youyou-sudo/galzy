@@ -42,7 +42,7 @@ import { getFileIcon, isImageFile } from "@web/lib/file-icon";
 import {
 	buildFileTreeView,
 	displayFolderName,
-	middleTruncateName,
+	splitFileName,
 } from "@web/lib/file-tree";
 import { getRouteApi } from "@web/lib/nav";
 import { commitAfterViewTransition } from "@web/lib/reveal-gate";
@@ -52,7 +52,7 @@ import { downCardStore, downmodalActions } from "@web/stores/downCardData";
 import { AlertTriangle, Info, RefreshCw } from "lucide-react";
 import { MotionConfig } from "motion/react";
 import { tryit } from "radash";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 // 查询配置独立成模块：见 download-options-queries.ts 顶部注释（避免本组件的
 // animate-ui / motion 依赖经 route loader 的 import 被提升进 entry chunk）。
@@ -230,6 +230,81 @@ const FileListAdminRefresh = ({ id }: { id: string }) => {
 	);
 };
 
+/**
+ * 文件名行：中间截断，且末尾贴住右缘。
+ *
+ * 只靠 CSS 做不到「放得下就正常连排、放不下才中间截断且尾巴顶边」：
+ * 用 flex + truncate 时头部不会自动撑开（尾巴停在内容末尾，右边留一条空白），
+ * 给头部加 flex-1 又会让短名被拉出一段空隙。所以这里按容器实际宽度量一次：
+ * 整名放得下就原样输出；放不下就二分出「最长可显示的头部」，拼成
+ * `头部…扩展名`，让结果刚好填满这一行。
+ */
+const FileName = ({ name }: { name: string }) => {
+	const { head, tail } = splitFileName(name);
+	const boxRef = useRef<HTMLSpanElement>(null);
+	const probeRef = useRef<HTMLSpanElement>(null);
+	/** 头部保留的字符数；head.length 表示不截断 */
+	const [headChars, setHeadChars] = useState(head.length);
+
+	useLayoutEffect(() => {
+		const box = boxRef.current;
+		const probe = probeRef.current;
+		if (!box || !probe) return;
+
+		const fit = () => {
+			const available = box.clientWidth;
+			// 未排版（SSR / jsdom）时量不出宽度，先按完整名字渲染
+			if (!available) {
+				setHeadChars(head.length);
+				return;
+			}
+			probe.textContent = name;
+			if (probe.scrollWidth <= available) {
+				setHeadChars(head.length);
+				return;
+			}
+			// 尾巴本身都放不下时，退化成只截头部（不再保留扩展名）
+			const withTail = (count: number) => `${head.slice(0, count)}…${tail}`;
+			let lo = 0;
+			let hi = head.length;
+			let best = 0;
+			while (lo <= hi) {
+				const mid = (lo + hi) >> 1;
+				probe.textContent = withTail(mid);
+				if (probe.scrollWidth <= available) {
+					best = mid;
+					lo = mid + 1;
+				} else {
+					hi = mid - 1;
+				}
+			}
+			setHeadChars(best);
+		};
+
+		fit();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(fit);
+		observer.observe(box);
+		return () => observer.disconnect();
+	}, [name, head, tail]);
+
+	const truncated = headChars < head.length;
+
+	return (
+		<span className="relative block w-full min-w-0" ref={boxRef}>
+			{/* 量文字用的探针：同字体、不换行、不可见，宽度不受容器限制 */}
+			<span
+				aria-hidden="true"
+				className="absolute top-0 left-0 -z-10 invisible overflow-hidden whitespace-nowrap"
+				ref={probeRef}
+			/>
+			<span className="block truncate">
+				{truncated ? `${head.slice(0, headChars)}…${tail}` : name}
+			</span>
+		</span>
+	);
+};
+
 // ---------- 文件浏览器组件 ----------
 // 导出给单测直接渲染（download-options.test.tsx 覆盖多目录作品的显示）
 export const FileExplorer = ({
@@ -253,12 +328,12 @@ export const FileExplorer = ({
 		return nodes.map((item) => {
 			if (item.type === "folder" && !item.volumes) {
 				// 目录名只展示文本名：网盘里的 `[vndb-v…]` 锚点前缀对用户无意义；
-				// 过长的目录名同样中间截断，完整名字放 title。
+				// 名字原样展示（超长由 CSS 折行），完整名字同时放 title。
 				const folderName = displayFolderName(item.name);
 				return (
 					<FolderItem value={item.id} key={item.id}>
-						<FolderTrigger title={item.name}>
-							{middleTruncateName(folderName)}
+						<FolderTrigger className="min-w-0 flex-1" title={item.name}>
+							<FileName name={folderName} />
 						</FolderTrigger>
 						{item.children?.length ? (
 							<FolderContent>
@@ -295,10 +370,11 @@ export const FileExplorer = ({
 							type="button"
 						>
 							<FileItem
+								className="min-w-0 flex-1"
 								title={item.name}
 								icon={getFileIcon(item.name, item.format)}
 							>
-								{middleTruncateName(item.name)}
+								<FileName name={item.name} />
 							</FileItem>
 						</button>
 					</GameCoverLightbox>
@@ -308,12 +384,13 @@ export const FileExplorer = ({
 			// 文件行按扩展名显示图标（映射与下载弹窗共用 lib/file-icon）
 			return (
 				<FileItem
+					className="min-w-0 flex-1"
 					title={item.name}
 					icon={getFileIcon(item.name, item.format)}
 					key={item.id}
 					onClick={() => onFileClick(item)}
 				>
-					{middleTruncateName(item.name)}
+					<FileName name={item.name} />
 				</FileItem>
 			);
 		});
@@ -434,10 +511,10 @@ export const DownCardDialog = () => {
 								</ItemMedia>
 								<ItemContent className="min-w-0">
 									<ItemTitle
+										className="w-full text-xs leading-snug"
 										title={item.name}
-										className="w-full text-xs leading-snug line-clamp-2 break-all"
 									>
-										{middleTruncateName(item.name)}
+										<FileName name={item.name} />
 									</ItemTitle>
 									<ItemDescription className="text-xs leading-none tabular-nums">
 										{item.size}

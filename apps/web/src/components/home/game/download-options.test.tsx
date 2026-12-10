@@ -62,9 +62,9 @@ describe("FileExplorer", () => {
 			/>,
 		);
 
-		expect(screen.getByText("【PC电脑端生肉】.rar")).toBeTruthy();
-		expect(screen.getByText("【PC电脑端中文】.rar")).toBeTruthy();
-		expect(screen.getByText("【汉化补丁】.rar")).toBeTruthy();
+		expect(screen.getByTitle("【PC电脑端生肉】.rar")).toBeTruthy();
+		expect(screen.getByTitle("【PC电脑端中文】.rar")).toBeTruthy();
+		expect(screen.getByTitle("【汉化补丁】.rar")).toBeTruthy();
 	});
 
 	it("目录名只展示文本名，锚点前缀（含连续多个）不出现", () => {
@@ -108,7 +108,7 @@ describe("FileExplorer", () => {
 				onFileClick={onClick}
 			/>,
 		);
-		fireEvent.click(screen.getByText("【汉化补丁】.rar"));
+		fireEvent.click(screen.getByTitle("【汉化补丁】.rar"));
 
 		expect(onClick).toHaveBeenCalledWith(
 			expect.objectContaining({
@@ -124,7 +124,7 @@ describe("FileExplorer", () => {
 
 		render(<FileExplorer gameId="v1" items={[only]} onFileClick={() => {}} />);
 
-		expect(screen.getByText("game.rar")).toBeTruthy();
+		expect(screen.getByTitle("game.rar")).toBeTruthy();
 		expect(screen.queryByText("[vndb-v1] 唯一")).toBeNull();
 	});
 
@@ -157,7 +157,7 @@ describe("FileExplorer", () => {
 			screen.queryByRole("button", { name: "查看图片 xxx.png.001" }),
 		).toBeNull();
 
-		fireEvent.click(screen.getByText("xxx.png.001"));
+		fireEvent.click(screen.getByTitle("xxx.png.001"));
 
 		expect(onClick).toHaveBeenCalledWith(
 			expect.objectContaining({
