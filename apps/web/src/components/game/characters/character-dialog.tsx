@@ -1,4 +1,8 @@
 import { Image } from "@unpic/react";
+import {
+	ThumbhashBackdrop,
+	useImageLoadedState,
+} from "@web/components/shared/thumbhash-backdrop";
 import { AspectRatio } from "@web/components/ui/aspect-ratio";
 import { Badge } from "@web/components/ui/badge";
 import { Button } from "@web/components/ui/button";
@@ -116,6 +120,8 @@ function CharacterDialogBody({
 	const [failedId, setFailedId] = useState<string | null>(null);
 	const placeholder = useThumbHashDataUrl(view.imageThumbhash);
 	const imageUrl = failedId === view.id ? null : view.imageUrl;
+	/** 同理按 URL 记「已解码完成的那张」：弹窗换角色不重挂，占位底要跟着重置 */
+	const loaded = useImageLoadedState(imageUrl);
 	// 立绘画幅可能不是 3:4（kungal 头像是 250×300，无头像时回退全身 figure），
 	// 弹窗按图片自身比例展示，避免把全身立绘裁成半身
 	const portraitRatio = getImageRatio(view.imageWidth, view.imageHeight, 3 / 4);
@@ -151,20 +157,19 @@ function CharacterDialogBody({
 					<AspectRatio ratio={portraitRatio} className="overflow-hidden">
 						{imageUrl ? (
 							<>
-								{placeholder && (
-									<img
-										alt=""
-										aria-hidden="true"
-										className="absolute inset-0 w-full h-full object-cover"
-										src={placeholder}
-									/>
-								)}
+								<ThumbhashBackdrop
+									className="absolute inset-0 object-cover w-full h-full"
+									src={placeholder}
+									visible={!loaded.loaded}
+								/>
 								<Image
 									alt={view.name}
 									className="absolute inset-0 w-full h-full object-cover"
 									decoding="async"
 									height={view.imageHeight ?? FALLBACK_IMAGE_HEIGHT}
 									onError={() => setFailedId(view.id)}
+									onLoad={loaded.onLoad}
+									ref={loaded.ref}
 									src={imageUrl}
 									width={view.imageWidth ?? FALLBACK_IMAGE_WIDTH}
 								/>

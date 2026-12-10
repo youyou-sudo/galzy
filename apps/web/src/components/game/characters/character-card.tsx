@@ -1,4 +1,8 @@
 import { Image } from "@unpic/react";
+import {
+	ThumbhashBackdrop,
+	useImageLoadedState,
+} from "@web/components/shared/thumbhash-backdrop";
 import { AspectRatio } from "@web/components/ui/aspect-ratio";
 import { Badge } from "@web/components/ui/badge";
 import { useThumbHashDataUrl } from "@web/lib/image";
@@ -42,6 +46,9 @@ export function CharacterCard({
 	const [failed, setFailed] = useState(false);
 	const placeholder = useThumbHashDataUrl(character.imageThumbhash);
 	const imageUrl = failed ? null : character.imageUrl;
+	/** 立绘带透明通道，占位底必须在真图就绪后收掉（不能只靠层级遮挡）；
+	 * 「挂载时已经解码完」的情况由 useImageLoadedState 自己补上 */
+	const loaded = useImageLoadedState(imageUrl);
 	// 无图占位：姓名首字（CJK 一个字，拉丁名取首字母大写）
 	const initial = character.name.trim().slice(0, 1) || "?";
 	const roleLabel = roleLabelOf(character.rosterRole);
@@ -61,14 +68,11 @@ export function CharacterCard({
 				<AspectRatio ratio={3 / 4} className="overflow-hidden">
 					{imageUrl ? (
 						<>
-							{placeholder && (
-								<img
-									alt=""
-									aria-hidden="true"
-									className="absolute inset-0 w-full h-full object-cover"
-									src={placeholder}
-								/>
-							)}
+							<ThumbhashBackdrop
+								className="absolute inset-0 object-cover w-full h-full"
+								src={placeholder}
+								visible={!loaded.loaded}
+							/>
 							<Image
 								alt={character.name}
 								className="absolute inset-0 w-full h-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.03]"
@@ -76,6 +80,8 @@ export function CharacterCard({
 								height={character.imageHeight ?? FALLBACK_IMAGE_HEIGHT}
 								loading="lazy"
 								onError={() => setFailed(true)}
+								onLoad={loaded.onLoad}
+								ref={loaded.ref}
 								src={imageUrl}
 								width={character.imageWidth ?? FALLBACK_IMAGE_WIDTH}
 							/>

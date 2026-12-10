@@ -3,6 +3,10 @@ import {
 	type CharacterView,
 	roleLabelOf,
 } from "@web/components/game/characters/character-types";
+import {
+	ThumbhashBackdrop,
+	useImageLoadedState,
+} from "@web/components/shared/thumbhash-backdrop";
 import { AspectRatio } from "@web/components/ui/aspect-ratio";
 import { Badge } from "@web/components/ui/badge";
 import {
@@ -157,6 +161,8 @@ function RouteCard({
 	const [failed, setFailed] = useState(false);
 	const placeholder = useThumbHashDataUrl(roster?.imageThumbhash);
 	const imageUrl = failed ? null : (roster?.imageUrl ?? null);
+	/** 立绘是透明 PNG：占位底必须在真图就绪后收掉，不能只靠层级遮挡 */
+	const loaded = useImageLoadedState(imageUrl);
 	const initial = name.trim().slice(0, 1) || "?";
 	const roleLabel = roster?.rosterRole ? roleLabelOf(roster.rosterRole) : null;
 
@@ -181,14 +187,11 @@ function RouteCard({
 				<AspectRatio className="overflow-hidden" ratio={3 / 4}>
 					{imageUrl ? (
 						<>
-							{placeholder ? (
-								<img
-									alt=""
-									aria-hidden="true"
-									className="absolute inset-0 h-full w-full object-cover"
-									src={placeholder}
-								/>
-							) : null}
+							<ThumbhashBackdrop
+								className="absolute inset-0 object-cover w-full h-full"
+								src={placeholder}
+								visible={!loaded.loaded}
+							/>
 							<Image
 								alt={name}
 								className="absolute inset-0 h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.03]"
@@ -196,6 +199,8 @@ function RouteCard({
 								height={roster?.imageHeight ?? FALLBACK_IMAGE_HEIGHT}
 								loading="lazy"
 								onError={() => setFailed(true)}
+								onLoad={loaded.onLoad}
+								ref={loaded.ref}
 								src={imageUrl}
 								width={roster?.imageWidth ?? FALLBACK_IMAGE_WIDTH}
 							/>
