@@ -1,21 +1,15 @@
 import { Link } from "@web/lib/nav";
 import { BBCodeRenderer, getDescriptionPreview } from "@web/components/bbcode";
-import { TagsCard } from "@web/components/home/game/tags";
-import { Button } from "@web/components/ui/button";
 import {
-	Dialog,
-	DialogContent,
-	DialogHeader,
-	DialogTitle,
-	DialogTrigger,
-} from "@web/components/ui/dialog";
-import { useBrowserBackModal } from "@web/hooks/use-browser-back-modal";
+	GAME_DESCRIPTION_ANCHOR_ID,
+	handleGameDescriptionLinkClick,
+} from "@web/components/game/game-description";
+import { TagsCard } from "@web/components/home/game/tags";
 import { formatLooseDate } from "@web/lib";
 import { cn } from "@web/lib/utils";
 import type { getGameDetail } from "@web/server/game";
 import { producerHeroActions } from "@web/stores/producerHeroStore";
 import { Search } from "lucide-react";
-import { useState } from "react";
 
 type GameData = NonNullable<Awaited<ReturnType<typeof getGameDetail>>>;
 
@@ -29,13 +23,6 @@ export function GameInfo({ game, gameId }: { game: GameData; gameId: string }) {
 	const descriptionPreview = description
 		? getDescriptionPreview(description)
 		: null;
-	const [descriptionOpen, setDescriptionOpen] = useState(false);
-	const { onOpenChange: onDescriptionOpenChange } = useBrowserBackModal({
-		modalId: `game-description:${gameId}`,
-		open: descriptionOpen,
-		onOpen: () => setDescriptionOpen(true),
-		onClose: () => setDescriptionOpen(false),
-	});
 
 	// 先算出过滤结果再决定是否渲染整行：producers 为空数组（kungal-only 条目
 	// 常无厂商数据）时，只判断 game?.producers 仍会渲染出「开发」「发行」
@@ -144,39 +131,28 @@ export function GameInfo({ game, gameId }: { game: GameData; gameId: string }) {
 			)}
 
 			{description && descriptionPreview && (
-				<Dialog open={descriptionOpen} onOpenChange={onDescriptionOpenChange}>
-					<div className="mt-3 max-w-3xl">
-						<div className={eyebrowClass}>游戏简介</div>
-						<div className="mt-1.5 text-sm leading-relaxed text-foreground/85">
-							<div className="line-clamp-2 sm:line-clamp-3">
-								<BBCodeRenderer inline text={descriptionPreview.text} />
-							</div>
-							<DialogTrigger
-								render={
-									<Button
-										variant="link"
-										size="sm"
-										className="px-0 mt-0.5 h-6 text-xs text-primary"
-									/>
-								}
-							>
-								查看更多
-							</DialogTrigger>
+				<div className="mt-3 max-w-3xl">
+					<div className={eyebrowClass}>游戏简介</div>
+					<div className="mt-1.5 text-sm leading-relaxed text-foreground/85">
+						<div className="line-clamp-2 sm:line-clamp-3">
+							<BBCodeRenderer inline text={descriptionPreview.text} />
 						</div>
+						{/* 完整版在「详情」页签的角色列表上方：跳过去并带上锚点，
+						    到页后由 GameDescription 用 anchor-scroll 缓慢滚过去。
+						    resetScroll={false} 是为了不让 furin 的位置复位盖掉那段慢滚
+						    （和 GameTabs 切攻略页签时同一处处理）。 */}
+						<Link
+							to="/:id/characters"
+							params={{ id: gameId }}
+							hash={GAME_DESCRIPTION_ANCHOR_ID}
+							onClick={handleGameDescriptionLinkClick}
+							resetScroll={false}
+							className="inline-flex items-center justify-center h-6 px-0 text-xs text-primary underline-offset-4 hover:underline"
+						>
+							查看更多
+						</Link>
 					</div>
-					<DialogContent className="overflow-hidden max-h-[85vh] sm:max-w-2xl">
-						<DialogHeader>
-							<DialogTitle>游戏简介</DialogTitle>
-						</DialogHeader>
-						<div className="overflow-x-hidden overflow-y-auto min-w-0 min-h-0 max-h-[70vh] text-sm leading-relaxed text-foreground/85">
-							<BBCodeRenderer
-								text={
-									game?.otherData?.description || game?.vn?.description || ""
-								}
-							/>
-						</div>
-					</DialogContent>
-				</Dialog>
+				</div>
 			)}
 
 			{/* Tags section */}

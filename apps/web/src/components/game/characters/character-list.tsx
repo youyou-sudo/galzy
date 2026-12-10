@@ -206,7 +206,8 @@ export function CharacterList({
 				)}
 				{others.length > 0 && (
 					<section className="space-y-3">
-						<h3 className="flex gap-1.5 items-baseline text-sm font-semibold">
+						{/* 比外层「登场角色」小一档：它是同一个区段里的子分组，不是并列区块 */}
+						<h3 className="flex gap-1.5 items-baseline text-xs font-semibold text-foreground/85">
 							其他登场角色
 							<span className="text-xs font-normal text-muted-foreground">
 								{others.length}

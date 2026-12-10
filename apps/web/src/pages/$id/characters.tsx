@@ -1,5 +1,6 @@
 import { defineRoute } from "@teyik0/furin";
 import { CharactersPage } from "@web/components/game/characters/characters-page";
+import { gameDescriptionText } from "@web/components/game/game-description";
 import { seoTemplate } from "@web/config/seoTemplate";
 import { gameTitleOf } from "@web/lib/seo";
 import { getGameCharacters } from "@web/server/game";
@@ -34,4 +35,9 @@ export const route = defineRoute("/$id/characters")
 			{ name: "description", content: gameDescription(game) },
 		],
 	}))
-	.page(({ characters }) => <CharactersPage data={characters} />);
+	.page(({ characters, game }) => (
+		<CharactersPage
+			data={characters}
+			description={gameDescriptionText(game ?? null)}
+		/>
+	));
