@@ -3,6 +3,7 @@ import {
 	GameDescription,
 	gameSectionTitleClass,
 } from "@web/components/game/game-description";
+import { useBrowserBackModal } from "@web/hooks/use-browser-back-modal";
 import { useCallback, useMemo, useState } from "react";
 import { CharacterDialog } from "./character-dialog";
 import { CharacterList } from "./character-list";
@@ -37,14 +38,28 @@ export function CharactersPage({
 		enabled: open && Boolean(selected?.id),
 	});
 
-	const handleSelect = useCallback((character: CharacterView) => {
-		setSelected(character);
-		setOpen(true);
-	}, []);
+	/**
+	 * 弹窗走浏览器历史：打开时 pushState 一条带 modalId 的历史记录。
+	 * 手机端返回手势 / 返回按钮只会弹掉这条记录并关掉弹窗，不会直接退回上一个路由
+	 * （与下载弹窗 DownCardDialog 同一套机制）。
+	 */
+	const { openModal, onOpenChange } = useBrowserBackModal({
+		// 固定 id：同页只会有一个角色弹窗。若把角色 id 拼进来，换角色时 modalId
+		// 变化会触发 hook 的「切换即关闭 + 清掉历史记录」分支，弹窗刚开就被关掉。
+		modalId: "character-info",
+		open,
+		onOpen: () => setOpen(true),
+		onClose: () => setOpen(false),
+	});
 
-	const handleOpenChange = useCallback((next: boolean) => {
-		setOpen(next);
-	}, []);
+	const handleSelect = useCallback(
+		(character: CharacterView) => {
+			setSelected(character);
+			// 同步进历史栈：早于 Dialog 渲染遮罩，返回手势才有记录可弹
+			openModal();
+		},
+		[openModal],
+	);
 
 	const handleRetry = useCallback(() => {
 		void detail.refetch();
@@ -70,7 +85,7 @@ export function CharactersPage({
 				isDetailLoading={
 					detail.isPending || (detail.isFetching && detail.data === undefined)
 				}
-				onOpenChange={handleOpenChange}
+				onOpenChange={onOpenChange}
 				onRetry={handleRetry}
 				open={open}
 			/>
