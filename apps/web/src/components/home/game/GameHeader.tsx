@@ -25,7 +25,7 @@ function gameDisplayTitle(game: GameData) {
 	return preferredGameTitle(game) || aliasFirstLine || "未知作品";
 }
 
-/** 别名行：去掉所有中文标题本身（zh-Hans / zh / zh-Hant），多行以「、」连成一行 */
+/** 又名行：去掉所有中文标题本身（zh-Hans / zh / zh-Hant），多行以「、」连成一行 */
 function gameAliases(game: GameData) {
 	const titleSet = new Set(
 		(game?.vn?.titles ?? [])
@@ -159,7 +159,7 @@ export function GameCover({
 	);
 }
 
-/** 标题 + 别名：单独占正文首行，不再和封面共用 float 流。 */
+/** 标题 + 又名：单独占正文首行，不再和封面共用 float 流。 */
 export function GameTitle({ game, id }: { game: GameData; id: string }) {
 	const displayTitle = gameDisplayTitle(game);
 	const aliases = gameAliases(game);
@@ -177,7 +177,7 @@ export function GameTitle({ game, id }: { game: GameData; id: string }) {
 			</h1>
 			{aliases && (
 				<p className="mt-1 max-w-3xl text-xs leading-relaxed line-clamp-1 text-muted-foreground">
-					别名：{aliases}
+					又名：{aliases}
 				</p>
 			)}
 		</div>

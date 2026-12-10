@@ -15,7 +15,7 @@ type GameSeoSource = {
 /** 旧布局 head 的 description 文案（页签页沿用同一份，保持 meta 合并语义） */
 function gameDescription(game: GameSeoSource | undefined) {
 	const title = gameTitleOf(game);
-	return `${title} 资源下载，游戏别名：${game?.vn?.alias || "无"}，简介：${game?.vn?.description || "暂无简介"}`;
+	return `${title} 资源下载，又名：${game?.vn?.alias || "无"}，简介：${game?.vn?.description || "暂无简介"}`;
 }
 
 /**

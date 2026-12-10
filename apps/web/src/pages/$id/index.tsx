@@ -10,10 +10,10 @@ type GameSeoSource = {
 	vn?: { alias?: string | null; description?: string | null } | null;
 } | null;
 
-/** 旧布局 head 的 description 文案（含别名 / 简介），页签页共用 */
+/** 旧布局 head 的 description 文案（含又名 / 简介），页签页共用 */
 function downloadDescription(game: GameSeoSource | undefined) {
 	const title = gameTitleOf(game);
-	return `${title} 资源下载，游戏别名：${game?.vn?.alias || "无"}，简介：${game?.vn?.description || "暂无简介"}`;
+	return `${title} 资源下载，又名：${game?.vn?.alias || "无"}，简介：${game?.vn?.description || "暂无简介"}`;
 }
 
 /**
