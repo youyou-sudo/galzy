@@ -365,6 +365,7 @@ export const ModerationService = {
     }
   },
 
+  // 管理员专用：邮箱仅在此返回，供后台审核溯源；路由已有 isAdmin 守卫。
   /** 审核页列表：默认只看待处理，分面计数供顶部筛选展示。 */
   async listQueue(query: ModerationModel.queueList) {
     const page = Math.max(1, Number(query.page ?? 1))

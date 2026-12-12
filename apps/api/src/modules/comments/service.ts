@@ -18,6 +18,7 @@ import {
   isNull,
 } from 'drizzle-orm'
 import { status } from 'elysia'
+import { withEmailOnlyForSelf } from './author-email'
 import type { CommentModel } from './model'
 
 /** 用户本人发表的评论可编辑 / 可删除的时限：12 小时。 */
@@ -124,9 +125,17 @@ export const CommentService = {
       }
     }
 
+    // 邮箱只给作者本人看：库里查出的作者行都带 email，返回前按 viewer 裁剪，
+    // 根评论的 user、每条回复的 user 与 reUser 都要过同一层（见 author-email.ts）。
+    const viewerUserId = viewer?.userId ?? null
     const enriched = commentsData.map((c) => ({
       ...c,
-      re: repliesByRoot.get(c.id) ?? [],
+      user: withEmailOnlyForSelf(c.user, viewerUserId),
+      re: (repliesByRoot.get(c.id) ?? []).map((reply) => ({
+        ...reply,
+        user: withEmailOnlyForSelf(reply.user, viewerUserId),
+        reUser: withEmailOnlyForSelf(reply.reUser, viewerUserId),
+      })),
     }))
 
     const total = Number(countResult?.total ?? 0)
@@ -171,8 +180,9 @@ export const CommentService = {
         content: comments.content,
         type: comments.type,
         createdAt: comments.createdAt,
-        // 公开聚合流不带 email：getComments 带是因为后台/详情页在用，
-        // 首页卡片只需要展示昵称与头像，没必要扩大暴露面。
+        // 公开聚合流不带 email：邮箱只允许作者本人可见自己的，
+        // 公开接口（getComments）对非本人返回时同样不带 email 字段，
+        // 首页卡片只需要展示昵称与头像。
         user: sql<{
           id: string
           name: string
@@ -222,6 +232,7 @@ export const CommentService = {
     return { comments: visible.slice(0, limit) }
   },
 
+  // 管理员专用（含回复，扁平化）：邮箱仅在此返回，供后台溯源；路由已有 isAdmin 守卫。
   // 管理后台 - 获取所有评论（含回复，扁平化）
   async getCommentsForAdmin({
     targetType,

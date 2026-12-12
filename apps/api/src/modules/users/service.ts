@@ -6,6 +6,7 @@ import type { UsersModel } from './model'
 const EMAIL_PROVIDER_ID = 'credential'
 
 export const UserService = {
+  // 管理员专用：邮箱仅在此返回，供后台用户管理/搜索；路由已有 isAdmin 守卫。
   /**
    * 后台用户列表。
    *

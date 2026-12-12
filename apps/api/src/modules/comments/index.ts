@@ -10,12 +10,11 @@ export const comments = new Elysia({ prefix: '/comments' })
   .get(
     '/',
     async ({ query, request }) => {
-      // 帖子评论跟随帖子可见性：未发布/已删除的帖子只有归属者与管理员能读；
-      // 游戏等目标类型没有状态概念，不额外查会话。
-      const session =
-        query?.targetType === 'topic'
-          ? await auth.api.getSession({ headers: request.headers })
-          : null
+      // 无条件取会话：帖子评论要跟随帖子可见性，且评论里的邮箱只允许作者本人
+      // 可见自己的（getComments 按 viewer 裁剪），非帖子目标也不能跳过取会话，
+      // 否则未登录/他人身份就能拿到任何人的邮箱。未登录时 viewer 为 null，
+      // 接口仍公开返回，只是所有作者对象都不带 email。
+      const session = await auth.api.getSession({ headers: request.headers })
       return await CommentService.getComments(query, topicViewerOf(session))
     },
     {
