@@ -2,6 +2,7 @@ import { DownloadSpotlight } from "@web/components/home/game/download-spotlight"
 import { GameCover, GameTitle } from "@web/components/home/game/GameHeader";
 import { GameInfo } from "@web/components/home/game/GameInfo";
 import { GameTabs, gameTabOf } from "@web/components/home/game/GameTabs";
+import { PurchaseLinks } from "@web/components/home/game/purchase-links";
 import { DownloadTips, Glgczujm } from "@web/components/home/game/tips";
 import { Card, CardContent } from "@web/components/ui/card";
 import { useIdlePreload } from "@web/hooks/use-idle-preload";
@@ -70,8 +71,15 @@ export default function GameLayoutPage({
 					{/* 移动端单列：封面自行居中、按钮占满整行；桌面端第二轨宽 = 封面宽 */}
 					<div className="order-1 flex flex-col gap-2 self-start sm:order-2">
 						<GameCover game={game} id={id} />
-						{/* 所有页签都保留「下载」入口；不在下载页签时点击会先切回去 */}
-						<DownloadSpotlight gameId={id} isDownloadTab={isDownloadTab} />
+						{/* 所有页签都保留「下载」入口；不在下载页签时点击会先切回去。
+						    「下载 / 正版购买」同一行：下载占 3/4、购物车占 1/4；
+						    购买链接缺失时 PurchaseLinks 返回 null，下载按钮占满整行 */}
+						<div className="flex gap-1">
+							<div className="min-w-0 flex-6">
+								<DownloadSpotlight gameId={id} isDownloadTab={isDownloadTab} />
+							</div>
+							<PurchaseLinks links={game?.storeLinks} />
+						</div>
 					</div>
 				</CardContent>
 			</Card>

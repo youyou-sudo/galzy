@@ -17,6 +17,7 @@ import {
   releasesVn,
   shouldUseKungalCover,
   sql,
+  storeLinksFromRefs,
   transformStoredUrl,
   vn,
   vnTitles,
@@ -116,6 +117,7 @@ async function loadKungalWork(
     coverThumbhash: kungalWorks.coverThumbhash,
     intro: kungalWorks.intro,
     releasedFirst: kungalWorks.releasedFirst,
+    refs: kungalWorks.refs,
   }
   if (lookupVid) {
     const byVid = await db
@@ -759,6 +761,9 @@ export const Game = {
         displayId: data.displayId ?? canonicalId,
         anchorKind: data.anchorKind ?? (lookupVid ? 'vndb' : 'kungal'),
         kungalOnly,
+        // 正版购买 / 官方页面入口：来自 kungal works 的 refs（原始 refs 不外泄，
+        // 只暴露映射后的链接；空数组表示前端隐藏入口）
+        storeLinks: storeLinksFromRefs(kungalWork?.refs ?? null),
       }
     }
 

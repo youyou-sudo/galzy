@@ -163,7 +163,7 @@ export function DownloadSpotlight({
 				data-download-button=""
 				title="定位到文件列表"
 				onClick={handleClick}
-				className={cn("w-full gap-1.5", className)}
+				className={cn("w-full", className)}
 			>
 				<Download aria-hidden="true" />
 				下载
