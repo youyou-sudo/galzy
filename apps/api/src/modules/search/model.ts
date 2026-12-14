@@ -24,6 +24,8 @@ export namespace SearchModel {
         t.Literal('dl_count'),
         t.Literal('vw_count'),
         t.Literal('id'),
+        // 综合排序：不走 Meili 静态字段，由 service 在内存中按本周热度分排序
+        t.Literal('hot'),
       ]),
     ),
     order: t.Optional(t.Union([t.Literal('asc'), t.Literal('desc')])),

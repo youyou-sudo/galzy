@@ -10,8 +10,10 @@ import * as z from "zod/mini";
 /**
  * 游戏列表可用的排序依据 / 方向，与 API 的 sortBy / order 字面量对齐。
  * 列表页的筛选条与首页搜索框都从这里取型，避免各写一份字符串联合。
+ * "hot" 为综合排序（本周热度分），API 侧特殊处理、不走 Meili 静态字段。
+ * 此字面量须与 apps/web/src/server/game/index.ts 的 GAME_SORT_KEYS 保持一致。
  */
-export const GAME_SORT_KEYS = ["released", "downloads", "views"] as const;
+export const GAME_SORT_KEYS = ["released", "downloads", "views", "hot"] as const;
 
 export type GameSortKey = (typeof GAME_SORT_KEYS)[number];
 
@@ -208,6 +210,7 @@ export const getGameList = defineBff(
 	),
 	async ({ data }) => {
 		// Map legacy sortBy values to Meilisearch sortable attributes
+		// hot（综合排序）原样透传给 API：API 侧按本周热度分内存排序，不走 Meili 静态字段
 		const sortByMap: Record<string, string> = {
 			released: "released_first",
 			downloads: "dl_count",
@@ -215,6 +218,7 @@ export const getGameList = defineBff(
 			rating: "rating",
 			votecount: "votecount",
 			id: "id",
+			hot: "hot",
 		};
 		const meiliSortBy = data.sortBy
 			? (sortByMap[data.sortBy] ?? data.sortBy)
@@ -232,6 +236,7 @@ export const getGameList = defineBff(
 					| "dl_count"
 					| "vw_count"
 					| "id"
+					| "hot"
 					| undefined,
 				order: data.order as "asc" | "desc" | undefined,
 				olang: data.olang,

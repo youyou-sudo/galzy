@@ -1,5 +1,4 @@
 import { defineRoute } from "@teyik0/furin";
-import CountComponent from "@web/components/home/Count";
 import { CollectionsSection } from "@web/components/home/collections-section";
 import { HomeHero } from "@web/components/home/home-hero";
 import { HotGamesSection } from "@web/components/home/hot-games-section";
@@ -51,7 +50,7 @@ function HomePage({
 		(router) => {
 			void router.prefetch({
 				to: "/games",
-				search: { sortBy: "downloads", order: "desc" },
+				search: { sortBy: "hot", order: "desc" },
 			});
 		},
 		(router) => {
@@ -62,8 +61,7 @@ function HomePage({
 	return (
 		<>
 			<HomeHero />
-			<CountComponent />
-			<div className="px-1 mx-auto mt-6 mb-8 w-full max-w-2xl">
+			<div className="px-1 mx-auto mt-4 mb-6 w-full max-w-2xl">
 				<SearchInput />
 			</div>
 			<HotTagsSection tags={rankings.tag} />

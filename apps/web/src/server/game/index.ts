@@ -34,5 +34,6 @@ export const getCritical = bffFn<typeof impl.getCritical>("game.getCritical");
 export type * from "./../impl/game/index";
 
 // Values used by client code. Kept identical to the impl module (types are re-exported above).
-export const GAME_SORT_KEYS = ["released", "downloads", "views"] as const;
+// "hot" = 综合排序（本周热度分），API 侧特殊处理、不走 Meili 静态字段。
+export const GAME_SORT_KEYS = ["released", "downloads", "views", "hot"] as const;
 export const GAME_ORDER_KEYS = ["desc", "asc"] as const;

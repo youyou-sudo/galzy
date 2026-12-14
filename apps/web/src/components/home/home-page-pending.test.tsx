@@ -50,8 +50,8 @@ vi.mock("@web/lib/nav", async () => {
 
 const TOTAL_COUNT = 12345;
 
-// 预置 ["totalCount"]：Count 是 useSuspenseQuery，命中 cache 就同步拿到数字，
-// 不会走 CountComponent 内部的数字骨架——这样「共收录了：12345条目」能整句断言。
+// 预置 ["totalCount"]：首页已不再展示收录总数，这里保留预置只为确保即使有任何
+// 残留的读取方也不会触发网络请求。
 function renderPending() {
 	const queryClient = new QueryClient();
 	queryClient.setQueryData(["totalCount"], TOTAL_COUNT);
@@ -73,7 +73,7 @@ function sectionOf(markup: string, from: string, to?: string) {
 }
 
 describe("HomePagePending", () => {
-	it("标题、防失联 Badge、计数文案、搜索栏都是真实 HTML", () => {
+	it("标题、防失联 Badge、搜索栏都是真实 HTML", () => {
 		const markup = renderPending();
 
 		// 首页大标题 + 防失联入口
@@ -81,21 +81,17 @@ describe("HomePagePending", () => {
 		expect(markup).toContain("防失联地址：galzy.top");
 		expect(markup).toContain('href="https://galzy.top/"');
 
-		// 计数文案是固定 HTML，数字来自预置的 query 数据（不是骨架）
-		const countRegion = sectionOf(markup, "共收录了：", "频道");
-		expect(countRegion).toContain(String(TOTAL_COUNT));
-		expect(countRegion).toContain("条目");
-		expect(countRegion).not.toContain('data-slot="skeleton"');
+		// 副标题与收录总数条已从首屏移除，不应再出现在任何态里
+		expect(markup).not.toContain("收录汉化作品、攻略与玩家讨论");
+		expect(markup).not.toContain("共收录了：");
+		expect(markup).not.toContain("条目");
+		expect(markup).not.toContain("t.me/ziyuanlinyin");
 
 		// 搜索栏真实渲染（真实 <input> + 搜索按钮），不是输入框骨架
 		expect(markup).toContain("标题、标签、回车，喵喵喵～🐾");
 		expect(markup).toContain("<input");
 		expect(markup).toContain("搜索");
-		const searchRegion = sectionOf(
-			markup,
-			"mx-auto mt-6 mb-8 w-full max-w-2xl",
-			"热门标签",
-		);
+		const searchRegion = sectionOf(markup, "w-full max-w-2xl", "热门标签");
 		expect(searchRegion).not.toContain('data-slot="skeleton"');
 	});
 
@@ -112,12 +108,13 @@ describe("HomePagePending", () => {
 		expect(markup).toContain('href="/tags/category/hot?');
 		expect(markup).toContain("sort=hotWeek");
 		expect(markup).toContain('href="/games?');
-		expect(markup).toContain("sortBy=downloads");
+		// 「更多游戏」指向综合排序（本周热度），不是累计下载量排序
+		expect(markup).toContain("sortBy=hot");
 		expect(markup).toContain('href="/collections?');
 		expect(markup).toContain("page=1");
 	});
 
-	it("只有区块内容是加载态：4 个标签药丸、24 张热游卡、6 个合集卡", () => {
+	it("只有区块内容是加载态：4 个标签药丸、12 张热游卡、6 个合集卡", () => {
 		const markup = renderPending();
 
 		// 标签药丸骨架（标题行是真实的，所以只数内容区）
@@ -127,11 +124,11 @@ describe("HomePagePending", () => {
 		expect(tagsContent).toContain('href="/tags/category/hot?');
 		expect(tagsContent).toContain("更多 →");
 
-		// 热游卡片骨架：24 张 + 与真实栅格相同的断点隐藏（3×4 / 4×4 / 6×4）
+		// 热游卡片骨架：12 张 + 与真实栅格相同的断点隐藏（3×2 / 4×2 / 6×2 两行）
 		const gamesContent = sectionOf(markup, "本周热门", "精选合集");
-		expect(count(gamesContent, "aspect-[9/13]")).toBe(24);
-		expect(count(gamesContent, "hidden sm:block")).toBe(4);
-		expect(count(gamesContent, "hidden md:block")).toBe(8);
+		expect(count(gamesContent, "aspect-[9/13]")).toBe(12);
+		expect(count(gamesContent, "hidden sm:block")).toBe(2);
+		expect(count(gamesContent, "hidden md:block")).toBe(4);
 		expect(gamesContent).toContain('href="/games?');
 		expect(gamesContent).toContain("更多游戏 →");
 

@@ -133,6 +133,7 @@ function readSnapshot(): SnapshotRow[] | null {
  * 「排序」「方向」各是一枚 chip，点开在同款下拉菜单里选。
  */
 const GAME_SORT_ITEMS: ReadonlyArray<{ key: GameSortKey; label: string }> = [
+	{ key: "hot", label: "综合排序" },
 	{ key: "released", label: "发布时间" },
 	{ key: "downloads", label: "下载量" },
 	{ key: "views", label: "浏览量" },
@@ -639,7 +640,9 @@ function GamesRoute({
 				<SearchInput />
 			</div>
 
-			{/* 排序条：两枚筛选 chip，外观与后台列表工具条一致 */}
+			{/* 排序条：筛选 chip，外观与后台列表工具条一致。
+			    综合排序（hot）恒为热度降序，方向无意义 ⇒ 隐藏「方向」chip，
+			    且一切导航在 hot 时强制 order:"desc"。 */}
 			<div className="flex flex-wrap gap-2 items-center mb-6">
 				<FilterChip
 					filter={{
@@ -652,27 +655,36 @@ function GamesRoute({
 							if (!next || next === sortBy) return;
 							navigate({
 								to: "/games",
-								search: { q, startDate, endDate, sortBy: next, order },
+								search: {
+									q,
+									startDate,
+									endDate,
+									sortBy: next,
+									// hot 恒降序；切回其他排序保留当前 order
+									order: next === "hot" ? "desc" : order,
+								},
 							});
 						},
 					}}
 				/>
-				<FilterChip
-					filter={{
-						id: "order",
-						label: "方向",
-						value: order,
-						hideAll: true,
-						options: GAME_ORDER_OPTIONS,
-						onChange: (next) => {
-							if (!next || next === order) return;
-							navigate({
-								to: "/games",
-								search: { q, startDate, endDate, sortBy, order: next },
-							});
-						},
-					}}
-				/>
+				{sortBy !== "hot" && (
+					<FilterChip
+						filter={{
+							id: "order",
+							label: "方向",
+							value: order,
+							hideAll: true,
+							options: GAME_ORDER_OPTIONS,
+							onChange: (next) => {
+								if (!next || next === order) return;
+								navigate({
+									to: "/games",
+									search: { q, startDate, endDate, sortBy, order: next },
+								});
+							},
+						}}
+					/>
+				)}
 			</div>
 
 			<div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>

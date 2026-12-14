@@ -26,10 +26,10 @@ interface HotGamesSectionProps {
 	games: HotGame[] | null;
 }
 
-// 24 张骨架 + 与真实栅格相同的断点隐藏：移动端 3×4=12、sm 4×4=16、md+ 6×4=24，
-// 各断点下骨架行数与数据到达后的真实行数一致，桌面端不会从两行跳到四行。
+// 12 张骨架 + 与真实栅格相同的断点隐藏：移动端 3×2=6、sm 4×2=8、md+ 6×2=12，
+// 只显示两行；各断点下骨架行数与数据到达后的真实行数一致，不会出现行数跳动。
 const HOT_GAME_SKELETON_KEYS = Array.from(
-	{ length: 24 },
+	{ length: 12 },
 	(_, index) => `hot-game-skeleton-${index}`,
 );
 
@@ -46,7 +46,7 @@ export function HotGamesSectionHeader() {
 			action={
 				<Link
 					to="/games"
-					search={{ sortBy: "downloads", order: "desc" }}
+					search={{ sortBy: "hot", order: "desc" }}
 					className={sectionActionClass}
 				>
 					更多游戏 →
@@ -75,20 +75,23 @@ export function HotGamesSection({ games: initialGames }: HotGamesSectionProps) {
 
 	if (!games || games.length === 0) return null;
 
-	const displayGames = games.slice(0, 24);
+	// 显示上限 12（两行封顶）：网格 grid-cols-3 sm:grid-cols-4 md:grid-cols-6，
+	// 两行即移动端 3×2=6、sm 4×2=8、md+ 6×2=12，取 12 封顶，第二行按断点隐藏。
+	const displayGames = games.slice(0, 12);
 
 	return (
 		<section className="mb-8">
 			<HotGamesSectionHeader />
 			<div className="grid grid-cols-3 gap-3 sm:grid-cols-4 md:grid-cols-6">
 				{displayGames.map((game, index) => (
-					// 每档断点固定四排：移动端 3×4=12、sm 4×4=16、md+ 6×4=24，超出项按断点隐藏
+					// 每档断点固定两排：移动端 3×2=6、sm 4×2=8、md+ 6×2=12；
+					// 第一行（0-5）永远显示，超出项按断点隐藏（第二排移动端隐藏）
 					<div
 						key={game.id}
 						className={cn(
 							"relative",
-							index >= 12 && index < 16 && "hidden sm:block",
-							index >= 16 && "hidden md:block",
+							index >= 6 && index < 8 && "hidden sm:block",
+							index >= 8 && "hidden md:block",
 						)}
 					>
 						<GameCard.Item
@@ -117,13 +120,14 @@ export function HotGamesSectionSkeleton() {
 			<HotGamesSectionHeader />
 			<div className="grid grid-cols-3 gap-3 sm:grid-cols-4 md:grid-cols-6">
 				{HOT_GAME_SKELETON_KEYS.map((key, index) => (
-					// 与真实栅格的断点隐藏规则保持一致（见 HotGamesSection 里的同款 cn）
+					// 与真实栅格的断点隐藏规则保持一致（见 HotGamesSection 里的同款 cn）：
+					// 两行——移动端 3×2=6、sm 4×2=8、md+ 6×2=12
 					<div
 						key={key}
 						className={cn(
 							"relative",
-							index >= 12 && index < 16 && "hidden sm:block",
-							index >= 16 && "hidden md:block",
+							index >= 6 && index < 8 && "hidden sm:block",
+							index >= 8 && "hidden md:block",
 						)}
 					>
 						<GameCard.ListSkeleton />
