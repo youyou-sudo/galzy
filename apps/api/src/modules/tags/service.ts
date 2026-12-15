@@ -23,7 +23,6 @@ import {
   and,
   asc,
   count,
-  countDistinct,
   desc,
   eq,
   inArray,
@@ -35,6 +34,10 @@ import {
 import { status } from 'elysia'
 import type { TagsModel } from './model'
 
+/** 复用同一个 Intl.Collator 做中文名排序：每次比较都 localeCompare('zh') 会反复
+ *  构造 collator，3000+ 标签按名称/同分决胜排序时开销明显。 */
+const zhCollator = new Intl.Collator('zh')
+
 /**
  * 标签层级是 DAG（VNDB 中 530 个标签有多个父标签），但实测无环，
  * 因此递归 CTE 是安全的。用 UNION 而非 UNION ALL 做幂等去重，兼作环保护。
@@ -43,30 +46,54 @@ import type { TagsModel } from './model'
  *
  * @returns id + 最短路径深度，按 depth 升序（直接子标签在前）。
  */
+/**
+ * 一次性取标签层级边（约 3600 行）在内存建父→子邻接表。
+ *
+ * 层级图很小（3020 标签 / 3587 边），递归 CTE 每次请求的规划+执行约 7–20ms，
+ * 而整表取边 + JS 遍历不到 2ms。getTagGroups 的 meta 根归属与标签详情页的
+ * 后代展开都走这里，避免每次请求都跑递归 CTE。
+ */
+async function loadTagEdges() {
+  const rows = await db
+    .select({ parent: tagsRelations.parent, child: tagsRelations.child })
+    .from(tagsRelations)
+  const childrenOf = new Map<string, string[]>()
+  const parentsOf = new Map<string, string[]>()
+  for (const { parent, child } of rows) {
+    const kids = childrenOf.get(parent)
+    if (kids) kids.push(child)
+    else childrenOf.set(parent, [child])
+    const ps = parentsOf.get(child)
+    if (ps) ps.push(parent)
+    else parentsOf.set(child, [parent])
+  }
+  return { childrenOf, parentsOf }
+}
+
 async function getTagDescendantIds(
   tagId: string,
+  childrenOf?: Map<string, string[]>,
 ): Promise<Array<{ id: string; depth: number }>> {
-  // 层级边只有约 3600 行，递归本身很便宜，但 detail/taggames 每次请求都会走到这。
-  // 这里不做任何缓存，因此 tags_relations(parent) 上的索引是本查询的性能保障。
-  //
-  // 向下：parent -> child（列名直接写在 SQL 里，不做动态拼接）
-  const rows = await db.execute(sql`
-    WITH RECURSIVE walk(id, depth) AS (
-      SELECT child, 1 FROM ${tagsRelations} WHERE parent = ${tagId}
-      UNION
-      SELECT r.child, w.depth + 1
-      FROM ${tagsRelations} r
-      INNER JOIN walk w ON r.parent = w.id
-      -- 环保护：VNDB 标签层级实测无环（最大深度 7），一旦 dump 出现环，
-      -- UNION 会因 depth 递增而无限递归。深度上限远大于真实最大值，不会截断正常层级。
-      WHERE w.depth < 64
-    )
-    SELECT id, MIN(depth)::int AS depth
-    FROM walk
-    GROUP BY id
-    ORDER BY MIN(depth) ASC, id
-  `)
-  return rows as Array<{ id: string; depth: number }>
+  // 层级边只有约 3600 行：整表取回后在内存做 BFS（等价于原递归 CTE 的
+  // UNION + MIN(depth)，visited 集合兼作环保护，最大深度上限仍留 64）。
+  const map = childrenOf ?? (await loadTagEdges()).childrenOf
+  const depths = new Map<string, number>()
+  let frontier = [...(map.get(tagId) ?? [])]
+  for (const id of frontier) depths.set(id, 1)
+  for (let depth = 1; frontier.length > 0 && depth < 64; depth++) {
+    const next: string[] = []
+    for (const id of frontier) {
+      for (const child of map.get(id) ?? []) {
+        if (depths.has(child)) continue
+        depths.set(child, depth + 1)
+        next.push(child)
+      }
+    }
+    frontier = next
+  }
+  return [...depths.entries()]
+    .map(([id, depth]) => ({ id, depth }))
+    .sort((a, b) => a.depth - b.depth || a.id.localeCompare(b.id))
 }
 
 /**
@@ -82,35 +109,31 @@ async function getTagDescendantIds(
  * 量级很小。环保护用「当前路径内不重复」而非 UNION 去重——按路径去重才能保留
  * 同一节点的多条分支，而深度上限只是兜底。
  */
-async function getTagAncestorPaths(tagId: string): Promise<string[][]> {
-  // 与 getTagDescendantIds 一样不做缓存：每次请求直接跑递归 CTE。
-  const rows = await db.execute(sql`
-    WITH RECURSIVE up(id, path, depth) AS (
-      SELECT r.parent, ARRAY[r.parent], 1
-      FROM ${tagsRelations} r
-      WHERE r.child = ${tagId}
-      UNION ALL
-      SELECT rr.parent, u.path || rr.parent, u.depth + 1
-      FROM up u
-      INNER JOIN ${tagsRelations} rr ON rr.child = u.id
-      -- 环保护：同一路径内不重复，且深度不超过 64（真实最大 7）
-      WHERE u.depth < 64 AND NOT (rr.parent = ANY(u.path))
-    )
-    SELECT path
-    FROM up
-    -- 只保留终点：自身没有父标签的才是根
-    WHERE NOT EXISTS (
-      SELECT 1 FROM ${tagsRelations} p WHERE p.child = up.id
-    )
-  `)
-
-  const paths = (rows as Array<{ path: string[] }>)
-    // CTE 累积的是「父 → … → 根」，反转成「根 → … → 父」
-    .map((r) => [...r.path].reverse())
-    // 排序只为稳定输出（同一标签每次拿到的顺序一致，便于快照对比）
-    .sort((a, b) => a.join(',').localeCompare(b.join(',')))
-
-  return paths
+function getTagAncestorPaths(
+  tagId: string,
+  parentsOf: Map<string, string[]>,
+): string[][] {
+  // 与 getTagDescendantIds 共用同一份内存图（整表 3587 条边），避免递归 CTE。
+  // 语义与原 CTE 一致：收集所有到根的路径（DAG 多父标签有多条），路径内不重复
+  // 兼作环保护，最大深度 64（真实最大 7），终点必须是自身无父标签的根。
+  const paths: string[][] = []
+  const walk = (cur: string, path: string[]) => {
+    if (path.length >= 64) return
+    for (const parent of parentsOf.get(cur) ?? []) {
+      if (path.includes(parent)) continue
+      const next = [...path, parent]
+      if (!parentsOf.has(parent)) paths.push(next)
+      else walk(parent, next)
+    }
+  }
+  walk(tagId, [])
+  return (
+    paths
+      // 递归累积的是「父 → … → 根」，反转成「根 → … → 父」
+      .map((path) => [...path].reverse())
+      // 排序只为稳定输出（同一标签每次拿到的顺序一致，便于快照对比）
+      .sort((a, b) => a.join(',').localeCompare(b.join(',')))
+  )
 }
 
 /**
@@ -194,8 +217,12 @@ function stripVndbMarkup(text: string): string {
  * galrc_alistb(vid) 上的索引。
  */
 async function getTagGameCountMap(): Promise<Map<string, number>> {
+  // 收录数由迁移 0035 的物化表 galrc_tag_game_counts 提供，tags_vn / galrc_alistb
+  // 上的语句级触发器只重算受影响标签，读侧不再每次聚合 10 万行（原实测 26ms）。
+  // 口径：tags_vn 的 (tag,vid) 唯一、alistb 的 vid 唯一，故 count(*) 即
+  // count(DISTINCT vid)。
   const rows = (await db.execute(
-    sql`SELECT tv.tag, count(DISTINCT tv.vid)::int AS cnt FROM tags_vn tv INNER JOIN galrc_alistb a ON a.vid = tv.vid GROUP BY tv.tag`,
+    sql`SELECT tag, cnt FROM galrc_tag_game_counts`,
   )) as Array<{ tag: string; cnt: number }>
   return new Map(rows.map((r) => [r.tag, r.cnt]))
 }
@@ -203,16 +230,15 @@ async function getTagGameCountMap(): Promise<Map<string, number>> {
 /**
  * 每个标签的终身累计浏览量。
  *
- * 数据源是写时增量聚合的 galrc_stat_windows（kind = 'tag_view'）：每个标签每周
- * 只有一行，行数上限 = 标签数 × 保留周数，不再随访问量增长。终身累计 = 全部窗口求和，
- * 走 (kind, window_start, total) 索引，不再扫描百万级明细行。
+ * 读迁移 0036 的 galrc_stat_totals（kind='tag_view' 的物化累计值，由
+ * galrc_stat_windows 触发器维护）：原来是每次对 1.2 万行窗口记录 GROUP BY
+ * 求和（约 5ms），现在是一张 ~3 千行的宽表扫描。
  */
 async function getTagViewCountMap(): Promise<Map<string, number>> {
   const rows = (await db.execute(
-    sql`SELECT target_id, SUM(total)::int AS cnt
-        FROM galrc_stat_windows
-        WHERE kind = 'tag_view'
-        GROUP BY target_id`,
+    sql`SELECT target_id, total AS cnt
+        FROM galrc_stat_totals
+        WHERE kind = 'tag_view'`,
   )) as Array<{ target_id: string; cnt: number }>
   return new Map(rows.map((r) => [r.target_id, r.cnt]))
 }
@@ -365,110 +391,83 @@ const CAT_FALLBACK: Record<string, TagGroupKey> = {
  */
 async function getTagGroups(): Promise<TagGroups> {
   // 仅展示已本地化（zhtags 存在）的标签，避免点进去 404
-  const rows = await db
-    .select({
-      id: tags.id,
-      cat: tags.cat,
-      meta: tags.meta,
-      name: zhtags.name,
-    })
-    .from(tags)
-    .innerJoin(zhtags, eq(tags.id, zhtags.id))
+  //
+  // 两个全量聚合都走共享 helper（与 tagCategories 共用同一段 SQL）；
+  // 层级边整表取回后在内存里向下遍历 meta 根：从 5 个优先根依次 BFS，
+  // 先到先得（优先级顺序），每个节点最多访问一次，~1ms；比逐标签向上找
+  // 祖先（每个标签都要 new Set/栈）省 4-5ms。
+  const [rows, { childrenOf }, countMap, viewMap, recentViewMap] =
+    await Promise.all([
+      db
+        .select({
+          id: tags.id,
+          cat: tags.cat,
+          name: zhtags.name,
+        })
+        .from(tags)
+        .innerJoin(zhtags, eq(tags.id, zhtags.id)),
+      loadTagEdges(),
+      getTagGameCountMap(),
+      getTagViewCountMap(),
+      getTagRecentViewCountMap(getEffectiveWeekStart(), getMonthStart()),
+    ])
 
-  // 两个全量聚合都走共享 helper（与 tagCategories 共用同一段 SQL）
-  const [countMap, viewMap, recentViewMap] = await Promise.all([
-    getTagGameCountMap(),
-    getTagViewCountMap(),
-    getTagRecentViewCountMap(getEffectiveWeekStart(), getMonthStart()),
-  ])
-
-  const tagIds = rows.map((r) => r.id)
   const rootOf = new Map<string, string>()
-  let hierarchyReady = false
-  if (tagIds.length > 0) {
-    const rootRows = await db.execute(sql`
-      WITH RECURSIVE up(child_id, root_id, depth) AS (
-        SELECT c.id::text, p.parent, 1
-        FROM ${tags} c
-        INNER JOIN ${tagsRelations} p ON p.child = c.id
-        WHERE c.id IN ${tagIds}
-        UNION
-        SELECT u.child_id, p.parent, u.depth + 1
-        FROM up u
-        INNER JOIN ${tagsRelations} p ON p.child = u.root_id
-        -- 环保护，理由同 getTagDescendantIds 的 walk（见上）。
-        WHERE u.depth < 64
-      )
-      SELECT child_id, root_id
-      FROM up u
-      INNER JOIN ${tags} t ON t.id = u.root_id
-      WHERE t.meta = TRUE
-    `)
-    // DAG 中同一标签可能同深度挂在多个 meta 根下（VNDB 有 ~250 个这种 cont 标签，
-    // 例如同时属于 g20 Character 与 g1 Theme）。按固定优先级取第一个，保证分类稳定。
-    const rootsByChild = new Map<string, Set<string>>()
-    for (const r of rootRows as Array<{
-      child_id: string
-      root_id: string
-    }>) {
-      let set = rootsByChild.get(r.child_id)
-      if (!set) {
-        set = new Set()
-        rootsByChild.set(r.child_id, set)
-      }
-      set.add(r.root_id)
+  for (const metaRoot of META_ROOT_PRIORITY) {
+    const stack = [...(childrenOf.get(metaRoot) ?? [])]
+    while (stack.length > 0) {
+      const id = stack.pop()!
+      if (rootOf.has(id)) continue
+      rootOf.set(id, metaRoot)
+      for (const child of childrenOf.get(id) ?? []) stack.push(child)
     }
-    for (const [childId, roots] of rootsByChild) {
-      const metaRoot = META_ROOT_PRIORITY.find((g) => roots.has(g))
-      if (metaRoot) rootOf.set(childId, metaRoot)
-    }
-    hierarchyReady = rootOf.size > 0
   }
+  const hierarchyReady = rows.some((r) => rootOf.has(r.id))
 
-  const itemsByGroup = new Map<TagGroupKey, typeof rows>()
+  // 一次全局排序（收录数降序 + 中文名升序），各分类与「热门」都按同一顺序
+  // 过滤得到，避免每类各排一遍（省 ~1ms）；顺序与逐类排序完全一致。
+  const sortedRows = [...rows].sort((a, b) => {
+    const c = (countMap.get(b.id) ?? 0) - (countMap.get(a.id) ?? 0)
+    return c !== 0
+      ? c
+      : zhCollator.compare(String(a.name ?? ''), String(b.name ?? ''))
+  })
+
+  const itemsByGroup = new Map<TagGroupKey, TagGroupItem[]>()
   for (const g of TAG_HUB_GROUPS) itemsByGroup.set(g.key, [])
   // 必须预置降级分组，否则层级未同步时 key='cont' 查不到桶，
   // `?.push()` 会静默丢弃全部标签（tagCount 全为 0）。
   itemsByGroup.set('cont', [])
 
-  for (const r of rows) {
-    const root = rootOf.get(r.id)
+  const hotItems: TagGroupItem[] = []
+  for (const r of sortedRows) {
     // meta 树优先；层级缺失时回退到原始 cat，避免分类塌缩成一类
+    const root = rootOf.get(r.id)
     const key: TagGroupKey = root
       ? META_TO_GROUP[root]
       : hierarchyReady
         ? CAT_FALLBACK[r.cat ?? 'cont']
         : 'cont'
-    itemsByGroup.get(key)?.push(r)
+    const item: TagGroupItem = {
+      id: r.id,
+      name: r.name || r.id,
+      vnCount: countMap.get(r.id) ?? 0,
+      views: viewMap.get(r.id) ?? 0,
+      viewsWeek: recentViewMap.get(r.id)?.week ?? 0,
+      viewsMonth: recentViewMap.get(r.id)?.month ?? 0,
+    }
+    itemsByGroup.get(key)?.push(item)
+    if (item.vnCount > 0) hotItems.push(item)
   }
-
-  // 收录数降序 + 中文名升序 → 稳定的 TagGroupItem 列表
-  const toItems = (list: typeof rows): TagGroupItem[] =>
-    [...list]
-      .sort((a, b) => {
-        const c = (countMap.get(b.id) ?? 0) - (countMap.get(a.id) ?? 0)
-        return c !== 0
-          ? c
-          : String(a.name ?? '').localeCompare(String(b.name ?? ''), 'zh')
-      })
-      .map((t) => ({
-        id: t.id,
-        name: t.name || t.id,
-        vnCount: countMap.get(t.id) ?? 0,
-        views: viewMap.get(t.id) ?? 0,
-        viewsWeek: recentViewMap.get(t.id)?.week ?? 0,
-        viewsMonth: recentViewMap.get(t.id)?.month ?? 0,
-      }))
 
   const groups: TagGroupCategory[] = TAG_HUB_GROUPS.map((g) => ({
     ...g,
-    tags: toItems(itemsByGroup.get(g.key) ?? []),
+    tags: itemsByGroup.get(g.key) ?? [],
   }))
 
   // 「热门标签」：跨全部语义分类，按站内收录游戏数全局降序。
   // 与分类的排序口径一致（收录数），但不做分类归属限制 ——
   // 「热门」本身就是一个横切视角，同一主题下的高频标签理应聚在一起。
-  const hotItems = toItems(rows.filter((r) => (countMap.get(r.id) ?? 0) > 0))
   if (hotItems.length > 0) {
     groups.unshift({
       key: 'hot',
@@ -482,7 +481,7 @@ async function getTagGroups(): Promise<TagGroups> {
 
   // 仅在层级缺失且降级分组确有内容时追加，避免正常路径出现第六个分类
   if (!hierarchyReady) {
-    const contItems = toItems(itemsByGroup.get('cont') ?? [])
+    const contItems = itemsByGroup.get('cont') ?? []
     if (contItems.length > 0) {
       groups.push({ ...TAG_HUB_FALLBACK_GROUP, tags: contItems })
     }
@@ -533,7 +532,7 @@ function sortTagItems(
   if (sort === 'name') {
     sorted.sort(
       (a, b) =>
-        dir * a.name.localeCompare(b.name, 'zh') || b.vnCount - a.vnCount,
+        dir * zhCollator.compare(a.name, b.name) || b.vnCount - a.vnCount,
     )
     return sorted
   }
@@ -542,7 +541,7 @@ function sortTagItems(
     (a, b) =>
       dir * (metric(a) - metric(b)) ||
       b.vnCount - a.vnCount ||
-      a.name.localeCompare(b.name, 'zh'),
+      zhCollator.compare(a.name, b.name),
   )
   return sorted
 }
@@ -635,14 +634,27 @@ export const Tags = {
       throw status(404, `Tag ${tagId} 不存在`)
     }
 
-    const [ancestorPathIds, childIds] = await Promise.all([
-      getTagAncestorPaths(tagId),
-      getTagDescendantIds(tagId),
-    ])
-    const [labelMap, descendants] = await Promise.all([
+    const { childrenOf, parentsOf } = await loadTagEdges()
+    const ancestorPathIds = getTagAncestorPaths(tagId, parentsOf)
+    const descendants = await getTagDescendantIds(tagId, childrenOf)
+    // 只有直接子标签（depth=1）需要展示名称；全部后代只用来算 descendantCount。
+    // 旧实现把全部后代（g1 有 1403 个）的标签行也整批查出来再过滤，纯浪费。
+    const directChildrenRaw = descendants.filter((c) => c.depth === 1)
+    const [labelMap, directChildren, descendantCountRows] = await Promise.all([
       fetchTagLabelMap([...new Set(ancestorPathIds.flat())]),
-      fetchTagLabels(childIds),
+      fetchTagLabels(directChildrenRaw),
+      descendants.length > 0
+        ? db.execute(sql`
+            SELECT count(*)::int AS cnt
+            FROM ${tags} t
+            INNER JOIN ${zhtags} z ON z.id = t.id
+            WHERE t.id = ANY(${sql.param(descendants.map((r) => r.id))}::text[])
+          `)
+        : Promise.resolve([{ cnt: 0 }]),
     ])
+    const descendantCount = Number(
+      (descendantCountRows[0] as { cnt?: number } | undefined)?.cnt ?? 0,
+    )
 
     const labelOf = (id: string) =>
       labelMap.get(id) ?? { id, name: null, zht_name: null }
@@ -667,8 +679,6 @@ export const Tags = {
 
     // 直接子标签（深度=1）用于页面折叠展示；全部后代仅用于计数参考。
     // 两者不能混用：g360「其他要素」有 430 个后代，但直接子标签只有 94 个。
-    const directChildren = descendants.filter((c) => c.depth === 1)
-
     const result = {
       ...structuredClone(items),
       // VNDB 原文含 BBCode 标记，展示前清理；本地化描述保持原样
@@ -678,7 +688,7 @@ export const Tags = {
       ancestors,
       ancestorPaths,
       children: directChildren,
-      descendantCount: descendants.length,
+      descendantCount,
     }
     return result
   },
@@ -692,80 +702,105 @@ export const Tags = {
 
     // includeChildren 对齐 VNDB `tag` 过滤器的语义：命中该标签或任意后代标签。
     // 不开启时等价于 VNDB 的 `dtag`（仅直接标注）。
-    const matchIds = includeChildren
-      ? [tagId, ...(await getTagDescendantIds(tagId)).map((r) => r.id)]
-      : [tagId]
-    const tagMatch = inArray(tagsVn.tag, matchIds)
+    //
+    // 两条路径都在单条 SQL 里用 COUNT(*) OVER() 同时取当页 vid 与总数：
+    //   - includeChildren=true：读迁移 0037 的 galrc_tag_vid_pairs（标签子树覆盖表，
+    //     触发器增量维护），按 (tag, vid DESC) 索引取页，不再运行时扫 tags_vn 去重；
+    //   - includeChildren=false：tags_vn 按 tag 索引直接取直接标注行（量小，毫秒级）。
+    // 重字段（titles/images/other_datas）只对当页组装。
+    const rows = includeChildren
+      ? ((await db.execute(sql`
+          SELECT vid, COUNT(*) OVER()::int AS total_count
+          FROM galrc_tag_vid_pairs
+          WHERE tag = ${tagId}
+          ORDER BY vid DESC
+          LIMIT ${pageSize} OFFSET ${offset}
+        `)) as Array<{ vid?: string | null; total_count?: number | string }>)
+      : ((await db.execute(sql`
+          SELECT m.vid AS vid, COUNT(*) OVER()::int AS total_count
+          FROM (
+            SELECT DISTINCT ${tagsVn.vid} AS vid
+            FROM ${tagsVn}
+            WHERE ${tagsVn.tag} = ${tagId}
+          ) m
+          WHERE EXISTS (SELECT 1 FROM ${alistb} a WHERE a.vid = m.vid)
+          ORDER BY m.vid DESC
+          LIMIT ${pageSize} OFFSET ${offset}
+        `)) as Array<{ vid?: string | null; total_count?: number | string }>)
+    const pageIds = rows
+      .map((row) => row.vid)
+      .filter((id): id is string => typeof id === 'string')
+    let totalCount = rows[0] ? Number(rows[0].total_count ?? 0) : 0
+    // 越界页：OFFSET 超出结果集时窗口函数随空结果一起消失，只补这一次纯计数。
+    if (rows.length === 0 && offset > 0) {
+      const countRows = (await db.execute(
+        includeChildren
+          ? sql`SELECT count(*)::int AS cnt FROM galrc_tag_vid_pairs WHERE tag = ${tagId}`
+          : sql`
+              SELECT count(*)::int AS cnt
+              FROM ${alistb} a
+              WHERE a.vid IN (
+                SELECT tv.vid FROM ${tagsVn} tv WHERE tv.tag = ${tagId}
+              )
+            `,
+      )) as Array<{ cnt?: number }>
+      totalCount = Number(countRows[0]?.cnt ?? 0)
+    }
+    const hydrated =
+      pageIds.length === 0
+        ? []
+        : await db
+            .select({
+              id: vn.id,
+              olang: vn.olang,
+              titles: sql<
+                Array<{
+                  lang: string | null
+                  official: boolean | null
+                  title: string | null
+                  latin: string | null
+                }>
+              >`COALESCE(
+                (SELECT json_agg(row_to_json(vnt.*)) FROM ${vnTitles} vnt WHERE vnt.id = ${vn.id}),
+                '[]'::json
+              )`,
+              images: sql<{
+                id: string
+                height: number | null
+                width: number | null
+                c_sexual_avg: number | null
+                url: string | null
+                thumbhash?: string | null
+                imageUrl?: string | null
+              } | null>`(SELECT row_to_json(img.*)
+                FROM (SELECT id, height, width, c_sexual_avg, url FROM ${images} img WHERE img.id = ${vn.cImage}) img
+              )`,
+              other: alistb.other,
+              other_datas: sql`(SELECT row_to_json(od.*)
+                FROM (
+                  SELECT o.*, ${alistb.other} AS other,
+                    COALESCE(
+                      (SELECT json_agg(row_to_json(om_sub.*))
+                       FROM (
+                         SELECT om.*,
+                           (SELECT row_to_json(m.*) FROM ${media} m WHERE m.hash = om.media_hash) AS media
+                         FROM ${otherMedia} om WHERE om.other_id = o.id
+                       ) om_sub
+                      ), '[]'::json
+                    ) AS other_media
+                  FROM ${others} o WHERE o.id = ${alistb.other}
+                ) od
+              )`,
+            })
+            .from(vn)
+            .innerJoin(alistb, eq(alistb.vid, vn.id))
+            .where(inArray(vn.id, pageIds))
 
-    // 并行执行 主查询 + 统计查询
-    // 总数只由 (tagId, includeChildren) 决定，与分页无关；这里不做缓存，
-    // 每次请求都实时 count(DISTINCT vid)（实测 g1 + includeChildren 约 94ms）。
-    const [mainResult, totalCount] = await Promise.all([
-      db
-        .select({
-          id: vn.id,
-          olang: vn.olang,
-          titles: sql<
-            Array<{
-              lang: string | null
-              official: boolean | null
-              title: string | null
-              latin: string | null
-            }>
-          >`COALESCE(
-            (SELECT json_agg(row_to_json(vnt.*)) FROM ${vnTitles} vnt WHERE vnt.id = ${vn.id}),
-            '[]'::json
-          )`,
-          images: sql<{
-            id: string
-            height: number | null
-            width: number | null
-            c_sexual_avg: number | null
-            url: string | null
-            thumbhash?: string | null
-            imageUrl?: string | null
-          } | null>`(SELECT row_to_json(img.*)
-            FROM (SELECT id, height, width, c_sexual_avg, url FROM ${images} img WHERE img.id = ${vn.cImage}) img
-          )`,
-          other: alistb.other,
-          other_datas: sql`(SELECT row_to_json(od.*)
-            FROM (
-              SELECT o.*, ${alistb.other} AS other,
-                COALESCE(
-                  (SELECT json_agg(row_to_json(om_sub.*))
-                   FROM (
-                     SELECT om.*,
-                       (SELECT row_to_json(m.*) FROM ${media} m WHERE m.hash = om.media_hash) AS media
-                     FROM ${otherMedia} om WHERE om.other_id = o.id
-                   ) om_sub
-                  ), '[]'::json
-                ) AS other_media
-              FROM ${others} o WHERE o.id = ${alistb.other}
-            ) od
-          )`,
-        })
-        .from(tagsVn)
-        .innerJoin(alistb, eq(alistb.vid, tagsVn.vid))
-        .innerJoin(vn, eq(vn.id, alistb.vid))
-        .where(tagMatch)
-        // 刻意不把 tagsVn.tag 放进 GROUP BY：includeChildren 放宽成 IN 后，
-        // 一部 VN 可能同时命中父标签与后代标签，按 tag 分组会让同一 vid
-        // 输出多行（列表重复），且与 count 查询的 countDistinct(vid) 对不上，
-        // 导致分页错位。这里只按 vid 分组，保证每部作品一行。
-        .groupBy(tagsVn.vid, vn.id, vn.olang, vn.cImage, alistb.other)
-        .orderBy(desc(tagsVn.vid))
-        .limit(pageSize)
-        .offset(offset),
-
-      db
-        .select({ count: countDistinct(tagsVn.vid) })
-        .from(tagsVn)
-        .innerJoin(alistb, eq(alistb.vid, tagsVn.vid))
-        .where(tagMatch)
-        .then((r) => Number(r[0]?.count ?? 0)),
-    ])
-
-    const items = mainResult
+    // 排序由 pageIds 决定（IN 查询不保证顺序）：按 pageIds 顺序回填。
+    const hydratedById = new Map(hydrated.map((item) => [item.id, item]))
+    const items = pageIds
+      .map((id) => hydratedById.get(id))
+      .filter((item): item is NonNullable<typeof item> => !!item)
 
     const kungalRows =
       items.length > 0
@@ -1006,7 +1041,7 @@ export const Tags = {
       })
     }
     for (const list of Object.values(grouped)) {
-      list.sort((a, b) => a.name.localeCompare(b.name, 'zh'))
+      list.sort((a, b) => zhCollator.compare(a.name, b.name))
     }
 
     return grouped

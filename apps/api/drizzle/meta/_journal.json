@@ -246,6 +246,27 @@
       "when": 1795522877946,
       "tag": "0034_adverts_image_nullable",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797315081266,
+      "tag": "0035_tag_game_counts",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797316630772,
+      "tag": "0036_read_path_summaries",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797316977220,
+      "tag": "0037_tag_vid_pairs",
+      "breakpoints": true
     }
   ]
 }

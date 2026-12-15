@@ -1517,6 +1517,68 @@ export async function kungalMeiliDocsByDisplayIds(displayIds: string[]) {
 }
 
 /**
+ * 搜索列表页用的轻量文档投影：只取列表卡片需要检索展示的 4 个字段
+ * （includeFacets 时再加 tags），字段表达式与 Meili 索引文档同源，
+ * 保证热榜内存排序后的当页结果与 Meili 直出文档同形状。
+ */
+const gameSearchHitFields = {
+  olang: vn.olang,
+  titles_obj: gameMeiliDocBase.titles_obj,
+  images: gameMeiliDocBase.images,
+  tags: gameMeiliDocBase.tags,
+}
+
+const kungalSearchHitFields = {
+  olang: kungalOnlyMeiliDoc.olang,
+  titles_obj: kungalOnlyMeiliDoc.titles_obj,
+  images: kungalOnlyMeiliDoc.images,
+  tags: kungalOnlyMeiliDoc.tags,
+}
+
+/**
+ * 按展示身份取搜索列表轻量文档（仅 id/olang/titles_obj/images/tags）。
+ *
+ * 比 buildGameMeiliDocsByDisplayIds 少了 description / rating / 计数等
+ * 十余个聚合子查询；热榜页只需为 ≤ hitsPerPage 行补字段，实测 14ms → 3ms。
+ * kungal-only 仍沿用「先按 kungal_id、未命中按 vndb_id」两次查询的差集语义。
+ */
+export const buildGameSearchHitsByDisplayIds = async (displayIds: string[]) => {
+  const ids = [...new Set(displayIds.filter((id): id is string => !!id))]
+  if (ids.length === 0) return [] as Array<Record<string, unknown>>
+
+  const vndbDocs = await db
+    .select({ id: alistb.displayId, ...gameSearchHitFields })
+    .from(alistb)
+    .innerJoin(vn, eq(alistb.vid, vn.id))
+    .where(inArray(alistb.displayId, ids))
+
+  const hit = new Set(vndbDocs.map((d) => String(d.id)))
+  const missing = ids.filter((id) => !hit.has(id))
+  let kungalDocs: Array<Record<string, unknown>> = []
+  if (missing.length > 0) {
+    const byKungalId = await db
+      .select({ id: alistb.displayId, ...kungalSearchHitFields })
+      .from(alistb)
+      .innerJoin(kungalWorks, eq(kungalWorks.id, alistb.kungalId))
+      .where(inArray(alistb.displayId, missing))
+    const hitKungal = new Set(byKungalId.map((d) => String(d.id)))
+    const rest = missing.filter((id) => !hitKungal.has(id))
+    const byVndbId =
+      rest.length > 0
+        ? await db
+            .select({ id: alistb.displayId, ...kungalSearchHitFields })
+            .from(alistb)
+            .innerJoin(kungalWorks, eq(kungalWorks.vndbId, alistb.vid))
+            .where(inArray(alistb.displayId, rest))
+        : []
+    kungalDocs = [...byKungalId, ...byVndbId] as Array<Record<string, unknown>>
+  }
+  const items = [...vndbDocs, ...kungalDocs] as Array<Record<string, unknown>>
+  addImageUrlToDocs(items)
+  return items
+}
+
+/**
  * 按展示身份构建「完整」游戏文档（kungal 优先，`vn` 行缺失时整条回退 kungal）。
  *
  * 驱动表固定 `alistb`：条目只要在网盘里存在就必须有文档。早先「有 vid 就

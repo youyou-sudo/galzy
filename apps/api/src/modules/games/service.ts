@@ -164,29 +164,20 @@ function titleFromAlistbPath(path: unknown): string | null {
 
 export const Game = {
   async Count() {
-    const totalCountResult = await db
-      .select({ count: countAll() })
-      .from(alistb)
-      .leftJoin(vn, eq(alistb.vid, vn.id))
-      .leftJoin(kungalByAnchorId, eq(kungalByAnchorId.id, alistb.kungalId))
-      // 锚点已命中时不再按 vndb_id 命中第二个 work（理论上 kungal_id 与 vid 可指向
-      // 不同 work，OR 语义会撕成两行、把总数算重）
-      .leftJoin(
-        kungalByVndbId,
-        and(eq(kungalByVndbId.vndbId, alistb.vid), isNull(kungalByAnchorId.id)),
-      )
-      // 收录口径 = 「有 vn 行，或有任一 kungal work」，与 List、Meilisearch
-      // 列表、详情页的 kungal 回退口径一致（CONTRACT §7）。
-      // vid 指向不存在 vn、kungal 又没有对应 work 的幽灵行不计入。
-      .where(
-        or(
-          isNotNull(vn.id),
-          isNotNull(kungalByAnchorId.id),
-          isNotNull(kungalByVndbId.id),
-        ),
-      )
-      .then((r) => r[0])
-    return Number(totalCountResult?.count || 0)
+    // 收录口径 = 「有 vn 行，或有任一 kungal work」，与 List、Meilisearch
+    // 列表、详情页的 kungal 回退口径一致（CONTRACT §7）。
+    // vid 指向不存在 vn、kungal 又没有对应 work 的幽灵行不计入。
+    //
+    // 用三个 EXISTS 半连接替代 left join + OR 过滤：alistb 仅 2 千行，
+    // Planner 走 hashed SubPlan 一次扫完，实测 5ms → 1.7ms。
+    const rows = (await db.execute(sql`
+      SELECT count(*)::int AS cnt
+      FROM ${alistb} a
+      WHERE EXISTS (SELECT 1 FROM ${vn} WHERE ${vn.id} = a.vid)
+         OR EXISTS (SELECT 1 FROM galrc_kungal_works k WHERE k.id = a.kungal_id)
+         OR EXISTS (SELECT 1 FROM galrc_kungal_works k WHERE k.vndb_id = a.vid)
+    `)) as unknown as Array<{ cnt: number }>
+    return Number(rows[0]?.cnt ?? 0)
   },
   async List({
     pageIndex,
@@ -197,20 +188,15 @@ export const Game = {
     const offset = pageIndex * pageSize
     const dir = order === 'asc' ? 'ASC' : 'DESC'
 
-    // 排序键预聚合：把「每个候选行求值一次」的相关子查询换成「整表聚合一次 + LEFT JOIN」。
-    //
-    // 旧写法 `ORDER BY (SELECT COUNT(*) … WHERE target_id = vn.id)` 会让 Planner 对
-    // alistb ⋈ vn 的全部候选行各跑一遍聚合 —— 实测 SubPlan loops=1984，
-    // sortBy=views 515ms / downloads 290ms；预聚合后 loops=3，实测 187ms / 80ms。
-    //
-    // 计数走写时增量聚合表 galrc_stat_windows（kind + target_id + window_start，
-    // 每次事件 upsert 一行）：按 target_id 求和即终身累计值，读侧不再扫明细表。
-    const releasedAgg = sql`(SELECT rv.vid AS target_id, MIN(r.released) AS released_first
-      FROM releases_vn rv INNER JOIN releases r ON r.id = rv.id GROUP BY rv.vid) AS rel_agg`
-    const viewAgg = sql`(SELECT target_id, SUM(total)::int AS total
-      FROM galrc_stat_windows WHERE kind = 'game_view' GROUP BY target_id) AS vw_agg`
-    const downloadAgg = sql`(SELECT target_id, SUM(total)::int AS total
-      FROM galrc_stat_windows WHERE kind = 'game_download' GROUP BY target_id) AS dl_agg`
+    // 排序键走迁移 0036 的汇总表（触发器维护，写路径无感知）：
+    //   - rel_agg：galrc_vn_released_first（3395 行主键查表）替代每次聚合
+    //     releases_vn(24080) ⋈ releases(19332) 的 20ms；
+    //   - vw_agg / dl_agg：galrc_stat_totals 替代每次对 stat_windows 两万行求和。
+    // 旧写法 `ORDER BY (SELECT COUNT(*) … WHERE target_id = vn.id)` 会对每个候选行
+    // 求值一次聚合（SubPlan loops=1984）；预聚合 join 后再没扫过明细表。
+    const releasedAgg = sql`galrc_vn_released_first AS rel_agg`
+    const viewAgg = sql`galrc_stat_totals AS vw_agg`
+    const downloadAgg = sql`galrc_stat_totals AS dl_agg`
 
     let orderClause: SQL
     if (sortBy === 'released') {
@@ -227,53 +213,14 @@ export const Game = {
     // 驱动表必须是 alistb（CONTRACT §7）：kungal-only 条目没有 vn 行，
     // vn 缺失但 kungal 有 work 的条目也要出现在列表里 —— 早先的 innerJoin(vn)
     // 会把这两类整条漏掉，与搜索/详情页口径不一致。
-    // 不同排序挂的聚合 join 不同，drizzle 的链式泛型会随之变化；这里只在拼 join
-    // 时放宽类型，结果行形状仍由下方 GameListRow 断言约束。
-    let listQuery: any = db
-      .select({
-        id: alistb.displayId,
-        olang: vn.olang,
-        titles: sql`
-          COALESCE(
-            (SELECT json_agg(row_to_json(t.*)) FROM vn_titles t WHERE t.id = vn.id),
-            '[]'::json
-          )
-        `,
-        images: sql`
-          (SELECT row_to_json(i.*) FROM (SELECT id, height, width, COALESCE(c_sexual_avg, 0) AS c_sexual_avg, url FROM images i WHERE i.id = vn.c_image) i)
-        `,
-        other: alistb.other,
-        other_datas: sql`
-          (SELECT row_to_json(o.*) FROM (
-            SELECT
-              o2.*,
-              galrc_alistb.other,
-              COALESCE(
-                (SELECT json_agg(row_to_json(om_sub.*)) FROM (
-                  SELECT
-                    om.*,
-                    (SELECT row_to_json(m.*) FROM galrc_media m WHERE m.hash = om.media_hash) AS media
-                  FROM galrc_other_media om
-                  WHERE om.other_id = o2.id
-                ) om_sub),
-                '[]'::json
-              ) AS other_media
-            FROM galrc_other o2
-            WHERE o2.id = galrc_alistb.other
-          ) o)
-        `,
-        // 统计键一律用展示身份（CONTRACT §1）：kungal-only 条目没有 vn.id
-        dl_count: sql.raw(
-          `${gameDownloadCountSql('galrc_alistb.display_id')}::int`,
-        ),
-        vw_count: sql.raw(
-          `${eventViewCountSql('game_view', 'galrc_alistb.display_id')}::int`,
-        ),
-        // 命中任一 kungal 锚点的 work id（内部用，返回前删除）
-        kungalWorkId: sql<
-          string | null
-        >`COALESCE(${kungalByAnchorId.id}, ${kungalByVndbId.id})`,
-      })
+    //
+    // 分两步取数：第一步只取「本页命中的展示身份」，只做排序 + 分页；
+    // 第二步按 pageIds 组装完整行。旧写法把 titles/images/other_datas/统计
+    // 子查询都放进同一层 SELECT，Planner 会为 OFFSET 丢弃掉的候选行也逐行
+    // 求值目标列（pageIndex=86 实测 SubPlan loops=2072 → 整页 58ms）；
+    // 拆分后重字段只对当页 ≤ pageSize 行求值，深页耗时与首页一致。
+    let idQuery: any = db
+      .select({ id: alistb.displayId })
       .from(alistb)
       .leftJoin(vn, eq(alistb.vid, vn.id))
       .leftJoin(kungalByAnchorId, eq(kungalByAnchorId.id, alistb.kungalId))
@@ -292,28 +239,103 @@ export const Game = {
       )
 
     if (sortBy === 'released') {
-      listQuery = listQuery.leftJoin(
+      idQuery = idQuery.leftJoin(
         releasedAgg,
-        sql`rel_agg.target_id = galrc_alistb.vid`,
+        sql`rel_agg.vid = galrc_alistb.vid`,
       )
     } else if (sortBy === 'downloads') {
-      listQuery = listQuery.leftJoin(
+      idQuery = idQuery.leftJoin(
         downloadAgg,
-        sql`dl_agg.target_id = galrc_alistb.display_id`,
+        sql`dl_agg.kind = 'game_download' AND dl_agg.target_id = galrc_alistb.display_id`,
       )
     } else if (sortBy === 'views') {
-      listQuery = listQuery.leftJoin(
+      idQuery = idQuery.leftJoin(
         viewAgg,
-        sql`vw_agg.target_id = galrc_alistb.display_id`,
+        sql`vw_agg.kind = 'game_view' AND vw_agg.target_id = galrc_alistb.display_id`,
       )
     }
 
     // 分页数据与总数互不依赖，并行发出：原来顺序 await 会白吃一次完整往返
     // （跨机房时每次 200ms 级；同机部署时也能省掉一次排队）。
-    const [items, totalCount] = (await Promise.all([
-      listQuery.orderBy(orderClause).limit(pageSize).offset(offset),
+    const [pageRows, totalCount] = (await Promise.all([
+      idQuery.orderBy(orderClause).limit(pageSize).offset(offset),
       this.Count(),
-    ])) as [GameListRow[], number]
+    ])) as [Array<{ id: string }>, number]
+    const pageIds = pageRows.map((row) => row.id)
+
+    // 分页行可以是 0 条（越界页）：直接返回空数组，省掉无意义的 IN () 查询。
+    // 不同排序挂的聚合 join 不同，drizzle 的链式泛型会随之变化；这里只在拼 join
+    // 时放宽类型，结果行形状仍由下方 GameListRow 断言约束。
+    const hydrated: GameListRow[] =
+      pageIds.length === 0
+        ? []
+        : ((await db
+            .select({
+              id: alistb.displayId,
+              olang: vn.olang,
+              titles: sql`
+          COALESCE(
+            (SELECT json_agg(row_to_json(t.*)) FROM vn_titles t WHERE t.id = vn.id),
+            '[]'::json
+          )
+        `,
+              images: sql`
+          (SELECT row_to_json(i.*) FROM (SELECT id, height, width, COALESCE(c_sexual_avg, 0) AS c_sexual_avg, url FROM images i WHERE i.id = vn.c_image) i)
+        `,
+              other: alistb.other,
+              other_datas: sql`
+          (SELECT row_to_json(o.*) FROM (
+            SELECT
+              o2.*,
+              galrc_alistb.other,
+              COALESCE(
+                (SELECT json_agg(row_to_json(om_sub.*)) FROM (
+                  SELECT
+                    om.*,
+                    (SELECT row_to_json(m.*) FROM galrc_media m WHERE m.hash = om.media_hash) AS media
+                  FROM galrc_other_media om
+                  WHERE om.other_id = o2.id
+                ) om_sub),
+                '[]'::json
+              ) AS other_media
+            FROM galrc_other o2
+            WHERE o2.id = galrc_alistb.other
+          ) o)
+        `,
+              // 统计键一律用展示身份（CONTRACT §1）：kungal-only 条目没有 vn.id
+              dl_count: sql.raw(
+                `${gameDownloadCountSql('galrc_alistb.display_id')}::int`,
+              ),
+              vw_count: sql.raw(
+                `${eventViewCountSql('game_view', 'galrc_alistb.display_id')}::int`,
+              ),
+              // 命中任一 kungal 锚点的 work id（内部用，返回前删除）
+              kungalWorkId: sql<
+                string | null
+              >`COALESCE(${kungalByAnchorId.id}, ${kungalByVndbId.id})`,
+            })
+            .from(alistb)
+            .leftJoin(vn, eq(alistb.vid, vn.id))
+            .leftJoin(
+              kungalByAnchorId,
+              eq(kungalByAnchorId.id, alistb.kungalId),
+            )
+            .leftJoin(
+              kungalByVndbId,
+              and(
+                eq(kungalByVndbId.vndbId, alistb.vid),
+                isNull(kungalByAnchorId.id),
+              ),
+            )
+            .where(
+              inArray(alistb.displayId, pageIds),
+            )) as unknown as GameListRow[])
+
+    // 第一步决定顺序，IN 查询不保证返回顺序：按 pageIds 回填，确保分页稳定。
+    const hydratedById = new Map(hydrated.map((row) => [row.id, row]))
+    const items = pageIds
+      .map((id) => hydratedById.get(id))
+      .filter((row): row is GameListRow => !!row)
 
     // Kungal 数据源优先：批量载入本页命中的 work（含 vn 缺失 / kungal-only 条目），
     // 标题、封面、语言缺什么补什么 —— 与详情页的合并口径一致。

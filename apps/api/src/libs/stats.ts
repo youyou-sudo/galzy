@@ -26,16 +26,22 @@ export type StatKind = 'game_view' | 'tag_view' | 'game_download' | 'topic_view'
 /** 浏览量维度：累计阅读数都按这几类求和。 */
 export type ViewEventType = 'game_view' | 'tag_view' | 'topic_view'
 
-/** 累计事件浏览量（kind: 'game_view' | 'tag_view' | 'topic_view'）。 */
+/**
+ * 累计事件浏览量（kind: 'game_view' | 'tag_view' | 'topic_view'）。
+ *
+ * 读 galrc_stat_totals（迁移 0036 物化的终身累计表，由 stat_windows 上的触发器
+ * 维护）而不是每次 SUM 多行窗口：单行主键点查，列表卡片 / Meili 文档构建里
+ * 每行两次求值时差别明显。
+ */
 export const eventViewCountSql = (
   eventType: ViewEventType,
   targetIdExpr: string,
 ): string =>
-  `(SELECT COALESCE(SUM(total), 0)::int FROM galrc_stat_windows WHERE kind = '${eventType}' AND target_id = ${targetIdExpr})`
+  `(SELECT COALESCE(total, 0)::int FROM galrc_stat_totals WHERE kind = '${eventType}' AND target_id = ${targetIdExpr})`
 
-/** 累计下载次数。 */
+/** 累计下载次数（读 galrc_stat_totals，口径同 eventViewCountSql）。 */
 export const gameDownloadCountSql = (gameIdExpr: string): string =>
-  `(SELECT COALESCE(SUM(total), 0)::int FROM galrc_stat_windows WHERE kind = 'game_download' AND target_id = ${gameIdExpr})`
+  `(SELECT COALESCE(total, 0)::int FROM galrc_stat_totals WHERE kind = 'game_download' AND target_id = ${gameIdExpr})`
 
 /**
  * 写时增量：把一次（或一批）事件累加进当前周窗口。

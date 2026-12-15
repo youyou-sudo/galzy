@@ -7,6 +7,8 @@ import {
   normalizeSearchQuery,
   sql,
 } from '@api/libs'
+import { buildGameSearchHitsByDisplayIds } from '@api/modules/cron/service'
+import type { SQL } from 'drizzle-orm'
 import { status } from 'elysia'
 import { t } from 'try'
 import type { SearchModel } from './model'
@@ -139,48 +141,164 @@ export const Search = {
       ? ['id', 'olang', 'titles_obj', 'images', 'tags']
       : ['id', 'olang', 'titles_obj', 'images']
 
-    // 综合排序：Meili 只做检索/过滤，先取全部命中再算热度分排序、内存切页。
-    // 性能取舍：全量取命中是刻意的——热度分在 DB 增量表里，Meili 静态字段拿不到。
-    // Meili hitsPerPage 上限 100、offset+limit 默认窗口约 1000，故分页循环取数会在
-    // 约 1000 条处截断（命中超过窗口的查询在综合排序下只返回前窗口内的热度序）——
-    // 这是已知取舍；无 q 的全量列表命中数远大于窗口时同样只看窗口内，属于接受范围。
-    if (isHot) {
-      const PAGE_SIZE = 100
-      const allHits: Array<Record<string, unknown>> = []
-      let totalHits = 0
-      let facetDistribution: Record<string, Record<string, number>> | undefined
-      for (let offset = 0; ; offset += PAGE_SIZE) {
-        const chunk = await index.search(safeQ || '', {
-          offset,
-          limit: PAGE_SIZE,
-          filter: filterStr,
-          attributesToRetrieve,
-          facets: includeFacets ? ['olang', 'tags'] : undefined,
+    // 当页展示字段：按 id 取轻量检索文档（与 Meili 文档同源同形状），
+    // 输出字段与 Meili attributesToRetrieve 投影保持一致。
+    const hydrateHotPage = async (ids: string[]) => {
+      if (ids.length === 0) return []
+      const docs = await buildGameSearchHitsByDisplayIds(ids)
+      const docById = new Map(docs.map((doc) => [String(doc.id), doc]))
+      const hits = ids
+        .map((id) => docById.get(id))
+        .filter((doc): doc is Record<string, unknown> => !!doc)
+        .map((doc) => {
+          const picked: Record<string, unknown> = {}
+          for (const field of attributesToRetrieve) {
+            if (field in doc) picked[field] = doc[field]
+          }
+          return picked
         })
-        // offset/limit 模式下 SDK 类型走 InfinitePagination：totalHits 字段不存在，
-        // 运行时只有 estimatedTotalHits。取不到时用已收集数兜底，靠短页终止。
-        const chunkTotal =
-          'totalHits' in chunk
-            ? (chunk.totalHits as number)
-            : 'estimatedTotalHits' in chunk
-              ? (chunk.estimatedTotalHits as number)
-              : 0
-        if (offset === 0) {
-          totalHits = chunkTotal
-          facetDistribution = chunk.facetDistribution
+      backfillImageUrls(hits)
+      return hits
+    }
+
+    // 综合排序：先按本周热度分（浏览×1 + 下载×3）排序再切页。
+    // 热度分在 DB 增量表里，Meili 静态字段拿不到，所以按以下两条路径取命中：
+    //   1) 空查询词 + 不取 facets → DB 直查（见下方 SQL 路径）：命中集合与筛选
+    //      口径对齐 Meili 文档，省掉 Meili 往返（约 20ms），且不受 maxTotalHits=1000
+    //      截断，返回真实总数/完整分页；
+    //   2) 带查询词或 facets → Meili 检索后内存排序（q 有命中时只要几 ms）。
+    if (isHot) {
+      if (!safeQ && !includeFacets) {
+        // 语义对齐 CronService 的 Meili 文档（gameMeiliDocBase / kungalOnlyMeiliDoc）：
+        //   - coverage：alistb 有 vn 行或任一 kungal work；
+        //   - olang：vn 行取 vn.olang，kungal-only 取 kungal work 的 olang；
+        //   - tags：vn 行在 zhtags.exhibition=true 的标签里命中任一即可（OR）；
+        //   - released_first：kungal(vndb_id) 优先 → releases 最早发售日 → ''；
+        //   - r18 关闭：vn 行看 c_image 的 c_sexual_avg < 1；kungal-only 行只有
+        //     存在有效封面且 content_rating='r18' 才被剔除（与 images=null 命中
+        //     NOT 过滤的 Meili 行为一致）。
+        const conds: SQL[] = []
+        if (olang) {
+          conds.push(sql`(
+            (vn.id IS NOT NULL AND vn.olang = ${olang})
+            OR (vn.id IS NULL AND COALESCE(kwa.olang, kwv.olang) = ${olang})
+          )`)
         }
-        allHits.push(...(chunk.hits as Array<Record<string, unknown>>))
-        // 终止条件：收集数追上估计总数，或本页不足 PAGE_SIZE（自然短页）
-        if (
-          (totalHits > 0 && allHits.length >= totalHits) ||
-          chunk.hits.length < PAGE_SIZE
+        const tagArr = tags ? (Array.isArray(tags) ? tags : [tags]) : []
+        if (tagArr.length > 0) {
+          conds.push(sql`
+            vn.id IS NOT NULL AND EXISTS (
+              SELECT 1 FROM tags_vn tv
+              INNER JOIN galrc_zhtag z ON z.id = tv.tag
+              WHERE tv.vid = vn.id AND z.exhibition = TRUE
+                AND tv.tag = ANY(${sql.param(tagArr)}::text[])
+            )
+          `)
+        }
+        if (startDate && endDate) {
+          const releasedExpr = sql`CASE WHEN vn.id IS NOT NULL THEN COALESCE(
+              (SELECT kw.released_first FROM galrc_kungal_works kw WHERE kw.vndb_id = vn.id LIMIT 1),
+              (SELECT MIN(r.released) FROM releases_vn rv INNER JOIN releases r ON r.id = rv.id
+                WHERE rv.vid = vn.id AND r.released IS NOT NULL),
+              ''
+            ) ELSE COALESCE(kwa.released_first, kwv.released_first, '') END`
+          conds.push(
+            sql`${releasedExpr} >= ${startDate} AND ${releasedExpr} <= ${endDate}`,
+          )
+        }
+        if (r18 === false) {
+          conds.push(sql`(
+            (vn.id IS NOT NULL AND COALESCE(cim.c_sexual_avg, 0) < 1)
+            OR (vn.id IS NULL AND NOT (
+              COALESCE(kwa.cover_url, kwv.cover_url) IS NOT NULL
+              AND COALESCE(kwa.cover_width, kwv.cover_width) IS NOT NULL
+              AND COALESCE(kwa.cover_height, kwv.cover_height) IS NOT NULL
+              AND COALESCE(kwa.content_rating, kwv.content_rating) = 'r18'
+            ))
+          )`)
+        }
+        const filterWhere = conds.length
+          ? sql`AND ${sql.join(conds, sql` AND `)}`
+          : sql``
+        const joins = sql`
+          FROM galrc_alistb a
+          LEFT JOIN vn ON vn.id = a.vid
+          LEFT JOIN galrc_kungal_works kwa ON kwa.id = a.kungal_id
+          LEFT JOIN galrc_kungal_works kwv ON kwv.vndb_id = a.vid AND kwa.id IS NULL
+          ${
+            r18 === false
+              ? sql`LEFT JOIN images cim ON cim.id = vn.c_image`
+              : sql``
+          }
+        `
+        const where = sql`
+          WHERE (vn.id IS NOT NULL OR kwa.id IS NOT NULL OR kwv.id IS NOT NULL)
+          ${filterWhere}
+        `
+        const dirSql = sql.raw(order === 'asc' ? 'ASC' : 'DESC')
+        // order=asc 时所有排序键整体反转（含 id desc），使 asc 是 desc 的精确倒序
+        const idDirSql = sql.raw(order === 'asc' ? 'DESC' : 'ASC')
+        const offset = (page - 1) * hitsPerPage
+        const weekKey = getWeekKey()
+        const [pageRows, countRows] = await Promise.all([
+          db.execute(sql`
+            WITH week AS (
+              SELECT target_id AS id,
+                SUM(CASE WHEN kind = 'game_view' THEN total ELSE total * 3 END)::int AS total,
+                SUM(CASE WHEN kind = 'game_download' THEN total ELSE 0 END)::int AS downloads,
+                SUM(CASE WHEN kind = 'game_view' THEN total ELSE 0 END)::int AS views
+              FROM galrc_stat_windows
+              WHERE kind IN ('game_view', 'game_download')
+                AND window_start >= ${weekKey}::date
+              GROUP BY target_id
+            ), filtered AS (
+              SELECT a.display_id AS id,
+                COALESCE(s.total, 0) AS total,
+                COALESCE(s.downloads, 0) AS downloads,
+                COALESCE(s.views, 0) AS views
+              ${joins}
+              LEFT JOIN week s ON s.id = a.display_id
+              ${where}
+            )
+            SELECT id FROM filtered
+            ORDER BY total ${dirSql}, downloads ${dirSql}, views ${dirSql}, id ${idDirSql}
+            LIMIT ${hitsPerPage} OFFSET ${offset}
+          `),
+          db.execute(sql`
+            SELECT count(*)::int AS cnt ${joins} ${where}
+          `),
+        ])
+        const pageIds = (pageRows as Array<{ id: string }>).map((r) =>
+          String(r.id),
         )
-          break
+        const totalHits = Number(
+          (countRows[0] as { cnt?: number } | undefined)?.cnt ?? 0,
+        )
+        const pageHits = await hydrateHotPage(pageIds)
+        return {
+          hits: pageHits,
+          totalHits,
+          totalPages: Math.ceil(totalHits / hitsPerPage),
+          page,
+          hitsPerPage,
+          processingTimeMs: 0,
+        }
       }
-      // estimatedTotalHits 是估算值，只用来决定是否还要继续翻页；最终
-      // totalHits/totalPages 以实际收集数为准（offset 窗口内即全部真实命中）。
-      // 估算值偏大时靠短页终止，实际收集数就是真实总数（窗口截断时为窗口上限）。
-      totalHits = allHits.length
+
+      // Meili 路径（带查询词或 includeFacets）：一次 limit=1000 只取 id，
+      // 排序后只对当页 ≤ hitsPerPage 个 id 补齐展示字段。
+      const chunk = await index.search(safeQ || '', {
+        limit: 1000,
+        filter: filterStr,
+        attributesToRetrieve: ['id'],
+        facets: includeFacets ? ['olang', 'tags'] : undefined,
+      })
+      const allIds = (chunk.hits as Array<{ id: string }>).map((h) =>
+        String(h.id),
+      )
+      // 窗口内实际收集数即总命中（窗口截断时为上限），与旧实现口径一致。
+      const totalHits = allIds.length
+      const facetDistribution = chunk.facetDistribution
 
       // 热度分：与 views/service.ts 的 queryGameRankings 同口径——本周窗口
       // （getWeekKey() 起）内浏览×1 + 下载×3 求和；无本周命中的条目热度分 = 0。
@@ -192,8 +310,8 @@ export const Search = {
         string,
         { total: number; downloads: number; views: number }
       >()
-      if (allHits.length > 0) {
-        const ids = allHits.map((h) => String(h.id))
+      if (allIds.length > 0) {
+        const ids = allIds
         // 异常不吞：让其冒泡给 Elysia 错误处理（与本文件现有风格一致）
         const rows = (await db.execute(sql`
           SELECT target_id AS id,
@@ -230,23 +348,21 @@ export const Search = {
       // 上面的视图/首页榜单无决胜键（ORDER BY total DESC），这里补稳定决胜键
       // 只影响同分条目之间的先后，不改变热度分口径本身。
       const dir = order === 'asc' ? -1 : 1
-      const sorted = [...allHits].sort((a, b) => {
-        const sa = scoreMap.get(String(a.id))
-        const sb = scoreMap.get(String(b.id))
+      const sorted = [...allIds].sort((idA, idB) => {
+        const sa = scoreMap.get(idA)
+        const sb = scoreMap.get(idB)
         const byTotal = ((sa?.total ?? 0) - (sb?.total ?? 0)) * dir
         if (byTotal !== 0) return byTotal
         const byDownloads = ((sa?.downloads ?? 0) - (sb?.downloads ?? 0)) * dir
         if (byDownloads !== 0) return byDownloads
         const byViews = ((sa?.views ?? 0) - (sb?.views ?? 0)) * dir
         if (byViews !== 0) return byViews
-        const idA = String(a.id)
-        const idB = String(b.id)
         return (idA < idB ? -1 : idA > idB ? 1 : 0) * dir
       })
 
       const start = (page - 1) * hitsPerPage
-      const pageHits = sorted.slice(start, start + hitsPerPage)
-      backfillImageUrls(pageHits)
+      const pageIds = sorted.slice(start, start + hitsPerPage)
+      const pageHits = await hydrateHotPage(pageIds)
 
       type SearchGamesReturn = {
         hits: typeof pageHits

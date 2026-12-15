@@ -893,6 +893,8 @@ export const VndbSync = {
           .values(edges.slice(i, i + BATCH_SIZE))
           .onConflictDoNothing()
       }
+      // 层级变更后重建标签闭包 / 子树覆盖表（迁移 0037，供 tagGames 快速查询）。
+      await trx.execute(sql`SELECT galrc_rebuild_tag_closure_and_pairs()`)
     })
 
     console.log(
