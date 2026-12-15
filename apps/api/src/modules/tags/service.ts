@@ -23,7 +23,6 @@ import {
   and,
   asc,
   count,
-  desc,
   eq,
   inArray,
   like,
