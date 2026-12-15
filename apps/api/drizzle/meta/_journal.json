@@ -267,6 +267,13 @@
       "when": 1797316977220,
       "tag": "0037_tag_vid_pairs",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797318525561,
+      "tag": "0038_reclaim_legacy_stats",
+      "breakpoints": true
     }
   ]
 }
