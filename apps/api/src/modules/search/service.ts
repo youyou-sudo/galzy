@@ -13,9 +13,7 @@ import type { SearchModel } from './model'
 
 // Backfill imageUrl: vndb 文档按 image id 构建 CDN 地址；kungal 文档 id 为空、
 // url 为绝对地址（meili 会把 imageUrl 小写成 imageurl，运行时回填 camelCase）。
-function backfillImageUrls(
-  hits: Array<Record<string, unknown>>,
-) {
+function backfillImageUrls(hits: Array<Record<string, unknown>>) {
   for (const hit of hits) {
     const img = hit.images as Record<string, unknown> | null
     if (img?.id && !img.imageUrl) {
@@ -171,9 +169,7 @@ export const Search = {
           totalHits = chunkTotal
           facetDistribution = chunk.facetDistribution
         }
-        allHits.push(
-          ...(chunk.hits as Array<Record<string, unknown>>),
-        )
+        allHits.push(...(chunk.hits as Array<Record<string, unknown>>))
         // 终止条件：收集数追上估计总数，或本页不足 PAGE_SIZE（自然短页）
         if (
           (totalHits > 0 && allHits.length >= totalHits) ||
@@ -207,7 +203,7 @@ export const Search = {
           FROM galrc_stat_windows
           WHERE kind IN ('game_view', 'game_download')
             AND window_start >= ${weekKey}::date
-            AND target_id = ANY(${ids}::text[])
+            AND target_id = ANY(${sql.param(ids)}::text[])
           GROUP BY target_id
         `)) as unknown as Array<{
           id: string
@@ -237,11 +233,9 @@ export const Search = {
       const sorted = [...allHits].sort((a, b) => {
         const sa = scoreMap.get(String(a.id))
         const sb = scoreMap.get(String(b.id))
-        const byTotal =
-          ((sa?.total ?? 0) - (sb?.total ?? 0)) * dir
+        const byTotal = ((sa?.total ?? 0) - (sb?.total ?? 0)) * dir
         if (byTotal !== 0) return byTotal
-        const byDownloads =
-          ((sa?.downloads ?? 0) - (sb?.downloads ?? 0)) * dir
+        const byDownloads = ((sa?.downloads ?? 0) - (sb?.downloads ?? 0)) * dir
         if (byDownloads !== 0) return byDownloads
         const byViews = ((sa?.views ?? 0) - (sb?.views ?? 0)) * dir
         if (byViews !== 0) return byViews
