@@ -30,7 +30,7 @@ import { purgeByTags } from '@api/libs/cloudflare-cache'
 import { acquireLockKv, releaseLockKv } from '@api/libs/redis'
 import { and, asc, count, eq, inArray, isNull, or } from 'drizzle-orm'
 import { status } from 'elysia'
-import type { Index } from 'meilisearch'
+import type { EnqueuedTask, Index } from 'meilisearch'
 import {
   type AlistbRow,
   type AlistbUpsertRow,
@@ -959,13 +959,18 @@ export const CronService = {
 
       const pageSize = 500
       const concurrencyLimit = 3
+      // addDocuments 只是把任务入队（索引本身也是首个写入任务被处理时才隐式创建），
+      // 差集删除前必须等它们全部落盘，否则在全新 Meilisearch 上 getDocuments 会 404。
+      const writeTasks: EnqueuedTask[] = []
 
       for (let i = 0; i < totalPages; i += concurrencyLimit) {
         const batch = []
         for (let j = 0; j < concurrencyLimit && i + j < totalPages; j++) {
           batch.push(this.indexPageWithRetry(index, pageSize, i + j))
         }
-        await Promise.all(batch)
+        for (const task of await Promise.all(batch)) {
+          if (task) writeTasks.push(task)
+        }
         const processed = Math.min(i + concurrencyLimit, totalPages)
         await this.updateMeiliProgress('game', { processedPages: processed })
         onProgress?.(processed, totalPages)
@@ -1019,6 +1024,7 @@ export const CronService = {
           .map((r) => r.displayId)
           .filter((v): v is string => v != null),
       )
+      await waitForMeiliWriteTasks(writeTasks)
       const pruned = await pruneStaleDocs(index, liveVids)
       await this.addMeiliLog('game', 'info', `清理过期索引文档: ${pruned} 条`)
 
@@ -1050,10 +1056,8 @@ export const CronService = {
     for (let i = 0; i < retries; i++) {
       try {
         const { items } = await MeiliSearchData(pageSize, pageIndex)
-        if (items.length > 0) {
-          await index.addDocuments(items)
-        }
-        return
+        if (items.length === 0) return null
+        return (await index.addDocuments(items)) as EnqueuedTask
       } catch (e) {
         console.error(
           `索引分页 ${pageIndex} 失败 (尝试 ${i + 1}/${retries})`,
@@ -1100,13 +1104,17 @@ export const CronService = {
 
       const pageSize = 500
       const concurrencyLimit = 3
+      // 写入任务必须先落盘再差集删除（详见 waitForMeiliWriteTasks 的注释）。
+      const writeTasks: EnqueuedTask[] = []
 
       for (let i = 0; i < totalPages; i += concurrencyLimit) {
         const batch = []
         for (let j = 0; j < concurrencyLimit && i + j < totalPages; j++) {
           batch.push(this.indexTagPageWithRetry(index, pageSize, i + j))
         }
-        await Promise.all(batch)
+        for (const task of await Promise.all(batch)) {
+          if (task) writeTasks.push(task)
+        }
         const processed = Math.min(i + concurrencyLimit, totalPages)
         await this.updateMeiliProgress('tag', { processedPages: processed })
         onProgress?.(processed, totalPages)
@@ -1127,6 +1135,7 @@ export const CronService = {
             .where(eq(zhtags.exhibition, true))
         ).map((r) => r.id),
       )
+      await waitForMeiliWriteTasks(writeTasks)
       const pruned = await pruneStaleDocs(index, liveTagIds)
       await this.addMeiliLog('tag', 'info', `清理过期索引文档: ${pruned} 条`)
 
@@ -1157,10 +1166,8 @@ export const CronService = {
     for (let i = 0; i < retries; i++) {
       try {
         const { items } = await tagAllGet(pageSize, pageIndex)
-        if (items.length > 0) {
-          await index.addDocuments(items)
-        }
-        return
+        if (items.length === 0) return null
+        return (await index.addDocuments(items)) as EnqueuedTask
       } catch (e) {
         console.error(
           `标签索引分页 ${pageIndex} 失败 (尝试 ${i + 1}/${retries})`,
@@ -1207,13 +1214,17 @@ export const CronService = {
 
       const pageSize = 500
       const concurrencyLimit = 3
+      // 写入任务必须先落盘再差集删除（详见 waitForMeiliWriteTasks 的注释）。
+      const writeTasks: EnqueuedTask[] = []
 
       for (let i = 0; i < totalPages; i += concurrencyLimit) {
         const batch = []
         for (let j = 0; j < concurrencyLimit && i + j < totalPages; j++) {
           batch.push(this.indexProducerPageWithRetry(index, pageSize, i + j))
         }
-        await Promise.all(batch)
+        for (const task of await Promise.all(batch)) {
+          if (task) writeTasks.push(task)
+        }
         const processed = Math.min(i + concurrencyLimit, totalPages)
         await this.updateMeiliProgress('producer', {
           processedPages: processed,
@@ -1256,6 +1267,7 @@ export const CronService = {
           (r) => r.id,
         ),
       )
+      await waitForMeiliWriteTasks(writeTasks)
       const pruned = await pruneStaleDocs(index, liveProducerIds)
       await this.addMeiliLog(
         'producer',
@@ -1290,10 +1302,8 @@ export const CronService = {
     for (let i = 0; i < retries; i++) {
       try {
         const { items } = await producerAllGet(pageSize, pageIndex)
-        if (items.length > 0) {
-          await index.addDocuments(items)
-        }
-        return
+        if (items.length === 0) return null
+        return await index.addDocuments(items)
       } catch (e) {
         console.error(
           `厂商索引分页 ${pageIndex} 失败 (尝试 ${i + 1}/${retries})`,
@@ -1644,16 +1654,47 @@ const producerAllGet = async (pageSize: number, pageIndex: number) => {
 
 const MEILI_PRUNE_CHUNK = 1000
 
-/** 分页遍历 Meili 索引，取全部文档主键 id。 */
+/**
+ * 等一批 addDocuments 入队任务全部结束。
+ *
+ * 滚动重建里 addDocuments 只是把任务入队就返回，而 Meilisearch 的索引也是
+ * 「首个写入任务被处理时」才隐式创建的（全新实例上索引还不存在）。差集删除
+ * 直接 getDocuments 就会撞 404 index_not_found —— 标签索引没有 settings 更新
+ * 那一步顺带等队列，实测就是这么挂的。这里统一显式等写入落盘再读索引。
+ */
+async function waitForMeiliWriteTasks(tasks: EnqueuedTask[]): Promise<void> {
+  if (tasks.length === 0) return
+  await MeiliClient.tasks.waitForTasks(
+    tasks.map((t) => t.taskUid),
+    { timeout: 300_000 },
+  )
+}
+
+/** 是否为 Meilisearch 的「索引不存在」（index_not_found）。 */
+function isMeiliIndexNotFoundError(e: unknown): boolean {
+  if (!(e instanceof Error)) return false
+  const body = (e as { cause?: { code?: string } }).cause
+  const response = (e as { response?: Response }).response
+  return body?.code === 'index_not_found' || response?.status === 404
+}
+
+/** 分页遍历 Meili 索引，取全部文档主键 id。索引不存在按空索引处理。 */
 async function collectMeiliIds(index: Index): Promise<string[]> {
   const ids: string[] = []
   let offset = 0
   for (;;) {
-    const page = await index.getDocuments({
-      limit: MEILI_PRUNE_CHUNK,
-      offset,
-      fields: ['id'],
-    })
+    const page = await index
+      .getDocuments({
+        limit: MEILI_PRUNE_CHUNK,
+        offset,
+        fields: ['id'],
+      })
+      .catch((e) => {
+        // 索引压根没建过（DB 为空 → 一次 addDocuments 都没发生）：没有可清理的。
+        if (isMeiliIndexNotFoundError(e)) return null
+        throw e
+      })
+    if (page === null) return []
     if (!page.results || page.results.length === 0) break
     for (const doc of page.results) {
       if (doc.id != null) ids.push(String(doc.id))

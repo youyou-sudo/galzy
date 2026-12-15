@@ -1,0 +1,88 @@
+# ============================================================
+# 本地开发依赖（Postgres + Redis + Meilisearch）
+#
+# 用法：
+#   docker compose -f docker-compose.local.yml up -d
+#   docker compose -f docker-compose.local.yml ps
+#
+# 为什么用这些版本 / 端口：
+#   - postgres:18-bookworm（Debian 版，不是 alpine）：线上备份是 PG 18.6 Debian
+#     导出的 custom-format dump，pg_restore 不能跨大版本回退；而且只有 Debian 版
+#     带 en_US.utf8 locale（alpine/musl 只有 C locale，排序结果会和线上不一致）。
+#     写 bookworm 而不是裸 18：本机 docker 里 postgres:18 的层是坏的
+#     （/bin/ls 都不存在，启动报 docker-entrypoint.sh: no such file）。
+#   - meilisearch v1.56.2：与线上实例同版本，避免索引格式/设置行为差异。
+#   - 端口 5433 / 6380 / 17700：本机 5432、6379 已被其它项目的容器占用；
+#     而且 Windows 的 WSL/Hyper-V 会动态保留一段端口（netsh interface ipv4
+#     show excludedportrange protocol=tcp），3000/3001/7700 都曾中招（绑不上
+#     又查不到占用进程），所以统一挑高位端口。
+#
+# 凭据是本地专用的（不是线上那套），对应配置写在 .env.local（已 gitignore）：
+#   postgres   vndb / galzy_local_dev
+#   redis      galzy_local_dev
+#   meili key  galzy_local_dev_master_key
+# ============================================================
+name: galzy-local
+
+services:
+  postgres:
+    image: postgres:18-bookworm
+    container_name: galzy-local-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: vndb
+      POSTGRES_PASSWORD: galzy_local_dev
+      POSTGRES_DB: vndb
+      # 与线上 dump 的 locale 对齐（libc / en_US.utf8）
+      POSTGRES_INITDB_ARGS: '--encoding=UTF8 --locale=en_US.utf8'
+      TZ: Asia/Shanghai
+    ports:
+      - '127.0.0.1:5433:5432'
+    volumes:
+      # PG 18 官方镜像的 PGDATA 是 /var/lib/postgresql/18/docker，
+      # 卷要挂到 /var/lib/postgresql（挂 /var/lib/postgresql/data 不生效）
+      - galzy-pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U vndb -d vndb']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:8-alpine
+    container_name: galzy-local-redis
+    restart: unless-stopped
+    command:
+      ['redis-server', '--requirepass', 'galzy_local_dev', '--appendonly', 'yes']
+    ports:
+      - '127.0.0.1:6380:6379'
+    volumes:
+      - galzy-redisdata:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', '--no-auth-warning', '-a', 'galzy_local_dev', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  meilisearch:
+    image: getmeili/meilisearch:v1.56.2
+    container_name: galzy-local-meilisearch
+    restart: unless-stopped
+    environment:
+      MEILI_MASTER_KEY: galzy_local_dev_master_key
+      MEILI_ENV: development
+      MEILI_NO_ANALYTICS: 'true'
+    ports:
+      - '127.0.0.1:17700:7700'
+    volumes:
+      - galzy-meilidata:/meili_data
+    healthcheck:
+      test: ['CMD', 'curl', '-fsS', 'http://127.0.0.1:7700/health']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  galzy-pgdata:
+  galzy-redisdata:
+  galzy-meilidata:
