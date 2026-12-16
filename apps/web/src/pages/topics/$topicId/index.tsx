@@ -342,10 +342,63 @@ function TopicDetailPage({
 
 function LikeButton({ topic, topicId }: { topic: any; topicId: string }) {
 	const queryClient = useQueryClient();
+	const pendingRef = useRef(false);
+	const [pending, setPending] = useState(false);
 
 	const handleToggle = async () => {
-		await toggleTopicLike({ data: { id: Number(topicId) } });
-		queryClient.invalidateQueries({ queryKey: ["topic", topicId] });
+		if (pendingRef.current) return;
+		pendingRef.current = true;
+		setPending(true);
+
+		const queryKey = ["topic", topicId];
+		const previous = queryClient.getQueryData<any>(queryKey);
+		const previousLiked = !!previous?.isLiked;
+		const previousCount = previous?.likeCount ?? 0;
+		const nextLiked = !previousLiked;
+
+		// 乐观更新：先翻转状态并调整计数，失败再回滚
+		queryClient.setQueryData(queryKey, (prev: any) =>
+			prev
+				? {
+						...prev,
+						isLiked: nextLiked,
+						likeCount: Math.max(0, previousCount + (nextLiked ? 1 : -1)),
+					}
+				: prev,
+		);
+
+		try {
+			const res = await toggleTopicLike({ data: { id: Number(topicId) } });
+			const liked = typeof res?.liked === "boolean" ? res.liked : nextLiked;
+			const likeCount =
+				typeof res?.likeCount === "number" ? res.likeCount : undefined;
+			// 以服务端返回的真实状态和计数收敛
+			queryClient.setQueryData(queryKey, (prev: any) =>
+				prev
+					? {
+							...prev,
+							isLiked: liked,
+							likeCount: likeCount ?? prev.likeCount,
+						}
+					: prev,
+			);
+			toast.success(liked ? "点赞成功喵～谢谢你的喜欢喵" : "取消点赞喵～");
+		} catch {
+			// 只回滚点赞相关字段，避免覆盖同时发生的其他更新（如阅读数 +1）
+			queryClient.setQueryData(queryKey, (prev: any) =>
+				prev
+					? {
+							...prev,
+							isLiked: previousLiked,
+							likeCount: previousCount,
+						}
+					: prev,
+			);
+			toast.error("点赞失败喵～喵喵没帮上忙，等会儿再试试喵");
+		} finally {
+			pendingRef.current = false;
+			setPending(false);
+		}
 	};
 
 	return (
@@ -353,6 +406,7 @@ function LikeButton({ topic, topicId }: { topic: any; topicId: string }) {
 			variant="ghost"
 			size="sm"
 			aria-pressed={!!topic.isLiked}
+			disabled={pending}
 			className={cn(
 				"gap-1 tabular-nums",
 				topic.isLiked ? "text-primary" : "text-muted-foreground",
@@ -370,10 +424,71 @@ function LikeButton({ topic, topicId }: { topic: any; topicId: string }) {
 
 function FavoriteButton({ topic, topicId }: { topic: any; topicId: string }) {
 	const queryClient = useQueryClient();
+	const pendingRef = useRef(false);
+	const [pending, setPending] = useState(false);
 
 	const handleToggle = async () => {
-		await toggleTopicFavorite({ data: { id: Number(topicId) } });
-		queryClient.invalidateQueries({ queryKey: ["topic", topicId] });
+		if (pendingRef.current) return;
+		pendingRef.current = true;
+		setPending(true);
+
+		const queryKey = ["topic", topicId];
+		const previous = queryClient.getQueryData<any>(queryKey);
+		const previousFavorited = !!previous?.isFavorited;
+		const previousCount = previous?.favoriteCount ?? 0;
+		const nextFavorited = !previousFavorited;
+
+		// 乐观更新：先翻转状态并调整计数，失败再回滚
+		queryClient.setQueryData(queryKey, (prev: any) =>
+			prev
+				? {
+						...prev,
+						isFavorited: nextFavorited,
+						favoriteCount: Math.max(
+							0,
+							previousCount + (nextFavorited ? 1 : -1),
+						),
+					}
+				: prev,
+		);
+
+		try {
+			const res = await toggleTopicFavorite({
+				data: { id: Number(topicId) },
+			});
+			const favorited =
+				typeof res?.favorited === "boolean" ? res.favorited : nextFavorited;
+			const favoriteCount =
+				typeof res?.favoriteCount === "number" ? res.favoriteCount : undefined;
+			// 以服务端返回的真实状态和计数收敛
+			queryClient.setQueryData(queryKey, (prev: any) =>
+				prev
+					? {
+							...prev,
+							isFavorited: favorited,
+							favoriteCount: favoriteCount ?? prev.favoriteCount,
+						}
+					: prev,
+			);
+			toast.success(
+				favorited ? "收藏成功喵～在收藏里就能找到它啦" : "取消收藏喵～",
+			);
+		} catch {
+			// 只回滚收藏相关字段，避免覆盖同时发生的其他更新（如阅读数 +1）
+			queryClient.setQueryData(queryKey, (prev: any) =>
+				prev
+					? {
+							...prev,
+							isFavorited: previousFavorited,
+							favoriteCount: previousCount,
+						}
+					: prev,
+			);
+			toast.error("收藏失败喵～喵喵没帮上忙，等会儿再试试喵");
+		} finally {
+			pendingRef.current = false;
+			setPending(false);
+		}
 	};
 
 	return (
@@ -381,6 +496,7 @@ function FavoriteButton({ topic, topicId }: { topic: any; topicId: string }) {
 			variant="ghost"
 			size="sm"
 			aria-pressed={!!topic.isFavorited}
+			disabled={pending}
 			className={cn(
 				"gap-1 tabular-nums",
 				topic.isFavorited ? "text-warning" : "text-muted-foreground",
