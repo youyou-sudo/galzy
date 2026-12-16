@@ -142,6 +142,12 @@ declare module "@teyik0/furin/routes" {
       parent: typeof import("./src/pages/admin/route").route;
       pathParams: {};
     };
+    "/auth/forgot-password": {
+      kind: "page";
+      pattern: "/auth/forgot-password";
+      parent: typeof import("./src/pages/__root").route;
+      pathParams: {};
+    };
     "/auth/login": {
       kind: "page";
       pattern: "/auth/login";
@@ -305,6 +311,7 @@ declare module "@teyik0/furin/routes" {
     "/admin/topics": typeof import("./src/pages/admin/topics").route;
     "/admin/users": typeof import("./src/pages/admin/users").route;
     "/admin/vndb-sync": typeof import("./src/pages/admin/vndb-sync").route;
+    "/auth/forgot-password": typeof import("./src/pages/auth/forgot-password").route;
     "/auth/login": typeof import("./src/pages/auth/login").route;
     "/auth/signup": typeof import("./src/pages/auth/signup/index").route;
     "/auth/signup/Verification": typeof import("./src/pages/auth/signup/Verification").route;

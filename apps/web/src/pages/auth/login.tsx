@@ -1,8 +1,8 @@
 import { useForm } from "@tanstack/react-form";
 import { useQueryClient } from "@tanstack/react-query";
 import { defineRoute } from "@teyik0/furin";
-import { OauthButton } from "@web/components/auth/OauthButton";
 import { BrandMark } from "@web/components/auth/brand-mark";
+import { OauthButton } from "@web/components/auth/OauthButton";
 import { Button } from "@web/components/ui/button";
 import {
 	Card,
@@ -41,6 +41,8 @@ export const ReturnToSchema = z.object({
 	return_to: z.optional(z.string()),
 	error: z.optional(z.string()),
 	error_description: z.optional(z.string()),
+	/** 找回密码页跳回时带上邮箱，省得用户再敲一遍 */
+	email: z.optional(z.string()),
 });
 
 type LoginSearch = z.infer<typeof ReturnToSchema>;
@@ -98,7 +100,7 @@ function LoginPage({ search }: { search: LoginSearch }) {
 
 	const form = useForm({
 		defaultValues: {
-			email: "",
+			email: search.email ?? "",
 			password: "",
 		},
 		validators: {
@@ -181,10 +183,21 @@ function LoginPage({ search }: { search: LoginSearch }) {
 							{(field) => (
 								<Field orientation="vertical">
 									<FieldLabel>
-										<FieldTitle className="flex gap-1.5 items-center">
-											<LogIn className="size-3.5" />
-											密码
-										</FieldTitle>
+										<div className="flex gap-2 justify-between items-center">
+											<FieldTitle className="flex gap-1.5 items-center">
+												<LogIn className="size-3.5" />
+												密码
+											</FieldTitle>
+											<Link
+												to="/auth/forgot-password"
+												search={
+													search.email ? { email: search.email } : undefined
+												}
+												className="text-xs font-medium text-primary transition-colors hover:text-primary/80"
+											>
+												忘记密码？
+											</Link>
+										</div>
 									</FieldLabel>
 									<FieldContent>
 										<InputGroup>

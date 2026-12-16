@@ -36,7 +36,7 @@ const signupSchema = z
 		email: z
 			.string()
 			.check(z.minLength(1, "请输入邮箱地址"), z.email("请输入有效的邮箱地址")),
-		password: z.string().check(z.minLength(6, "密码至少需要6个字符")),
+		password: z.string().check(z.minLength(8, "密码至少需要8个字符")),
 		confirmPassword: z.string().check(z.minLength(1, "请确认密码")),
 	})
 	.check(
@@ -82,9 +82,33 @@ function SignupPage({ search }: { search: z.infer<typeof ReturnToSchema> }) {
 			onChange: signupSchema,
 		},
 		onSubmit: async ({ value }) => {
+			const email = value.email.trim();
+
+			// 先问后端这个邮箱是什么状态，别让已注册/已验证的用户白填一遍表单
+			const { data, error } = await authClient.emailopt.checkemail({ email });
+			if (error) {
+				toast.error(error.message || "检查邮箱失败，请稍后重试喵～");
+				return;
+			}
+			if (data?.exists && data.emailVerified) {
+				toast.error("喵喵认识你喵，你可以去登录本喵～", { duration: 6000 });
+				return;
+			}
+			if (data?.exists && !data.emailVerified) {
+				toast.info("这个邮箱注册过但还没有验证喵，正在重新发送验证码喵～");
+				navigate({
+					to: "/auth/signup/Verification",
+					search: {
+						email,
+						...(return_to ? { return_to } : {}),
+					},
+				});
+				return;
+			}
+
 			await authClient.signUp.email({
 				name: value.name,
-				email: value.email,
+				email,
 				password: value.password,
 				fetchOptions: {
 					onSuccess: () => {
@@ -95,7 +119,7 @@ function SignupPage({ search }: { search: z.infer<typeof ReturnToSchema> }) {
 						navigate({
 							to: "/auth/signup/Verification",
 							search: {
-								email: value.email,
+								email,
 								...(return_to ? { return_to } : {}),
 							},
 						});
@@ -208,7 +232,7 @@ function SignupPage({ search }: { search: z.infer<typeof ReturnToSchema> }) {
 										<InputGroup>
 											<InputGroupInput
 												type={showPassword ? "text" : "password"}
-												placeholder="至少6个字符"
+												placeholder="至少8个字符"
 												autoComplete="new-password"
 												value={field.state.value}
 												onChange={(e) => field.handleChange(e.target.value)}
@@ -233,7 +257,7 @@ function SignupPage({ search }: { search: z.infer<typeof ReturnToSchema> }) {
 											</Button>
 										</InputGroup>
 										<FieldDescription className="text-xs">
-											至少6个字符
+											至少8个字符
 										</FieldDescription>
 										<FieldError
 											className="text-xs"

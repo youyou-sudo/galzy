@@ -27,6 +27,46 @@ const passwordSchema = z
 		}),
 	);
 
+/**
+ * `authClient.changePassword` 解析出 `{ data, error }` 而不是抛异常，错误里
+ * 只有 `code` / `message` 两种可用信息。这里把常见的几种翻成人话喵～
+ */
+function changePasswordErrorMessage(error: unknown): string {
+	const code = errorCodeOf(error);
+	if (code === "INVALID_PASSWORD") return "当前密码不对喵～";
+	if (code === "CREDENTIAL_ACCOUNT_NOT_FOUND") {
+		return "您是通过第三方账号登录的，还没有设置密码喵～";
+	}
+
+	const message = errorMessageOf(error);
+	const lowered = message.toLowerCase();
+	if (
+		lowered.includes("invalid password") ||
+		message.includes("密码错误") ||
+		message.includes("当前的密码")
+	) {
+		return "当前密码不对喵～";
+	}
+	return message || "密码修改失败喵～";
+}
+
+function errorCodeOf(error: unknown): string | undefined {
+	if (error && typeof error === "object" && "code" in error) {
+		const code = (error as { code?: unknown }).code;
+		return typeof code === "string" ? code : undefined;
+	}
+	return undefined;
+}
+
+function errorMessageOf(error: unknown): string {
+	if (error instanceof Error) return error.message;
+	if (error && typeof error === "object" && "message" in error) {
+		const message = (error as { message?: unknown }).message;
+		if (typeof message === "string") return message;
+	}
+	return "";
+}
+
 export default function SecurityTab() {
 	const [showCurrentPassword, setShowCurrentPassword] = useState(false);
 	const [showNewPassword, setShowNewPassword] = useState(false);
@@ -42,16 +82,17 @@ export default function SecurityTab() {
 			onChange: passwordSchema,
 		},
 		onSubmit: async ({ value }) => {
-			try {
-				await authClient.changePassword({
-					currentPassword: value.currentPassword,
-					newPassword: value.newPassword,
-				});
-				toast.success("密码修改成功");
-				form.reset();
-			} catch (error) {
-				toast.error(error instanceof Error ? error.message : "密码修改失败");
+			// better-auth 客户端不会 reject：失败走 `error`，只能这样判断成功与否
+			const { error } = await authClient.changePassword({
+				currentPassword: value.currentPassword,
+				newPassword: value.newPassword,
+			});
+			if (error) {
+				toast.error(changePasswordErrorMessage(error));
+				return;
 			}
+			toast.success("密码修改成功喵～");
+			form.reset();
 		},
 	});
 
@@ -151,13 +192,13 @@ export default function SecurityTab() {
 						{(field) => (
 							<Field orientation="vertical">
 								<FieldLabel>
-									<FieldTitle>确认密码</FieldTitle>
+									<FieldTitle>再次输入新密码</FieldTitle>
 								</FieldLabel>
 								<FieldContent>
 									<InputGroup>
 										<InputGroupInput
 											type={showConfirmPassword ? "text" : "password"}
-											placeholder="请确认新密码"
+											placeholder="请再次输入新密码"
 											autoComplete="new-password"
 											value={field.state.value}
 											onChange={(e) => field.handleChange(e.target.value)}
