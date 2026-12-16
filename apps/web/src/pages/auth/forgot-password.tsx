@@ -145,9 +145,6 @@ function ForgotPasswordPage({ search }: { search: ForgotPasswordSearch }) {
 			}
 			toast.success("验证码已发送喵～，请查收邮箱");
 			setEmail(target);
-			resetForm.setFieldValue("otp", "");
-			resetForm.setFieldValue("newPassword", "");
-			resetForm.setFieldValue("confirmPassword", "");
 			setStep("reset");
 		},
 	});
@@ -304,17 +301,17 @@ function ForgotPasswordPage({ search }: { search: ForgotPasswordSearch }) {
 											required
 											value={field.state.value}
 											onChange={(value) => field.handleChange(value)}
-											className="flex justify-center"
+											containerClassName="w-full"
 										>
-											<InputOTPGroup className="*:data-[slot=input-otp-slot]:w-10 *:data-[slot=input-otp-slot]:h-12 *:data-[slot=input-otp-slot]:text-xl sm:*:data-[slot=input-otp-slot]:w-11">
+											<InputOTPGroup className="flex-1 *:data-[slot=input-otp-slot]:flex-1 *:data-[slot=input-otp-slot]:h-12 *:data-[slot=input-otp-slot]:text-xl">
 												<InputOTPSlot index={0} />
 												<InputOTPSlot index={1} />
 												<InputOTPSlot index={2} />
 											</InputOTPGroup>
 
-											<InputOTPSeparator className="mx-2" />
+											<InputOTPSeparator className="mx-1 sm:mx-2" />
 
-											<InputOTPGroup className="*:data-[slot=input-otp-slot]:w-10 *:data-[slot=input-otp-slot]:h-12 *:data-[slot=input-otp-slot]:text-xl sm:*:data-[slot=input-otp-slot]:w-11">
+											<InputOTPGroup className="flex-1 *:data-[slot=input-otp-slot]:flex-1 *:data-[slot=input-otp-slot]:h-12 *:data-[slot=input-otp-slot]:text-xl">
 												<InputOTPSlot index={3} />
 												<InputOTPSlot index={4} />
 												<InputOTPSlot index={5} />
