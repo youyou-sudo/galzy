@@ -51,9 +51,8 @@ export const updateEmbedders = defineBff(z.object({
 			embeddingApiKey: z.string(),
 			model: z.string().check(z.minLength(1, "Model 不能为空")),
 			documentTemplateMaxBytes: z.number().check(z.minimum(1)),
-			documentTemplate: z
-				.string()
-				.check(z.minLength(1, "Document Template 不能为空")),
+			// 空模板放行：API 侧省略 documentTemplate 回落 Meilisearch 默认模板
+			documentTemplate: z.string(),
 		}), async ({ data: body }) => {
 		const { data, error } = await api.search.meilisearchEmbeddersUpdate.post(
 			body,

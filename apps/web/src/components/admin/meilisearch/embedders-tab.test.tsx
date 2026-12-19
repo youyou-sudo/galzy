@@ -1,0 +1,147 @@
+// @vitest-environment jsdom
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
+import { adminKeys } from "@web/lib/admin/query-keys";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const { getEmbeddersMock, updateEmbeddersMock, toastErrorMock } = vi.hoisted(
+	() => ({
+		getEmbeddersMock: vi.fn(),
+		updateEmbeddersMock: vi.fn(async () => ({ taskUid: 1 })),
+		toastErrorMock: vi.fn(),
+	}),
+);
+
+vi.mock("@web/server/admin/meilisearch", () => ({
+	getEmbedders: getEmbeddersMock,
+	updateEmbedders: updateEmbeddersMock,
+	triggerGameIndexRebuild: vi.fn(async () => ({})),
+	triggerProducerIndexRebuild: vi.fn(async () => ({})),
+	triggerTagIndexRebuild: vi.fn(async () => ({})),
+}));
+
+vi.mock("sonner", () => ({
+	toast: Object.assign(vi.fn(), {
+		error: toastErrorMock,
+		info: vi.fn(),
+		success: vi.fn(),
+	}),
+}));
+
+const { EmbeddersTab } = await import(
+	"@web/components/admin/meilisearch/embedders-tab"
+);
+
+function renderTab(seed: unknown) {
+	const client = new QueryClient({
+		defaultOptions: {
+			queries: { staleTime: Number.POSITIVE_INFINITY, retry: false },
+		},
+	});
+	client.setQueryData(adminKeys.meiliEmbedders(), seed);
+	getEmbeddersMock.mockResolvedValue(seed);
+	return render(
+		<QueryClientProvider client={client}>
+			<EmbeddersTab />
+		</QueryClientProvider>,
+	);
+}
+
+function saveButton() {
+	return screen.getByRole("button", { name: /保存配置/ });
+}
+
+afterEach(() => {
+	cleanup();
+	vi.clearAllMocks();
+});
+
+describe("EmbeddersTab 脏检查", () => {
+	it("索引无 embedder（{}）时空表单按钮置灰，输入后可点，清空后重新置灰", async () => {
+		renderTab({});
+		const save = await screen.findByRole("button", { name: /保存配置/ });
+		expect(save).toHaveProperty("disabled", true);
+		expect(screen.getByText("已是最新配置")).toBeTruthy();
+
+		const [urlInput] = screen.getAllByPlaceholderText(/api\.openai\.com/);
+		fireEvent.change(urlInput, { target: { value: "https://example.com/v1" } });
+		await waitFor(() => expect(save).toHaveProperty("disabled", false));
+		expect(screen.getAllByText("有未保存的更改").length).toBeGreaterThan(0);
+
+		fireEvent.change(urlInput, { target: { value: "" } });
+		await waitFor(() => expect(save).toHaveProperty("disabled", true));
+	});
+
+	it("已有 embedder 时回填正确，改回原值后按钮重新置灰", async () => {
+		renderTab({
+			default: {
+				source: "rest",
+				url: "https://api.example.com/v1/embeddings",
+				apiKey: "sk-seeded",
+				model: "bge-large-zh-v1.5",
+				documentTemplateMaxBytes: 1024,
+				documentTemplate: "{{doc.title}}",
+			},
+		});
+		const save = await screen.findByRole("button", { name: /保存配置/ });
+		const urlInput = screen.getByDisplayValue(
+			"https://api.example.com/v1/embeddings",
+		);
+		expect(screen.getByDisplayValue("bge-large-zh-v1.5")).toBeTruthy();
+		expect(screen.getByDisplayValue("1024")).toBeTruthy();
+		expect(screen.getByDisplayValue("{{doc.title}}")).toBeTruthy();
+		expect(save).toHaveProperty("disabled", true);
+
+		fireEvent.change(urlInput, {
+			target: { value: "https://changed.example.com/v1" },
+		});
+		await waitFor(() => expect(save).toHaveProperty("disabled", false));
+		fireEvent.change(urlInput, {
+			target: { value: "https://api.example.com/v1/embeddings" },
+		});
+		await waitFor(() => expect(save).toHaveProperty("disabled", true));
+	});
+
+	it("最大字节数留空时按 400 发送，空模板原样发送由服务端回落默认值", async () => {
+		renderTab({});
+		await screen.findByRole("button", { name: /保存配置/ });
+		fireEvent.change(screen.getAllByPlaceholderText(/api\.openai\.com/)[0], {
+			target: { value: "https://example.com/v1" },
+		});
+		fireEvent.change(screen.getByPlaceholderText("text-embedding-3-small"), {
+			target: { value: "text-embedding-3-small" },
+		});
+		fireEvent.click(saveButton());
+		await waitFor(() => expect(updateEmbeddersMock).toHaveBeenCalledTimes(1));
+		expect(updateEmbeddersMock).toHaveBeenCalledWith({
+			data: expect.objectContaining({
+				documentTemplateMaxBytes: 400,
+				documentTemplate: "",
+			}),
+		});
+	});
+
+	it("最大字节数为 0 时前端拦截，不发请求", async () => {
+		renderTab({});
+		await screen.findByRole("button", { name: /保存配置/ });
+		fireEvent.change(screen.getAllByPlaceholderText(/api\.openai\.com/)[0], {
+			target: { value: "https://example.com/v1" },
+		});
+		fireEvent.change(screen.getByPlaceholderText("text-embedding-3-small"), {
+			target: { value: "text-embedding-3-small" },
+		});
+		const bytes = screen.getByPlaceholderText("400");
+		fireEvent.change(bytes, { target: { value: "0" } });
+		fireEvent.click(saveButton());
+		await waitFor(() => expect(toastErrorMock).toHaveBeenCalled());
+		expect(toastErrorMock.mock.calls.flat().join(" ")).toContain("不小于 1");
+		expect(updateEmbeddersMock).not.toHaveBeenCalled();
+	});
+});
