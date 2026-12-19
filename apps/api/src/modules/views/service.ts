@@ -17,6 +17,7 @@ import { getWeekKey } from '@api/libs/time-window'
 import { and, eq, inArray, isNull, or } from 'drizzle-orm'
 import { status } from 'elysia'
 import type { ViewsModel } from './model'
+import { queryWithWeekFallback } from './window-fallback'
 
 // ============================================================
 // 访问防刷：固定窗口计数（Redis INCR），每 IP 每端点独立限额。
@@ -53,22 +54,29 @@ async function hitViewRateLimit(
  *
  * @param weekStartKey 周窗口起点（YYYY-MM-DD，getWeekKey()），周一当天仍是上一周
  */
-async function queryGameRankings(weekStartKey: string, excludeR18 = false) {
+async function queryGameRankings(
+  weekStartKey: string,
+  excludeR18 = false,
+  exactWindow = false,
+) {
   // r18 关闭时在 SQL 层剔除涩涩游戏，保证仍取满 30 名健康游戏（前端显示 24 个）
   const r18Filter = (idExpr: string) =>
     excludeR18
       ? sql`AND NOT EXISTS (SELECT 1 FROM ${vn} v JOIN ${images} i ON i.id = v.c_image WHERE v.id = ${sql.raw(idExpr)} AND i.c_sexual_avg >= 1)`
       : sql``
+  // 当前周沿用原有 >= 口径（与改动前完全一致）；回退到历史某周时精确取该窗口，
+  // 避免把回退窗口之前/之后的周也加进来。
+  const windowCmp = sql.raw(exactWindow ? '=' : '>=')
   const result = await db.execute(sql`
     SELECT target_id AS id, SUM(score)::int AS total FROM (
       SELECT target_id, total * 1 AS score
       FROM galrc_stat_windows
-      WHERE kind = 'game_view' AND window_start >= ${weekStartKey}::date
+      WHERE kind = 'game_view' AND window_start ${windowCmp} ${weekStartKey}::date
       ${r18Filter('target_id')}
       UNION ALL
       SELECT target_id, total * 3 AS score
       FROM galrc_stat_windows
-      WHERE kind = 'game_download' AND window_start >= ${weekStartKey}::date
+      WHERE kind = 'game_download' AND window_start ${windowCmp} ${weekStartKey}::date
       ${r18Filter('target_id')}
     ) combined
     GROUP BY id
@@ -79,11 +87,12 @@ async function queryGameRankings(weekStartKey: string, excludeR18 = false) {
 }
 
 /** 本周标签榜：直接对 stat_windows 的 tag_view 窗口求和（同样不再扫明细表）。 */
-async function queryTagRankings(weekStartKey: string) {
+async function queryTagRankings(weekStartKey: string, exactWindow = false) {
+  const windowCmp = sql.raw(exactWindow ? '=' : '>=')
   const rows = await db.execute(sql`
     SELECT target_id, SUM(total)::int AS total
     FROM galrc_stat_windows
-    WHERE kind = 'tag_view' AND window_start >= ${weekStartKey}::date
+    WHERE kind = 'tag_view' AND window_start ${windowCmp} ${weekStartKey}::date
     GROUP BY target_id
     ORDER BY 2 DESC
     LIMIT 30
@@ -91,6 +100,29 @@ async function queryTagRankings(weekStartKey: string) {
   return (rows as unknown as Array<{ target_id: string; total: number }>).map(
     (r) => ({ targetId: r.target_id, total: r.total }),
   )
+}
+
+/**
+ * 一次 SQL 求出指定 kind 中不超过 weekStartKey、最近一个有数据的周窗口起点。
+ * 走现有 (kind, window_start, total) 索引，不做循环/递归回溯。
+ */
+async function findLatestActiveWindow(
+  weekStartKey: string,
+  kinds: readonly string[],
+): Promise<string | null> {
+  const kindList = sql.join(
+    kinds.map((kind) => sql`${kind}`),
+    sql`, `,
+  )
+  const rows = (await db.execute(sql`
+    SELECT MAX(window_start)::text AS window_start
+    FROM galrc_stat_windows
+    WHERE kind IN (${kindList})
+      AND window_start <= ${weekStartKey}::date
+      AND total > 0
+  `)) as unknown as Array<{ window_start: string | null }>
+  const value = rows[0]?.window_start ?? null
+  return value ? value.slice(0, 10) : null
 }
 
 export const ViewsService = {
@@ -144,7 +176,13 @@ export const ViewsService = {
     // r18 未开启（undefined / false）时必须在 SQL 层剔除涩涩游戏，
     // 否则 LIMIT 30 会被 R18 作品占满，内存过滤后榜单名额不足。
     const excludeR18 = r18 !== true
-    const rows = await queryGameRankings(weekStartKey, excludeR18)
+    const rows = await queryWithWeekFallback({
+      currentWeekKey: weekStartKey,
+      runQuery: (weekKey, mode) =>
+        queryGameRankings(weekKey, excludeR18, mode === 'fallback'),
+      findLatestWindow: () =>
+        findLatestActiveWindow(weekStartKey, ['game_view', 'game_download']),
+    })
 
     if (rows.length === 0) return []
 
@@ -291,7 +329,13 @@ export const ViewsService = {
   async getHotTags(): Promise<ViewsModel.TagRankingItem[]> {
     const weekStartKey = getWeekKey()
 
-    const rows = await queryTagRankings(weekStartKey)
+    const rows = await queryWithWeekFallback({
+      currentWeekKey: weekStartKey,
+      runQuery: (weekKey, mode) =>
+        queryTagRankings(weekKey, mode === 'fallback'),
+      findLatestWindow: () =>
+        findLatestActiveWindow(weekStartKey, ['tag_view']),
+    })
 
     if (rows.length === 0) return []
 
