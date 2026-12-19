@@ -30,12 +30,13 @@ function TooltipContent({
 	sideOffset = 4,
 	align = "center",
 	alignOffset = 0,
+	anchor,
 	children,
 	...props
 }: TooltipPrimitive.Popup.Props &
 	Pick<
 		TooltipPrimitive.Positioner.Props,
-		"align" | "alignOffset" | "side" | "sideOffset"
+		"align" | "alignOffset" | "side" | "sideOffset" | "anchor"
 	> & {
 		/** 外层 Positioner 的额外样式，例如 pointer-events-none 让气泡不抢指针事件 */
 		positionerClassName?: string;
@@ -43,6 +44,7 @@ function TooltipContent({
 	return (
 		<TooltipPrimitive.Portal>
 			<TooltipPrimitive.Positioner
+				anchor={anchor}
 				align={align}
 				alignOffset={alignOffset}
 				side={side}
@@ -65,4 +67,10 @@ function TooltipContent({
 	);
 }
 
-export { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger };
+export {
+	Tooltip,
+	TooltipContent,
+	TooltipPrimitive,
+	TooltipProvider,
+	TooltipTrigger,
+};
