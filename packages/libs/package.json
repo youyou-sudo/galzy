@@ -6,7 +6,7 @@
     "lint": "biome check --write"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.4",
+    "@biomejs/biome": "^2.6.11",
     "@elysiajs/eden": "1.4.9"
   }
 }

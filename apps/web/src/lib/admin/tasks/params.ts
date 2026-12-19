@@ -4,7 +4,8 @@ import * as z from "zod/mini";
  * 任务列表的 URL 搜索参数（单一事实来源）。
  *
  * 为什么放在 lib 而不是路由里：
- * - 路由 loaderDeps、页面 useQuery、预取快路径共用同一份映射函数，
+ * - 路由 loader（furin 自动追踪读到的 query 参数，alpha.8 已移除 loaderDeps）、
+ *   页面 useQuery、预取快路径共用同一份映射函数，
  *   否则「URL 默认值 → API 参数」会各写一遍并逐渐漂移；
  * - zod/mini 的 `z._default` 管「键缺失」，`z.catch` 管「键存在但非法」，
  *   两者必须成对出现：只写 _default 的话，用户手改 URL 会让整页 500。

@@ -18,8 +18,8 @@ import * as React from "react";
  *    都来自 `@teyik0/furin`，路由 id 一律用 furin 的 pattern（`/:id`）。
  * 2. **本应用的 UX 约定**：站内导航统一包一层 View Transition（页面有
  *    `view-transition-name` 配对），顶部进度条/右上角 spinner 读 `isNavigating`。
- * 3. **框架缺陷绕行**：`useSearch` 见下方注释（furin 0.8.0-alpha 的
- *    SearchStore 提交晚于渲染，官方用法在切页首帧会抛断言）。
+ * 3. **框架缺陷绕行**：`useSearch` 见下方注释（furin 0.9.0-alpha.17 的
+ *    SearchStore 仍提交晚于渲染，官方用法在切页首帧会抛断言）。
  *
  * 文档：https://teyik0.github.io/furin/llms-full.txt
  * - Link & Navigation / Search State / Router Controls / Reading Data In Descendant Components
@@ -354,10 +354,11 @@ export function useNavigationPending(): boolean {
  * 地址栏先变、store 后提交，于是首帧必然抛
  * `[furin] useSearch("…") does not match the current route.`，整页被打成 500。
  *
- * 2026-11-04 复核：npm `latest` 与 GitHub `main`（0.8.0-alpha.0 之后 10 天）的代码仍与
- * 已发布版本一致，实测切回框架实现会在 `/admin` → 「查看站点」重新打回 500 错误页。
- * 在上游把 store 提交挪到渲染之前（或让断言容忍切页首帧）之前，保持只读地址栏。
- * 复验方法与切换清单：`docs/furin-navigation-alignment.md#切换到框架的-usesearch待上游修复`
+ * 2026-12-19 复核（furin 0.9.0-alpha.17）：`provider.tsx` 仍在 `useLayoutEffect`
+ * 里才 `searchStore.setSnapshot()` + `flush()`，而 `useSearch(from)` 在渲染期用
+ * store 快照执行 `assertSearchRoute`；切页首帧仍是「地址栏/路由已变、store 未提交」，
+ * 该断言依然会抛错，所以继续只读地址栏。上游把提交挪到渲染前（或让断言容忍首帧）
+ * 后复评。
  */
 export function useSearch<T = any>(_options?: { from?: string; strict?: boolean }): T {
 	const location = useLocationSnapshot();

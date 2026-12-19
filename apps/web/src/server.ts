@@ -1,5 +1,4 @@
 import { furin } from "@teyik0/furin";
-import { getAllCompileContexts } from "@teyik0/furin/internal";
 import { api } from "@web/api";
 import { applyCdnCacheHeaders } from "@web/lib/cdn-cache";
 import { enterRequestContext } from "@web/lib/request-context";
@@ -60,32 +59,6 @@ const app = new Elysia()
 	);
 
 /**
- * 修掉 furin 路由预加载清单里混进来的样式表。
- *
- * `<HeadContent />` 会把当前路由的 chunk 清单逐条交给 `preloadModule(href, { as:
- * "script" })`，而清单是按 Bun 的 metafile 闭包算出来的——从 JS chunk 的 import
- * 里连带把 CSS 产物也算了进去。浏览器于是按 JS 模块去解析 `/_client/*.css`，
- * 每次访问都报「Expected a JavaScript-or-Wasm module script … MIME type
- * text/css」（样式本身没坏，`<link rel="stylesheet">` 还在）。
- *
- * 运行时清单对象就是编译上下文里的那一份，启动前原地剔掉非 JS 条目即可，
- * 不碰 furin 的渲染逻辑，也不影响真正的脚本预加载。
- */
-function dropStylesheetPreloads(): void {
-	const keepScript = (href: string) => !href.endsWith(".css");
-	for (const context of getAllCompileContexts().values()) {
-		const manifest = context.preloadManifest;
-		if (!manifest) continue;
-		for (const [pattern, hrefs] of Object.entries(manifest.routes)) {
-			manifest.routes[pattern] = hrefs.filter(keepScript);
-		}
-		for (const [key, hrefs] of Object.entries(manifest.modules)) {
-			manifest.modules[key] = hrefs.filter(keepScript);
-		}
-	}
-}
-
-/**
  * 让「本机自取」绕过 HTTP(S)_PROXY。
  *
  * Bun 的 fetch 会读 HTTP(S)_PROXY / NO_PROXY。开发模式下 furin 用
@@ -125,9 +98,6 @@ function bypassProxyForLocalOrigins(hostname: string): void {
  */
 async function startDevServer(): Promise<void> {
 	if (app.server) return;
-	// 开发模式下 compile context 由上面的 `await furin()` 注册——那发生在模块体
-	// 之后，所以这里必须再修一次清单（生产环境由模块级调用处理）。
-	dropStylesheetPreloads();
 	const hostname = process.env.HOST ?? "0.0.0.0";
 	bypassProxyForLocalOrigins(hostname);
 	const instance = app.listen({ port, hostname });
@@ -145,12 +115,6 @@ async function startDevServer(): Promise<void> {
 export async function onShutdown(): Promise<void> {
 	console.log("[web] drained, shutting down");
 }
-
-// 修掉 furin 路由预加载清单里混进来的样式表（必须在 listen 之前执行）。
-// 生产环境由 furin 入口先注册 compile context、再 import 本模块，所以这里调用时
-// 清单已经就绪；开发模式的 `furin()` 插件晚于模块体注册，`startDevServer()`
-// 里会再修一次。
-dropStylesheetPreloads();
 
 if (import.meta.main) {
 	await startDevServer();
