@@ -33,7 +33,7 @@
     "better-auth-localization": "^4.0.0",
     "drizzle-orm": "^0.45.4",
     "elysia": "^1.4.33",
-    "meilisearch": "^0.63.0",
+    "meilisearch": "^0.64.2",
     "rehype": "^13.0.2",
     "rehype-parse": "^9.0.1",
     "rehype-sanitize": "^6.0.0",
