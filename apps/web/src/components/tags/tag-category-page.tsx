@@ -2,8 +2,10 @@ import { Link } from "@web/lib/nav";
 import { EmptyState } from "@web/components/shared/empty-state";
 import { PageHeader } from "@web/components/shared/page-header";
 import { TagSortBar, tagMetricsTitle } from "@web/components/tags/tag-sort-bar";
+import { TagTooltipContent } from "@web/components/tags/tag-tooltip";
 import { Button } from "@web/components/ui/button";
 import { Skeleton } from "@web/components/ui/skeleton";
+import { TooltipPrimitive } from "@web/components/ui/tooltip";
 import { cn } from "@web/lib/utils";
 import type {
 	TagGroupCategory,
@@ -173,6 +175,25 @@ function CategoryTagList({
 		[tags],
 	);
 
+	/**
+	 * 单例浮层状态：anchor=当前悬停/聚焦的行 <a> 元素。行本身不渲染
+	 * Tooltip（见 TagRow），事件走 <ul> 委托：mouseover/focusin 从
+	 * 目标行读取 data-tag-metrics 指标文本与元素引用，mouseleave/
+	 * focusout（离开该行）关闭。客户端事件驱动，无额外订阅。
+	 */
+	const [tooltipOpen, setTooltipOpen] = useState<TagTooltipOpen | null>(null);
+	const tagById = useMemo(() => new Map(tags.map((t) => [t.id, t])), [tags]);
+	// 换排序/换分类时若浮层还开在旧行上，直接关掉（anchor 可能已不在文档里）
+	useEffect(() => {
+		setTooltipOpen(null);
+	}, [tags]);
+
+	const openTooltipFor = (el: HTMLElement) => {
+		const id = el.getAttribute("data-tag-id");
+		const tag = id ? tagById.get(id) : undefined;
+		if (tag) setTooltipOpen({ tag, anchor: el });
+	};
+
 	return (
 		<section>
 			<PageHeader
@@ -203,6 +224,33 @@ function CategoryTagList({
 				<div className="relative">
 					<ul
 						aria-busy={isSorting}
+						onMouseOver={(e) => {
+							const el = (e.target as HTMLElement).closest<HTMLElement>(
+								`[${TAG_METRICS_ATTR}]`,
+							);
+							if (el) openTooltipFor(el);
+						}}
+						onMouseOut={(e) => {
+							const from = (e.target as HTMLElement).closest<HTMLElement>(
+								`[${TAG_METRICS_ATTR}]`,
+							);
+							const to = (e.relatedTarget as HTMLElement | null)?.closest?.(
+								`[${TAG_METRICS_ATTR}]`,
+							);
+							if (from && from !== to) setTooltipOpen(null);
+						}}
+						onFocus={(e) => {
+							const el = (e.target as HTMLElement).closest<HTMLElement>(
+								`[${TAG_METRICS_ATTR}]`,
+							);
+							if (el) openTooltipFor(el);
+						}}
+						onBlur={(e) => {
+							const el = e.currentTarget.querySelector<HTMLElement>(
+								`[${TAG_METRICS_ATTR}]`,
+							);
+							if (el === (e.target as HTMLElement)) setTooltipOpen(null);
+						}}
 						className={cn(
 							"grid grid-cols-2 gap-x-7 mt-2 transition-opacity duration-200 sm:grid-cols-[repeat(auto-fill,minmax(15rem,1fr))]",
 							// 换筛选时旧顺序留在原位但变暗、不可点
@@ -211,6 +259,7 @@ function CategoryTagList({
 					>
 						{items}
 					</ul>
+					<TagMetricsTooltip open={tooltipOpen} />
 					{isSorting && (
 						<div className="flex absolute inset-x-0 top-16 justify-center pointer-events-none">
 							<Loader2Icon className="size-6 text-muted-foreground animate-spin" />
@@ -223,6 +272,33 @@ function CategoryTagList({
 }
 
 /**
+ * 分类页的指标浮层（全页单例）。逐行只是 <li>/<a>，不渲染任何 Base UI
+ * Trigger；悬停/聚焦一行的 anchor 元素与指标由列表级状态驱动，在 opacity
+ * 与定位上复用同一套 Base UI Tooltip 外观（TagTooltipContent）。
+ *
+ * 逐行轻量标记：行 <Link> 挂 `data-tag-metrics` 与指标文本（HTML 里每行
+ * 一份文本；原来逐行 Tooltip 的文本在浮层节点里，多一个 Portal 节点）。
+ * 状态在客户端事件里从 DOM 元素读取（dataset），hover/focus 当帧 setState
+ * 打开，leave/blur 关闭 —— 与原来 TooltipProvider delay=0 的即时出现一致。
+ * 切换排序时 rows 是同一批 DOM 节点（key=id），anchor 仍指向同一行。
+ */
+const TAG_METRICS_ATTR = "data-tag-metrics";
+
+type TagTooltipOpen = { tag: TagHubTag; anchor: HTMLElement };
+
+function TagMetricsTooltip({ open }: { open: TagTooltipOpen | null }) {
+	if (!open) return null;
+	const { tag, anchor } = open;
+	return (
+		<TooltipPrimitive.Root open disableHoverablePopup>
+			<TagTooltipContent anchor={anchor}>
+				{tagMetricsTitle(tag)}
+			</TagTooltipContent>
+		</TooltipPrimitive.Root>
+	);
+}
+
+/**
  * 分类页的一行标签。
  *
  * memo 是刻意加的：一次切换要动上千行，逐行重渲染是这里最大的一笔
@@ -231,11 +307,8 @@ function CategoryTagList({
  */
 const TagRow = memo(function TagRow({ tag }: { tag: TagHubTag }) {
 	// 尾部固定显示收录游戏数（见 tags-page 的同名说明）。
-	// 指标提示不再逐行挂 Base UI Tooltip（2472 行时每行生成
-	// base-ui-_R_x 触发 id + data-base-ui-tooltip-trigger 等属性并建
-	// tooltip 运行时实例，生产 SSR HTML 净减约 151KB）。改原生 title：
-	// 零运行时、SSR 零额外节点；指标文本与原来浮层完全一致。代价只是
-	// 浮层样式与延迟由浏览器决定（原生提示停留约 1s 后出现）。
+	// 本行不渲染任何 Tooltip 实例：只挂 data-tag-* 轻量标记，
+	// 指标浮层由列表级单例 TagMetricsTooltip 在 hover/focus 时打开。
 	return (
 		<li className="min-w-0">
 			<Link
@@ -243,7 +316,10 @@ const TagRow = memo(function TagRow({ tag }: { tag: TagHubTag }) {
 				params={{ tagId: tag.id }}
 				// 点击时回写展示名，标签详情 pending 态复用
 				onClick={() => tagHeroActions.fromTag(tag)}
-				title={tagMetricsTitle(tag)}
+				{...({
+					[TAG_METRICS_ATTR]: tagMetricsTitle(tag),
+					"data-tag-id": tag.id,
+				} as Record<string, string>)}
 				className="flex gap-3 items-baseline px-1.5 py-[5px] -mx-1.5 text-xs leading-[18px] no-underline rounded-sm border-b border-border/70 transition-colors duration-200 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 			>
 				<span className="flex-1 min-w-0 truncate">{tag.name}</span>
