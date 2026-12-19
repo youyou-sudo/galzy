@@ -80,16 +80,29 @@ export function SpotlightFrame({
 		const element = resolveTarget(target);
 		if (!element) return;
 
+		let last: SpotlightRect | null = null;
 		const measure = () => {
 			const current = resolveTarget(target);
 			if (!current) return;
 			const r = current.getBoundingClientRect();
-			setRect({
+			const next: SpotlightRect = {
 				top: r.top + window.scrollY - outset,
 				left: r.left + window.scrollX - outset,
 				width: r.width + outset * 2,
 				height: r.height + outset * 2,
-			});
+			};
+			// 逐帧重测（下方 rAF 循环）时只在真位移时更新，避免每帧 re-render
+			if (
+				last &&
+				Math.abs(next.top - last.top) < 0.5 &&
+				Math.abs(next.left - last.left) < 0.5 &&
+				Math.abs(next.width - last.width) < 0.5 &&
+				Math.abs(next.height - last.height) < 0.5
+			) {
+				return;
+			}
+			last = next;
+			setRect(next);
 		};
 		measure();
 
@@ -105,7 +118,20 @@ export function SpotlightFrame({
 		// 顺带观察根元素高度变化，尽量把这类位移也跟上。
 		observer?.observe(document.documentElement);
 		window.addEventListener("resize", measure);
+		// 逐帧重测：上方图片到达只改目标的**文档坐标**、不改其尺寸，
+		// ResizeObserver（只看尺寸）与根元素观察会漏掉这类位移。
+		// 仅在显示期间跑；measure 内部有 0.5px 去重，无位移不产生渲染。
+		let raf = 0;
+		let cancelled = false;
+		const loop = () => {
+			if (cancelled) return;
+			measure();
+			raf = window.requestAnimationFrame(loop);
+		};
+		raf = window.requestAnimationFrame(loop);
 		return () => {
+			cancelled = true;
+			if (raf) window.cancelAnimationFrame(raf);
 			observer?.disconnect();
 			window.removeEventListener("resize", measure);
 		};

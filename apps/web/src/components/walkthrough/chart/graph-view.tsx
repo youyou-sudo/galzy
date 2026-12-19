@@ -42,6 +42,19 @@ import type {
 	WalkthroughChart,
 } from "./types";
 
+/**
+ * 捕获指针但不让浏览器/环境抛错：指针不在活动状态（合成事件、已抬起）时
+ * `setPointerCapture` 会抛 NotFoundError（jsdom 31.3+ 也按规范校验），
+ * 指针捕获只是拖拽出画布的增强，失败时退回普通冒泡即可。
+ */
+function trySetPointerCapture(element: Element, pointerId: number): void {
+	try {
+		element.setPointerCapture?.(pointerId);
+	} catch {
+		// 指针未激活时忽略：后续 move 仍会冒泡到画布
+	}
+}
+
 export interface GraphViewProps {
 	chart: WalkthroughChart;
 	/** 双语三档，默认 both（中文主文 + 括注原文） */
@@ -762,7 +775,7 @@ export function GraphView({
 		movedRef.current = CLICK_SLOP + 1;
 		// 捏合时两根手指常常压在画布边缘：抓住指针，滑到面板/画布外也不丢事件
 		for (const id of pointersRef.current.keys()) {
-			element.setPointerCapture?.(id);
+			trySetPointerCapture(element, id);
 		}
 	};
 
@@ -809,7 +822,7 @@ export function GraphView({
 			originX: viewRef.current.x,
 			originY: viewRef.current.y,
 		};
-		event.currentTarget.setPointerCapture?.(event.pointerId);
+		trySetPointerCapture(event.currentTarget, event.pointerId);
 		markMoving();
 	};
 
@@ -857,7 +870,7 @@ export function GraphView({
 				movedRef.current > CLICK_SLOP &&
 				!event.currentTarget.hasPointerCapture?.(event.pointerId)
 			) {
-				event.currentTarget.setPointerCapture?.(event.pointerId);
+				trySetPointerCapture(event.currentTarget, event.pointerId);
 			}
 			markMoving();
 			applyView({

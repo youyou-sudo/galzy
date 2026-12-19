@@ -46,9 +46,17 @@ if (!existsSync(distFile)) {
 } else {
   const src = readFileSync(distFile, 'utf8')
   if (!src.includes(target)) {
-    console.warn(
-      '[patch-bun-queue] target string not found (lib may have changed); skipping patch.',
-    )
+    // 0.1.10 起上游已直接使用 `${process.cwd()}/commands`，无需再改；
+    // 只有既没有目标串也没有上游修复时才是真正需要人工介入的情况。
+    if (src.includes(replacement)) {
+      console.log(
+        '[patch-bun-queue] commands path already uses process.cwd() (upstream fixed); no patch needed.'
+      )
+    } else {
+      console.warn(
+        '[patch-bun-queue] target string not found (lib may have changed); skipping patch.',
+      )
+    }
   } else {
     const patched = src.replaceAll(target, replacement)
     writeFileSync(distFile, patched)

@@ -14,10 +14,10 @@
   },
   "devDependencies": {
     "@elysiajs/cron": "^1.4.2",
-    "@types/bun": "^1.4.5",
+    "@types/bun": "^1.5.0",
     "babel-plugin-react-compiler": "1.0.0",
     "config": "workspace:*",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "packageManager": "bun@1.4.4",
   "workspaces": [
@@ -29,17 +29,17 @@
     "protobufjs"
   ],
   "dependencies": {
-    "@biomejs/biome": "^2.6.9",
+    "@biomejs/biome": "^2.6.11",
     "@mdx-js/loader": "^3.1.1",
     "@mdx-js/react": "^3.1.1",
     "@types/mdx": "^2.0.14",
-    "better-auth": "^1.7.29",
-    "concurrently": "^10.0.7",
+    "better-auth": "^1.7.31",
+    "concurrently": "^10.1.0",
     "radash": "^12.1.1",
     "try": "^1.0.3",
     "zod": "^4.6.7"
   },
   "patchedDependencies": {
-    "typebox@1.4.7": "patches/typebox@1.4.7.patch"
+    "typebox@1.4.10": "patches/typebox@1.4.10.patch"
   }
 }
