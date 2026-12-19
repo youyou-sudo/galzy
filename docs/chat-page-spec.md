@@ -7,6 +7,7 @@
 | 适用仓库 | galzy（apps/api、apps/web） |
 | 依据 | 任务 #18；Meilisearch 官方文档（抓取时间 2026-12-19，文档 OpenAPI 标注版本 1.60.2）；本仓库现有代码 |
 | 交付物 | 本文档（`docs/chat-page-spec.md`） |
+| 相关规格 | `docs/chat-history-spec.md`（会话列表存储、游客身份与 20 次提问限额；本文决策表 1.3/1.4 与 §3.1、§3.4、§3.5、§3.6、§4.1、§4.5、§5.3、§5.4、§6.1、§6.6、§7.1、§8.1、§11 的相关条目已按它修订，见本文 §13 变更记录 v2） |
 
 本文档只写规格，不包含实现代码，也不代替评估员验收。凡属推断而非已验证事实的内容标为「假设 A#」，在 §9 汇总并写明依据与验证方法。
 
@@ -27,8 +28,8 @@
 |---|---|---|
 | 1.1 | 对话编排放在 Meilisearch：galzy API 调 `POST /chats/{workspace}/chat/completions`，由 Meilisearch 完成检索与工具循环；newapi 作为 OpenAI 兼容的 LLM 后端（workspace `source: "openAi"` + 自定义 `baseUrl`）。galzy API 只做 SSE 中继、引用归一化、限流、错误映射。 | 推荐（决策 D1，依据 §2.5；G1 通过后生效） |
 | 1.2 | 验证门 G1（§10 迭代 0）失败时切备用路径 B：galzy API 用现有 `default` 嵌入器做 hybrid 检索，再调 newapi `/chat/completions` 生成。浏览器侧契约（§4.1）不变。 | 已确认（回退方案） |
-| 1.3 | 路由 `/chat`；仅登录用户可发问；不需要管理员权限。 | 待用户确认（决策 D2，§5.3） |
-| 1.4 | 本期不做历史持久化。多轮上下文只在当前标签页内存里，由客户端随请求携带，服务端无状态。 | 已确认（对应需求 6） |
+| 1.3 | 路由 `/chat`；游客与登录用户都可发问，游客按 (浏览器 ID, IP) 累计 20 次限额；不需要管理员权限。 | 已确认（D2 已修订；细则见 `chat-history-spec.md` §3–§4、本文 §5.3） |
+| 1.4 | 会话与消息持久化：登录用户存入 PostgreSQL（会话列表可切换）；游客只存浏览器本地（localStorage）。多轮上下文仍由客户端随请求携带。 | 已确认（修订原「本期不做历史持久化」；细则见 `chat-history-spec.md` §2、§6） |
 | 1.5 | 本期不按用户偏好过滤 R18，页面写明。后续用第二个 workspace 或第二索引解决。 | 待用户确认（决策 D4，§8.3） |
 | 1.6 | 导航入口先放「工具」下拉面板第一项，不动桌面主导航顺序。 | 待用户确认（决策 D3，§5.2） |
 
@@ -37,7 +38,7 @@
 | 编号 | 决策 | 选项 | 推荐 | 影响条目 |
 |---|---|---|---|---|
 | D1 | 适配归属 | A：Meilisearch 编排 + newapi 作 LLM 后端；B：galzy API 自编排（embedder 检索 + LLM 生成） | A；G1 失败自动切 B | §2.5、§10 迭代 0 |
-| D2 | 谁能发问 | 仅登录用户；完全公开 + IP 限流 | 仅登录用户 | §5.3、§4.5 |
+| D2 | 谁能发问 | 游客可直接提问（20 次限额）；仅登录用户 | 已定：游客 20 次限额 + IP 维度兜底（原「仅登录用户」已废弃） | §5.3、§4.5、`chat-history-spec.md` §3–§4 |
 | D3 | 导航入口 | 「工具」下拉面板第一项；一级导航 | 工具下拉面板第一项 | §5.2 |
 | D4 | R18 过滤 | 本期不过滤 + 页面说明；先做健康模式的第二个 workspace | 本期不过滤 | §8.3 |
 
@@ -157,7 +158,7 @@
 
 1. 用户在 `/chat` 输入问题并点发送。客户端把 `history`（首轮为 `[{ role: "user", content }]`）与 `conversationId` POST 到 `/api/chat/stream`，带同源 cookie。
 2. web 路由 `apps/web/src/api/chat.ts` 把 cookie 透传到 API 的 `POST /chat/stream`（`${process.env.API_HOST ?? "http://localhost:3001"}`，同现有 `api/proxy.ts` 的写法），并把上游响应体原样直通给浏览器。web 层不做业务判断。
-3. API 路由（`apps/api/src/modules/chat/index.ts`，`prefix: "/chat"`，`auth: true`）校验会话、请求体、用户限流与并发，截断历史（§3.4），组装 Meilisearch 请求（§4.3），发起 `fetch`。
+3. API 路由（`apps/api/src/modules/chat/index.ts`，`prefix: "/chat"`）做身份判定（登录用户或有 cookie 的游客，见 `chat-history-spec.md` §3.4）、校验请求体、限流与并发、游客硬配额扣减（`chat-history-spec.md` §4），截断历史（§3.4），组装 Meilisearch 请求（§4.3），发起 `fetch`。
 4. 上游返回非 200：按 §4.4 返回 JSON 错误，此时还没有写 SSE 头。
 5. 上游返回 200：API 写 SSE 响应头并逐块读取上游 SSE，按 §4.3 映射成 galzy 事件（`status` / `sources` / `delta` / `done` / `error`）写出。
 6. Meilisearch 内部：模型决定检索 → 用索引 `chat.searchParameters` 对 `galzy_games` 做 hybrid 检索 → 检索进度与来源文档作为工具调用回到流里 → 文档按 `documentTemplate` 渲染后交给模型 → 模型生成回答。
@@ -208,7 +209,7 @@ API 对每条文档输出 `SourceItem`：
 
 ### 3.4 多轮上下文与截断
 
-- 历史由客户端持有，服务端不存储（§8）。请求体的 `history` 是上一轮 `done.nextHistory`；首轮由客户端构造 `[{ role: "user", content }]`。
+- 请求体的 `history` 由客户端提交：游客从浏览器本地存储拼出、登录用户从 `GET /chat/conversations/:id` 拼出，都是已存消息 + 新的 user 消息（首轮为 `[{ role: "user", content }]`）。登录用户的这一轮在流结束时落库（`chat-history-spec.md` §2.6）；游客不落库。
 - 服务端只接受 `role ∈ { user, assistant, tool }`。出现 `system` 一律剥离（防止经请求体注入系统提示）。每条消息只保留 `role`、`content`、`tool_calls`、`tool_call_id`，其余字段剥离。
 - 上限（默认值，均可配，见 §7.1）：
   - 消息条数 ≤ 12（`CHAT_MAX_HISTORY_MESSAGES`）；
@@ -223,13 +224,13 @@ API 对每条文档输出 `SourceItem`：
 ### 3.5 取消与并发
 
 - 用户点停止：客户端 abort `fetch` → web 路由 abort 上游 → API abort 对 Meilisearch 的 `fetch`。取消保护沿用 `apps/web/src/lib/proxy-fetch.ts` 的 `guardAbortStream` 思路：客户端断开时不抛 500，安静关闭。
-- 同一用户同时只允许 1 个在途生成（键 `chat:inflight:{userId}`，TTL 90s）；已有在途时返回 409 `busy`。
-- Redis 未启用（开发模式）时跳过并发检查与限流，不报错。
+- 同一用户同时只允许 1 个在途生成（键 `chat:inflight:{userId}`，TTL 90s）；游客用 `chat:inflight:guest:{browserId}`。已有在途时返回 409 `busy`。
+- Redis 未启用（开发模式）时登录用户的并发检查与限流照旧跳过、不报错；游客的失败策略见 §4.5 与 `chat-history-spec.md` §4.6。
 
 ### 3.6 日志与隐私
 
 - 每轮记一条结构化日志：`{ requestId, conversationId, userId, firstEventMs, firstTokenMs, sourceCount, finishReason, promptTokens, completionTokens, errorCode, elapsedMs }`。
-- 不记录用户问题与回答正文，不落库，不写历史。
+- 不记录用户问题与回答正文，不写历史。游客路径的日志字段与禁记项见 `chat-history-spec.md` §7.2（只记 `guestKey`/`ipKey` 哈希，不记原始 IP 与浏览器 ID）。
 - `NEWAPI_API_KEY` 只存在于 API 进程环境变量与 Meilisearch workspace 设置中；日志、错误消息、响应体里都不出现。
 
 ---
@@ -255,7 +256,7 @@ cookie: <同源 better-auth 会话 cookie>
 }
 ```
 
-校验：`conversationId` 为 1–64 字符字符串；`history` 为非空数组，最后一条必须是 `role: "user"`。不满足返回 400。
+校验：`conversationId` 匹配 `^[A-Za-z0-9_-]{8,64}$`；登录用户还须拥有该会话，否则 404 `conversation_not_found`（游客的 `conversationId` 只在其浏览器本地有意义，服务端不校验）。`history` 为非空数组，最后一条必须是 `role: "user"`；字段白名单（`role`/`content`/`tool_calls`/`tool_call_id`）与上限（12 条 / 24 KiB / 单条 2000 字符）见 §3.4 与 `chat-history-spec.md` §5.3。不满足返回 400。身份判定见 `chat-history-spec.md` §3.4：未登录且未带 better-auth 会话 cookie 的请求按游客处理，受 20 次限额约束。
 
 成功响应：`200`，响应头：
 
@@ -272,7 +273,7 @@ x-accel-buffering: no
 | `status` | `stage: "searching"`、`query?: string`、`index?: string` | 上游 `_meiliSearchProgress`（路径 B：发起检索时一次） | 0..n |
 | `sources` | `callId: string`、`query?: string`、`items: SourceItem[]` | 上游 `_meiliSearchSources`（路径 B：检索完成后一次） | 0..n |
 | `delta` | `text: string` | 上游 `choices[0].delta.content` 非空 | 1..n |
-| `done` | `reason: "stop" \| "length"`、`nextHistory: Message[]`、`usage?: { promptTokens, completionTokens }`、`elapsedMs: number` | 上游 `finish_reason` 或 `[DONE]` | 成功时恰好 1 次 |
+| `done` | `reason: "stop" \| "length"`、`nextHistory: Message[]`、`usage?: { promptTokens, completionTokens }`、`elapsedMs: number`、`guestQuota?: { limit, used, remaining }`（仅游客） | 上游 `finish_reason` 或 `[DONE]` | 成功时恰好 1 次 |
 | `error` | `code: string`、`message: string`、`retryable: boolean` | 失败时替代 `done` | 失败时恰好 1 次 |
 
 `SourceItem`：
@@ -317,12 +318,17 @@ data: {"type":"error","code":"upstream_timeout","message":"回答超时了，已
 |---|---|---|---|
 | 400 | `bad_request` | 请求体不合法 | 提示重试 |
 | 400 | `context_too_long` | 上游上下文超限且重试后仍失败 | 清空 `history`，输入框保留原文，提示「这轮对话太长了，已开启新对话」 |
-| 401 | `unauthenticated` | 无会话或会话过期 | 跳 `/auth/login?return_to=/chat` |
-| 409 | `busy` | 同用户已有在途生成 | 提示「上一个回答还在生成」 |
+| 401 | `unauthenticated` | 携带的会话 cookie 已过期/失效，或 `CHAT_GUEST_ENABLED=false` 时的游客 | 跳 `/auth/login?return_to=/chat` |
+| 404 | `conversation_not_found` | 登录用户向不存在或不属于自己的会话发问 | 提示会话不存在并回到新对话（`chat-history-spec.md` §5.4） |
+| 409 | `busy` | 同用户（或同浏览器）已有在途生成 | 提示「上一个回答还在生成」 |
 | 413 | `history_too_large` | 截断后仍超限 | 清空 `history` 后重发一次 |
-| 429 | `user_rate_limited` | 用户限流，带 `Retry-After`（秒） | 提示等待秒数，倒计时后可再发 |
+| 413 | `payload_too_large` | 请求体超过 64 KiB | 提示内容过长 |
+| 429 | `user_rate_limited` | 登录用户限流，带 `Retry-After`（秒） | 提示等待秒数，倒计时后可再发 |
+| 429 | `guest_limit_reached` | 游客 (浏览器 ID, IP) 累计 20 次已用完；body 另带 `limit`、`used`，不带 `Retry-After` | 输入区换「登录后继续提问」按钮，已有消息仍可读 |
+| 429 | `guest_ip_rate_limited` | 同一 IP 的游客提问超过分钟/日上限，带 `Retry-After` | 分钟窗口倒计时；日窗口提示「今天提问次数较多，登录后可继续」 |
 | 429 | `rate_limited` | 上游供应商限流，重试后仍 429 | 提示「现在问的人有点多，稍等一下再试」+ 重试 |
 | 503 | `chat_disabled` | `CHAT_ENABLED=false` 或配置缺失 | 「AI 问答暂未开放」+ 普通搜索入口 |
+| 503 | `guest_quota_unavailable` | 游客配额依赖不可用（配额写库失败，或 Redis 已启用但故障） | 提示「游客提问暂时不可用，登录后可继续」+ 登录按钮 |
 | 502 | `upstream_unavailable` | 上游不可用（重试后仍失败） | 降级卡片 + 普通搜索入口 |
 | 504 | `upstream_timeout` | 首字节超时 | 降级卡片 + 普通搜索入口 |
 | 500 | `internal_error` | 未分类异常 | 降级卡片，显示 `requestId` |
@@ -405,17 +411,27 @@ content-type: application/json
 | 流中断（无 `[DONE]` 断开） | SSE `error` | `upstream_unavailable` | true | 回答中断了，请重试 |
 | 未分类异常 | HTTP 500 | `internal_error` | true | 出了点问题，请稍后再试 |
 
-- 5xx 与 429 响应同时带 `Retry-After`（秒，仅 429 必带）。
+- 5xx 与 429 响应同时带 `Retry-After`（秒，仅 429 必带；`guest_limit_reached` 例外：配额累计不重置，不带 `Retry-After`）。
 - 普通搜索入口由客户端用最后一条 user 消息拼：`/games?q=<encodeURIComponent(截断 80 字符)>`，服务端不重复回显。
 - 每个错误响应与 `error` 事件都带 `requestId`（也写进服务端日志）。
+- 上表只覆盖上游相关错误。游客配额、会话归属与会话数量相关的错误码（`guest_limit_reached`、`guest_ip_rate_limited`、`guest_quota_unavailable`、`conversation_not_found`、`conversation_limit_reached`、`payload_too_large`）见 §4.1 的错误表与 `chat-history-spec.md` §5.4。
 
 ### 4.5 限流与配额
 
+登录用户（反滥用，不是额度）：
+
 - 维度：登录用户（`session.user.id`）。
-- 默认：每分钟 10 次（`CHAT_RATE_LIMIT_PER_MIN`），每天 100 次（`CHAT_RATE_LIMIT_PER_DAY`）。
-- 实现：`apps/api/src/libs/redis/kv.ts` 的 `incrKv`。键 `chat:rl:min:{userId}:{floor(now/60000)}`（TTL 60s）与 `chat:rl:day:{userId}:{YYYY-MM-DD}`（TTL 86400s）。
+- 默认：每分钟 10 次（`CHAT_RATE_LIMIT_PER_MIN`）；每天 `CHAT_RATE_LIMIT_PER_DAY`，默认改为 **0 = 不限**（与「登录用户不限次数」的决策一致，原默认 100 被修订，见 `chat-history-spec.md` §13 Q2）。
+- 实现：`apps/api/src/libs/redis/kv.ts` 的 `incrKv`。键 `chat:rl:min:{userId}:{floor(now/60000)}`（TTL 60s）与 `chat:rl:day:{userId}:{YYYY-MM-DD}`（TTL 86400s，该变量为 0 时跳过日窗口计数）。
 - 超限返回 429 + `Retry-After`：分钟窗口给剩余秒数，天窗口给到次日 0 点的秒数。
-- Redis 未启用时跳过限流与并发检查（与仓库其他限流点一致）。
+- Redis 未启用时跳过登录用户的限流与并发检查（与仓库其他限流点一致）。
+
+游客（额度与兜底，细则见 `chat-history-spec.md` §4）：
+
+- 硬配额：同一 (浏览器 ID, IP) 累计 20 次（`CHAT_GUEST_QUOTA_LIMIT`），记 PostgreSQL `galrc_chat_guest_quota`，累计不重置；满额返回 429 `guest_limit_reached`。
+- IP 维度：同一 IP 每 UTC 日 60 次（`CHAT_GUEST_IP_DAILY_LIMIT`）、每分钟 10 次（`CHAT_GUEST_IP_PER_MIN`），记 Redis，超限返回 429 `guest_ip_rate_limited` + `Retry-After`。
+- 游客在途并发：键 `chat:inflight:guest:{browserId}`。
+- 失败策略与登录用户不同：Redis 已启用但故障时游客请求返回 503 `guest_quota_unavailable`，不静默放行；Redis 未启用的开发模式下 IP 维度用进程内 Map 计数，硬配额照常查库。
 
 ### 4.6 超时与重试
 
@@ -463,12 +479,13 @@ content-type: application/json
 
 ### 5.3 登录态与权限
 
-- **发问要求登录**（决策 D2，推荐）。依据：LLM 调用有成本，需要按用户限流；站内已有登录与 `/auth/login?return_to=` 约定。
-- 未登录访问 `/chat`：页面正常渲染，输入区替换为「登录后提问」按钮，跳 `/auth/login?return_to=/chat`；示例问题可点，点击同样跳登录。
-- 已登录：正常输入。会话由 `@web/lib/use-auth-session` 的 `useAuthSession()` 读取（根布局已 seed `['auth']`）。
+- **游客可以直接提问**（D2 已修订）：每个 (浏览器 ID, IP) 累计 20 次，细则见 `chat-history-spec.md` §3–§4。依据：先让新访客试到效果，再用登录承接；成本由 20 次上限与 IP 维度兜底控制。
+- 身份由 `@web/lib/use-auth-session` 的 `useAuthSession()` 读取（根布局已 seed `['auth']`）；游客身份是 web 层下发的 `galzy_guest_id` cookie（`chat-history-spec.md` §3.1–§3.2），前端不读也不生成它。
+- 游客界面：正常输入；输入区显示「游客剩余 N/20 次」；剩 0 次时输入区替换为「登录 / 注册」按钮（`/auth/login?return_to=/chat`），已有本地会话仍可读、可切换。示例问题可点即发（不再跳登录）。
+- 已登录：正常输入，输入区不显示次数；会话与消息存服务端，侧栏显示会话列表（`chat-history-spec.md` §5.2、§6）。
 - 管理员没有额外权限，也不提供管理界面（§8）。
-- API 侧 `POST /chat/stream` 使用 `auth: true`，未登录返回 401。
-- 会话在生成中过期：API 返回 401 时客户端保留输入内容并跳登录；登录后回到页面，历史不恢复（符合非目标）。
+- API 侧 `POST /chat/stream` 按 `chat-history-spec.md` §3.4 判定身份：带 better-auth 会话 cookie 且会话失效、或 `CHAT_GUEST_ENABLED=false` 时的游客返回 401 `unauthenticated`；普通游客正常受理。
+- 会话在生成中过期：API 返回 401 时客户端保留输入内容并跳登录；登录后回到页面，服务端会话列表可恢复，游客本地会话按 `chat-history-spec.md` §13 Q1 的处理方式呈现。
 
 ### 5.4 页面结构与布局
 
@@ -476,7 +493,12 @@ content-type: application/json
 
 ```
 pages/chat/index.tsx                 route + head + 面包屑
-└─ components/chat/chat-page.tsx     容器：状态机、请求、滚动
+└─ components/chat/chat-page.tsx     容器：状态机、会话列表、请求、滚动
+   ├─ chat-sidebar.tsx               桌面左侧会话栏（新建 + 列表）
+   ├─ chat-mobile-bar.tsx            移动端顶栏（菜单 + 当前标题 + 新建）
+   ├─ chat-conversation-list.tsx     会话列表主体（侧栏与抽屉共用，见 chat-history-spec.md §6）
+   ├─ chat-rename-dialog.tsx / chat-delete-dialog.tsx
+   ├─ chat-history-store.ts          会话读写抽象：游客 localStorage / 登录用户 BFF
    ├─ chat-header.tsx                标题、说明、免责声明
    ├─ chat-empty.tsx                 空状态：4 条示例问题
    ├─ chat-messages.tsx              消息列表
@@ -487,13 +509,15 @@ pages/chat/index.tsx                 route + head + 面包屑
    │     ├─ chat-sources.tsx         来源卡片区
    │     └─ chat-message-actions.tsx 复制 / 重试 / 普通搜索
    ├─ chat-error-card.tsx            错误与降级卡片
-   └─ chat-composer.tsx              输入区（textarea + 发送/停止 + 未登录按钮）
+   └─ chat-composer.tsx              输入区（textarea + 发送/停止 + 游客剩余次数 / 到限登录按钮）
 ```
+
+桌面上侧栏与聊天列并排（侧栏 260px），移动端侧栏收进 `Sheet` 抽屉；断点与交互细则见 `chat-history-spec.md` §6.2。
 
 | 断点 | 布局 |
 |---|---|
-| 桌面（≥ md） | 内容列 `max-w-3xl mx-auto`；输入区 sticky 在列底部；来源卡片 2 列网格 |
-| 移动（< md） | 全宽 `px-4`；输入区 `sticky bottom-0` 加 `env(safe-area-inset-bottom)` 内边距；来源卡片横向滚动（`snap-x`，每张约 62vw）；消息区底部预留输入区高度，最后一条不被遮住 |
+| 桌面（≥ md） | 左侧 260px 会话栏 + 右侧内容列 `max-w-3xl`；输入区 sticky 在列底部；来源卡片 2 列网格 |
+| 移动（< md） | 全宽 `px-4`；会话栏收进 `Sheet` 抽屉，顶栏一条 `chat-mobile-bar`；输入区 `sticky bottom-0` 加 `env(safe-area-inset-bottom)` 内边距；来源卡片横向滚动（`snap-x`，每张约 62vw）；消息区底部预留输入区高度，最后一条不被遮住 |
 | 输入区 | 1–4 行自适应，超过 4 行内部滚动；生成中保持可见但禁用 |
 | 顶栏 | 沿用站点 Header（固定，根布局已有 `pt-14` 让位） |
 
@@ -514,6 +538,8 @@ pages/chat/index.tsx                 route + head + 面包屑
 
 | 状态 | 进入条件 | 界面 | 退出 |
 |---|---|---|---|
+| `conversation_loading` | 登录用户切换/恢复会话，`GET /chat/conversations/:id` 未返回 | 消息区骨架；输入区禁用；侧栏可用 | 加载完成 → `idle` 或 `done`（有历史消息时直接显示） |
+| `guest_limit_reached` | 游客剩余次数为 0（`done.guestQuota`、`GET /api/chat/quota` 或 429 `guest_limit_reached`） | 输入区替换为「登录 / 注册」按钮与说明；消息区与本地会话仍可读可切换 | 登录后按登录用户路径进入 `idle` |
 | `idle` | 初始 / 清空对话 | 空状态 + 示例问题；输入区可用 | 发送 → `submitting` |
 | `submitting` | 点了发送，还没收到首个事件 | 用户气泡入列；助手块显示「正在检索…」骨架与停止按钮；输入区禁用 | 收到 `status`/`sources`/`delta` → `searching`/`streaming`；`done` → `done`；错误 → `error` |
 | `searching` | 收到 `status` | 助手块显示「正在检索：query」，多次检索合并为「已检索 n 次」 | 收到 `delta` → `streaming`；`done` → `done` 或 `no_results` |
@@ -522,7 +548,7 @@ pages/chat/index.tsx                 route + head + 面包屑
 | `stopped` | 用户点停止 | 保留已生成文本，末尾标注「已停止生成」；操作行可用 | 重试或发送 → `submitting` |
 | `error` | 收到 `error` 事件或非 200 响应 | 保留已生成文本（若有）；错误卡片（文案 + 重试 + 普通搜索） | 重试 → `submitting` |
 | `no_results` | `done` 且来源为空且回答为空 | 「没有找到相关游戏」+ 示例问题 + 普通搜索链接 | 点示例 → `submitting` |
-| `unauthenticated` | 未登录 | 输入区换登录按钮；示例问题点击跳登录 | 登录后回到页面 → `idle` |
+| `unauthenticated` | 携带的会话 cookie 已失效，或 `CHAT_GUEST_ENABLED=false` 时的游客（普通未登录不再进入此状态，改走游客路径） | 输入区换登录按钮；示例问题点击跳登录 | 登录后回到页面 → `idle` |
 
 ### 6.2 输入与发送
 
@@ -559,8 +585,12 @@ pages/chat/index.tsx                 route + head + 面包屑
 
 | 场景 | 显示位置 | 文案 | 操作 |
 |---|---|---|---|
-| 未登录（401） | 输入区换按钮 | 「登录后即可提问」 | 登录 |
+| 会话失效或游客关闭（401 `unauthenticated`） | 输入区换按钮 | 「登录后即可提问」 | 登录 |
 | 用户限流（429 `user_rate_limited`） | 输入区上方提示条 | 「问得太快了，请 N 秒后再试」（按 `Retry-After` 倒计时） | 倒计时结束恢复发送 |
+| 游客配额用完（429 `guest_limit_reached`） | 输入区换按钮 | 「游客提问次数已用完」「登录或注册后可以继续提问」 | 登录 / 注册；已有消息仍可读（`chat-history-spec.md` §6.3） |
+| 游客 IP 限流（429 `guest_ip_rate_limited`） | 输入区上方提示条 | 分钟窗口「请 N 秒后再试」；日窗口「今天提问次数较多，登录后可继续」 | 倒计时或登录 |
+| 游客配额不可用（503 `guest_quota_unavailable`） | 输入区上方提示条 | 「游客提问暂时不可用，登录后可继续」 | 重试 / 登录 |
+| 会话不存在（404 `conversation_not_found`） | 提示条 + 回到新对话 | 「这个会话不存在或已被删除」 | 自动选中列表第一项或进入空状态 |
 | 供应商限流（429 `rate_limited`） | 助手块错误卡片 | 「现在问的人有点多，稍等一下再试」 | 重试 |
 | 在途冲突（409 `busy`） | 提示条 | 「上一个回答还在生成」 | 无（等待当前回答结束） |
 | 首字节超时（504） | 助手块错误卡片 | 「回答超时了，请重试」 | 重试 / 普通搜索 |
@@ -584,7 +614,7 @@ pages/chat/index.tsx                 route + head + 面包屑
   3. 推荐几款 10 小时以内能通关的短篇 Galgame。
   4. 有哪些讲时间循环或轮回题材的作品？
 - 免责声明一行：「回答由 AI 生成，可能不准确；请以引用的游戏条目为准。」
-- 未登录时示例问题可点，但跳登录。
+- 游客（未登录）与登录用户都可点示例直接发送；游客到限后点击走登录提示（`chat-history-spec.md` §6.3）。
 
 ### 6.8 滚动与键盘
 
@@ -618,8 +648,14 @@ pages/chat/index.tsx                 route + head + 面包屑
 | `CHAT_TOTAL_TIMEOUT_MS` | `90000` | api | §4.6 |
 | `CHAT_MAX_RETRIES` | `1` | api | §4.6 |
 | `CHAT_RETRY_BASE_MS` | `1000` | api | §4.6 |
-| `CHAT_RATE_LIMIT_PER_MIN` | `10` | api | §4.5 |
-| `CHAT_RATE_LIMIT_PER_DAY` | `100` | api | §4.5 |
+| `CHAT_RATE_LIMIT_PER_MIN` | `10` | api | §4.5（登录用户） |
+| `CHAT_RATE_LIMIT_PER_DAY` | `0`（不限；原文为 100，已修订，见 `chat-history-spec.md` §13 Q2） | api | §4.5（登录用户） |
+| `CHAT_GUEST_ENABLED` | `true` | api | 游客提问总开关；`false` 时游客请求返回 401 `unauthenticated` |
+| `CHAT_GUEST_QUOTA_LIMIT` | `20` | api | 游客 (浏览器 ID, IP) 累计上限（`chat-history-spec.md` §4.1） |
+| `CHAT_GUEST_IP_DAILY_LIMIT` | `60` | api | 同一 IP 每 UTC 日的游客提问上限（§4.5） |
+| `CHAT_GUEST_IP_PER_MIN` | `10` | api | 同一 IP 每分钟的游客提问上限（§4.5） |
+| `CHAT_GUEST_HASH_SALT` | 回落 `BETTER_AUTH_SECRET` | api | IP 哈希用的盐；不进日志 |
+| `CHAT_MAX_CONVERSATIONS_PER_USER` | `200` | api | 单用户会话数上限（`chat-history-spec.md` §5.2） |
 | `MEILISEARCH_CHAT_KEY` | 回落 `MEILISEARCH_MASTER` | api | 调 `/chats/*` 用；需带 `search` + `chatCompletions` action |
 
 复用现有变量：`MEILISEARCH_HOST`、`MEILISEARCH_MASTER`、`MEILISEARCH_INDEXNAME`、`REDIS_URL`（api）；`API_HOST`（web，已有）。
@@ -679,7 +715,8 @@ pages/chat/index.tsx                 route + head + 面包屑
 
 ### 8.1 本期不做
 
-- 多会话持久化、会话列表、跨设备同步、分享链接（刷新即清空，只在当前标签页内存）
+- 游客会话的跨设备同步；游客会话在登录/注册后迁移入库（呈现方式见 `chat-history-spec.md` §13 Q1）
+- 会话分享链接与公开只读会话；切换会话后后台继续生成；重新生成
 - 文件、图片、语音的上传与语音输出
 - 文本内 `[n]` 编号引用与逐句引用
 - 标签索引、会社索引、攻略、论坛帖子的对话（只查 `galzy_games`）
@@ -693,7 +730,7 @@ pages/chat/index.tsx                 route + head + 面包屑
 
 | 取舍 | 理由 |
 |---|---|
-| 历史由客户端携带，服务端无状态 | 需求 6 不做持久化；相对进程内 Map，多副本与滚动重启都不丢上下文 |
+| 历史由客户端随请求携带 | 与现有 `history` 契约一致；登录用户的一轮落库（`chat-history-spec.md` §2.6），游客不落库。多副本与滚动重启都不丢上下文 |
 | 本期主路径是 Meilisearch 编排，路径 B 仅作回退 | 需求指定 Meilisearch 对话式搜索；检索与工具循环由 Meilisearch 负责，省掉自写多轮工具协议 |
 | 不做内联编号引用 | 模型不保证编号与来源顺序一致，错配比没有编号更糟 |
 | 只支持流式 | 官方 chat completions 只接受 `stream: true`（非流式返回 501） |
@@ -701,7 +738,7 @@ pages/chat/index.tsx                 route + head + 面包屑
 ### 8.3 已知限制
 
 - R18 过滤：索引 chat 设置的 `searchParameters` 不含 `filter`（已核对官方 OpenAPI），本期不能按用户偏好过滤。页面写明「回答基于全库条目」。后续方案：健康模式用第二个 workspace（在系统提示词里要求模型传 filter）或第二个不含 R18 的索引。**决策 D4 待用户确认。**
-- 费用：newapi 按 token 计费，本期只有用户级限流，没有全局日预算；需要时在 newapi 侧设置额度上限。
+- 费用：newapi 按 token 计费。登录用户按 §4.5 的每分钟限流反滥用（日限默认不限），游客按 20 次累计与 IP 维度上限控制；仍没有全局日预算，需要时在 newapi 侧设置额度上限。
 
 ---
 
@@ -739,6 +776,7 @@ pages/chat/index.tsx                 route + head + 面包屑
 - 迭代 1 结束时冻结 §4.1 契约（字段只增不改，§4.7）。
 - 迭代 2 用 mock SSE 开发，不依赖真实模型额度。
 - 评估员只在迭代 4 做正式验收；每批的完成条件由对应负责人自测并留记录。
+- 本表只覆盖 `/chat` 从无到有的四轮。会话列表存储与游客 20 次限额的迭代（数据层与迁移、游客路径、登录用户会话 CRUD、前端会话列表、收尾验收）见 `chat-history-spec.md` §11，排在迭代 1 之后衔接本表。
 
 ---
 
@@ -772,7 +810,7 @@ pages/chat/index.tsx                 route + head + 面包屑
 |---|---|
 | V3.1 | `GET /chat` 返回 200，HTML 含 `noindex`，响应头 `cache-control: no-store` |
 | V3.2 | 桌面「工具」下拉与移动端工具分组都出现「AI 问答」，点击进入 `/chat` |
-| V3.3 | 未登录：输入区是登录按钮；点示例问题跳 `/auth/login?return_to=/chat`；直接 POST `/api/chat/stream` 返回 401 |
+| V3.3 | 游客与登录用户都能发问（游客受 20 次限额）。`CHAT_GUEST_ENABLED=false` 时：未登录输入区是登录按钮、点示例问题跳 `/auth/login?return_to=/chat`、直接 POST `/api/chat/stream` 返回 401（等同修订前的判定）。游客路径的完整判定见 `chat-history-spec.md` §12 G2/G9 |
 | V3.4 | 登录后可发送并看到流式回答与来源卡片 |
 | V3.5 | 375×812 视口：输入区贴底、不遮挡最后一条消息、来源卡片横向滚动、页面无横向溢出 |
 
@@ -784,7 +822,7 @@ pages/chat/index.tsx                 route + head + 面包屑
 | V4.2 | 点停止后 300ms 内停止更新，已生成文本保留并标注「已停止生成」，服务端日志无 500 |
 | V4.3 | mock 502、504、429、流中断四种场景，错误卡片文案与 §6.6 一致，带重试与普通搜索按钮，普通搜索链接正确 |
 | V4.4 | mock `sources` 为空且回答为空 → 显示 `no_results` 文案与示例问题 |
-| V4.5 | 空状态 4 条示例问题，点击即发送（未登录跳登录） |
+| V4.5 | 空状态 4 条示例问题，点击即发送（游客也能直接发；`CHAT_GUEST_ENABLED=false` 时跳登录） |
 | V4.6 | 回答含 `<img src=x onerror=alert(1)>`、`<script>`、`[x](javascript:alert(1))` 时，DOM 中无 script / img，危险链接不生成可点 `href` |
 
 ### 需求 5 配置
@@ -800,7 +838,7 @@ pages/chat/index.tsx                 route + head + 面包屑
 
 | 编号 | 判定 |
 |---|---|
-| V6.1 | 刷新 `/chat` 后对话清空；DB 无新增表；页面无上传与语音入口 |
+| V6.1 | 刷新 `/chat`：游客会话与消息仍在（浏览器本地），登录用户会话从 API 恢复；DB 只新增 `chat-history-spec.md` §2 的三张表，无上传与语音入口 |
 | V6.2 | 请求与索引设置只涉及 `galzy_games`，没有其它索引 |
 
 ---
@@ -844,3 +882,4 @@ pages/chat/index.tsx                 route + head + 面包屑
 | 日期 | 版本 | 变更 |
 |---|---|---|
 | 2026-12-19 | v1 | 初稿：接口形态与适配归属、数据流、页面与路由、交互与状态、配置清单、非目标、假设、迭代计划、验收清单 |
+| 2026-12-19 | v2 | 按 `docs/chat-history-spec.md` 修订：D2 改为游客可发问（20 次限额 + IP 兜底）；§1.4/§3.4/§8.1/§8.2 改为会话持久化（游客本地、登录入库）；§3.1/§3.5/§4.1/§4.4/§4.5/§6.1/§6.6 增补游客身份、限额、错误码与 `guestQuota`；§5.3/§5.4 改写为游客可发问并增会话侧栏；§7.1 增 6 个环境变量并改 `CHAT_RATE_LIMIT_PER_DAY` 默认值为 0；§11 的 V3.3/V6.1 随之改写 |
