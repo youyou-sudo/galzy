@@ -34,7 +34,9 @@ function isTimeoutError(e: unknown): boolean {
 	return false;
 }
 
-function guardAbortStream(body: ReadableStream | null): ReadableStream | null {
+export function guardAbortStream(
+	body: ReadableStream | null,
+): ReadableStream | null {
 	if (!body) return body;
 	const reader = body.getReader();
 	let done = false;

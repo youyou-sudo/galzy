@@ -55,8 +55,9 @@ describe("顶栏导航数据源", () => {
 		]);
 	});
 
-	it("工具分组顺序：所有工具 → 车牌号跳转", () => {
+	it("工具分组顺序：AI 问答 → 所有工具 → 车牌号跳转", () => {
 		expect(toolMenuKeys.map((key) => navItem(key).label)).toEqual([
+			"AI 问答",
 			"所有工具",
 			"车牌号跳转",
 		]);

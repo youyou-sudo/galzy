@@ -1,6 +1,7 @@
 export * from './adverts'
 export * from './auth'
 export * from './characters'
+export * from './chat'
 export * from './collections'
 export * from './comments'
 export * from './cron'

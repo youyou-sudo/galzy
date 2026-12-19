@@ -10,6 +10,7 @@
 const PERSONALIZED_PREFIXES = ["/admin", "/user", "/auth"] as const;
 
 const PERSONALIZED_PATTERNS: readonly RegExp[] = [
+	/^\/chat\/?$/,
 	/^\/topics\/create\/?$/,
 	/^\/topics\/[^/]+\/edit\/?$/,
 ];

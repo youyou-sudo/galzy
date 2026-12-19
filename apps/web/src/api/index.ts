@@ -1,5 +1,6 @@
 import { Elysia } from "elysia";
 import { bffApi } from "./bff";
+import { chatApi } from "./chat";
 import { gameApi } from "./game";
 import { proxyApi } from "./proxy";
 import { publicApi } from "./public";
@@ -14,4 +15,5 @@ export const api = new Elysia()
 	.use(publicApi)
 	.use(bffApi)
 	.use(searchApi)
-	.use(gameApi);
+	.use(gameApi)
+	.use(chatApi);
