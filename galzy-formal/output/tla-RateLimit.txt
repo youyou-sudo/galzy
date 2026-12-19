@@ -1,0 +1,43 @@
+$ node galzy-formal/tools/package/dist/cli.js galzy-formal/tla/RateLimit.tla -config galzy-formal/tla/RateLimit.cfg -deadlock (tla@0.0.22)
+exit=12
+TLC2 Version 0.0.22 (rev: tla-ts)
+Running breadth-first search Model-Checking with fp 112 and seed 8645663964858645721 with 1 worker on 16 cores with 4288MB heap and 64MB offheap memory [pid: 29236] (Windows_NT 10.0.26200 x64, Node.js 25.6.1 64bit, MSBDiskFPSet, DiskStateQueue).
+Parsing file C:\Users\Administrator\.eta\worktrees\f5818b9c-e16b-4995-ab2f-5234d7dc0704\task-14\galzy-formal\tla\RateLimit.tla (file:C:%5CUsers%5CAdministrator%5C.eta%5Cworktrees%5Cf5818b9c-e16b-4995-ab2f-5234d7dc0704%5Ctask-14/galzy-formal/tla/RateLimit.tla)
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-12054448407984737929\Naturals.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-12054448407984737929\_TLCTrace.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-12054448407984737929\TLC.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-12054448407984737929\TLCExt.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-12054448407984737929\Sequences.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-12054448407984737929\FiniteSets.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-12054448407984737929\Integers.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module Integers
+Semantic processing of module TLCExt
+Semantic processing of module _TLCTrace
+Semantic processing of module RateLimit
+Linting of module TLCExt
+Linting of module _TLCTrace
+Linting of module RateLimit
+Starting... (2026-12-19 14:40:14)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-19 14:40:14.
+Error: Invariant CounterAlwaysHasTtlOnceCreated is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ hasTtl = FALSE
+/\ crashed = FALSE
+/\ count = 0
+
+State 2: <IncrSmall line 5, col 14 to line 5, col 98 of module RateLimit>
+/\ hasTtl = FALSE
+/\ crashed = FALSE
+/\ count = 1
+
+2 states generated, 2 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 2.
+Finished in 00s at (2026-12-19 14:40:14)
+Trace exploration spec path: galzy-formal/tla/RateLimit_TTrace_1797662413.tla
+

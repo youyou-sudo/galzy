@@ -1,0 +1,35 @@
+$ node galzy-formal/tools/package/dist/cli.js galzy-formal/tla/QueueWhitelist.tla -config galzy-formal/tla/QueueWhitelist.cfg -deadlock (tla@0.0.22)
+exit=0
+TLC2 Version 0.0.22 (rev: tla-ts)
+Running breadth-first search Model-Checking with fp 2 and seed -6808771985330133224 with 1 worker on 16 cores with 4288MB heap and 64MB offheap memory [pid: 27964] (Windows_NT 10.0.26200 x64, Node.js 25.6.1 64bit, MSBDiskFPSet, DiskStateQueue).
+Parsing file C:\Users\Administrator\.eta\worktrees\f5818b9c-e16b-4995-ab2f-5234d7dc0704\task-14\galzy-formal\tla\QueueWhitelist.tla (file:C:%5CUsers%5CAdministrator%5C.eta%5Cworktrees%5Cf5818b9c-e16b-4995-ab2f-5234d7dc0704%5Ctask-14/galzy-formal/tla/QueueWhitelist.tla)
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-9792638546818572713\Sequences.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-9792638546818572713\_TLCTrace.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-9792638546818572713\Naturals.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-9792638546818572713\TLC.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-9792638546818572713\TLCExt.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-9792638546818572713\FiniteSets.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-9792638546818572713\Integers.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module Integers
+Semantic processing of module TLCExt
+Semantic processing of module _TLCTrace
+Semantic processing of module QueueWhitelist
+Linting of module TLCExt
+Linting of module _TLCTrace
+Linting of module QueueWhitelist
+Starting... (2026-12-19 14:39:20)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-19 14:39:20.
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 2.6E-15
+1333 states generated, 37 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 2.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 31 and the 95th percentile is 0).
+Finished in 00s at (2026-12-19 14:39:20)
+

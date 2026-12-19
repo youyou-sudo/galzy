@@ -1,0 +1,45 @@
+$ node galzy-formal/tools/package/dist/cli.js galzy-formal/tla/RedisIdemDisabled.tla -config galzy-formal/tla/RedisIdemDisabled.cfg -deadlock (tla@0.0.22)
+exit=12
+TLC2 Version 0.0.22 (rev: tla-ts)
+Running breadth-first search Model-Checking with fp 73 and seed 566837681666538917 with 1 worker on 16 cores with 4288MB heap and 64MB offheap memory [pid: 10124] (Windows_NT 10.0.26200 x64, Node.js 25.6.1 64bit, MSBDiskFPSet, DiskStateQueue).
+Parsing file C:\Users\Administrator\.eta\worktrees\f5818b9c-e16b-4995-ab2f-5234d7dc0704\task-14\galzy-formal\tla\RedisIdemDisabled.tla (file:C:%5CUsers%5CAdministrator%5C.eta%5Cworktrees%5Cf5818b9c-e16b-4995-ab2f-5234d7dc0704%5Ctask-14/galzy-formal/tla/RedisIdemDisabled.tla)
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-8873820622842214378\Naturals.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-8873820622842214378\_TLCTrace.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-8873820622842214378\TLC.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-8873820622842214378\TLCExt.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-8873820622842214378\Sequences.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-8873820622842214378\FiniteSets.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-8873820622842214378\Integers.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module Integers
+Semantic processing of module TLCExt
+Semantic processing of module _TLCTrace
+Semantic processing of module RedisIdemDisabled
+Linting of module TLCExt
+Linting of module _TLCTrace
+Linting of module RedisIdemDisabled
+Starting... (2026-12-19 14:39:19)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-19 14:39:19.
+Error: Invariant AtMostOneExecutionPerKey is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ executions = 0
+/\ admitted = ""
+
+State 2: <Submit("a") line 6, col 14 to line 6, col 75 of module RedisIdemDisabled>
+/\ executions = 1
+/\ admitted = "a"
+
+State 3: <Submit("b") line 6, col 14 to line 6, col 75 of module RedisIdemDisabled>
+/\ executions = 2
+/\ admitted = "b"
+
+4 states generated, 4 distinct states found, 1 states left on queue.
+The depth of the complete state graph search is 3.
+Finished in 00s at (2026-12-19 14:39:19)
+Trace exploration spec path: galzy-formal/tla/RedisIdemDisabled_TTrace_1797662359.tla
+

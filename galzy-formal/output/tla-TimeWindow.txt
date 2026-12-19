@@ -1,0 +1,41 @@
+$ node galzy-formal/tools/package/dist/cli.js galzy-formal/tla/TimeWindow.tla -config galzy-formal/tla/TimeWindow.cfg -deadlock (tla@0.0.22)
+exit=12
+TLC2 Version 0.0.22 (rev: tla-ts)
+Running breadth-first search Model-Checking with fp 87 and seed -4520898389037227382 with 1 worker on 16 cores with 4288MB heap and 64MB offheap memory [pid: 27556] (Windows_NT 10.0.26200 x64, Node.js 25.6.1 64bit, MSBDiskFPSet, DiskStateQueue).
+Parsing file C:\Users\Administrator\.eta\worktrees\f5818b9c-e16b-4995-ab2f-5234d7dc0704\task-14\galzy-formal\tla\TimeWindow.tla (file:C:%5CUsers%5CAdministrator%5C.eta%5Cworktrees%5Cf5818b9c-e16b-4995-ab2f-5234d7dc0704%5Ctask-14/galzy-formal/tla/TimeWindow.tla)
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-16629574739344966853\Naturals.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-16629574739344966853\Integers.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-16629574739344966853\_TLCTrace.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-16629574739344966853\TLC.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-16629574739344966853\TLCExt.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-16629574739344966853\Sequences.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-16629574739344966853\FiniteSets.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module TLCExt
+Semantic processing of module _TLCTrace
+Semantic processing of module TimeWindow
+Linting of module TLCExt
+Linting of module _TLCTrace
+Linting of module TimeWindow
+Starting... (2026-12-19 14:40:31)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-19 14:40:31.
+Error: Invariant BumpCountedNextDay is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ bumpOffset = 0
+/\ readThreshold = 0
+
+State 2: <BumpOn(1) line 7, col 14 to line 7, col 85 of module TimeWindow>
+/\ bumpOffset = -7
+/\ readThreshold = 0
+
+3 states generated, 3 distinct states found, 1 states left on queue.
+The depth of the complete state graph search is 2.
+Finished in 00s at (2026-12-19 14:40:31)
+Trace exploration spec path: galzy-formal/tla/TimeWindow_TTrace_1797662431.tla
+
