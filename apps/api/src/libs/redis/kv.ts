@@ -158,6 +158,26 @@ export const incrKv = async (key: string, time?: number) => {
 }
 
 /**
+ * 与 `incrKv` 同义，但把「Redis 被配置关闭」与「Redis 已启用但操作失败」区分开：
+ * - Redis 未启用（开发模式）：返回 `null`，调用方自行用进程内计数器兜底；
+ * - Redis 已启用但自增失败：**抛出**原始错误（不吞成 0），调用方按 fail-closed 拒绝。
+ *
+ * 游客限额路径需要这种区分：静默把故障当成 0 等于无限放行匿名 LLM 额度
+ * （见 docs/chat-history-spec.md §4.6）。
+ */
+export const incrKvStrict = async (
+  key: string,
+  time?: number,
+): Promise<number | null> => {
+  if (!isRedisEnabled) return null
+  const client = getRedisClient()
+  if (!client) throw new Error('Redis client not initialized')
+  const value = await client.incr(key)
+  if (time && value === 1) await client.expire(key, time)
+  return value
+}
+
+/**
  * 根据模式删除 Key（基于 SCAN 迭代，避免生产环境阻塞）
  * @param pattern 模式，例如 "session:*" 将删除所有以 "session:" 开头的 Key
  * @returns 被删除的 Key 数量
@@ -223,6 +243,29 @@ export const acquireLockKv = async (
     false,
     `acquireLockKv(${lockKey})`,
   )
+}
+
+/**
+ * 与 `acquireLockKv` 同义，但 Redis 已启用且操作失败时**抛出**而不是当作
+ * 「锁被占用」或放行（见 docs/chat-history-spec.md §4.6 / §4.4 第 6 步）。
+ * Redis 未启用时维持既有开发行为：返回 true（视作已持有锁）。
+ */
+export const acquireLockKvStrict = async (
+  lockKey: string,
+  lockValue: string,
+  lockTimeoutMs: number,
+): Promise<boolean> => {
+  if (!isRedisEnabled) return true
+  const client = getRedisClient()
+  if (!client) throw new Error('Redis client not initialized')
+  const result = await client.send('SET', [
+    lockKey,
+    lockValue,
+    'PX',
+    lockTimeoutMs.toString(),
+    'NX',
+  ])
+  return result === 'OK'
 }
 
 /**
