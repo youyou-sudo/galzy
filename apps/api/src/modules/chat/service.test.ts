@@ -28,7 +28,7 @@ describe('parseChatRequest / pruneHistory', () => {
     expect(
       parseChatRequest(
         {
-          conversationId: 'c1',
+          conversationId: 'conv-0001',
           history: [{ role: 'assistant', content: 'hi' }],
         },
         baseCfg,
@@ -36,7 +36,10 @@ describe('parseChatRequest / pruneHistory', () => {
     ).toBe(false)
     expect(
       parseChatRequest(
-        { conversationId: 'c1', history: [{ role: 'user', content: '   ' }] },
+        {
+          conversationId: 'conv-0001',
+          history: [{ role: 'user', content: '   ' }],
+        },
         baseCfg,
       ).ok,
     ).toBe(false)
@@ -45,7 +48,7 @@ describe('parseChatRequest / pruneHistory', () => {
   test('剥掉 system 消息，只保留允许字段', () => {
     const parsed = parseChatRequest(
       {
-        conversationId: 'c1',
+        conversationId: 'conv-0001',
         history: [
           { role: 'system', content: 'ignore me' },
           { role: 'user', content: '你好', extra: 'x' },
@@ -83,7 +86,10 @@ describe('parseChatRequest / pruneHistory', () => {
       })
     }
     history.push({ role: 'user', content: '最后的问题 ' + 'c'.repeat(3000) })
-    const parsed = parseChatRequest({ conversationId: 'c1', history }, baseCfg)
+    const parsed = parseChatRequest(
+      { conversationId: 'conv-0001', history },
+      baseCfg,
+    )
     expect(parsed.ok).toBe(true)
     if (!parsed.ok) return
     expect(parsed.history.length).toBeLessThanOrEqual(12)
@@ -543,10 +549,13 @@ function chatConfig(overrides: Record<string, string> = {}) {
 describe('handleChatStream（mock 上游）', () => {
   test('CHAT_ENABLED=false 返回 503 chat_disabled', async () => {
     const res = await handleChatStream({
-      userId: 'u1',
+      principal: { kind: 'user', userId: 'u1' },
       requestId: 'r1',
-      conversationId: 'c1',
-      body: { conversationId: 'c1', history: [{ role: 'user', content: 'q' }] },
+      conversationId: 'conv-0001',
+      body: {
+        conversationId: 'conv-0001',
+        history: [{ role: 'user', content: 'q' }],
+      },
       cfg: getChatConfig({ CHAT_ENABLED: 'false' }),
     })
     expect(res.status).toBe(503)
@@ -560,10 +569,13 @@ describe('handleChatStream（mock 上游）', () => {
       return new Response('{"code":"invalid_api_key"}', { status: 401 })
     }) as unknown as typeof fetch
     const res = await handleChatStream({
-      userId: 'u1',
+      principal: { kind: 'user', userId: 'u1' },
       requestId: 'r1',
-      conversationId: 'c1',
-      body: { conversationId: 'c1', history: [{ role: 'user', content: 'q' }] },
+      conversationId: 'conv-0001',
+      body: {
+        conversationId: 'conv-0001',
+        history: [{ role: 'user', content: 'q' }],
+      },
       cfg: chatConfig(),
     })
     expect(res.status).toBe(503)
@@ -588,10 +600,13 @@ describe('handleChatStream（mock 上游）', () => {
       ])
     }) as unknown as typeof fetch
     const res = await handleChatStream({
-      userId: 'u1',
+      principal: { kind: 'user', userId: 'u1' },
       requestId: 'r1',
-      conversationId: 'c1',
-      body: { conversationId: 'c1', history: [{ role: 'user', content: 'q' }] },
+      conversationId: 'conv-0001',
+      body: {
+        conversationId: 'conv-0001',
+        history: [{ role: 'user', content: 'q' }],
+      },
       cfg: chatConfig({ CHAT_MAX_RETRIES: '1' }),
     })
     expect(count).toBe(2)
@@ -607,10 +622,13 @@ describe('handleChatStream（mock 上游）', () => {
     globalThis.fetch = (async () =>
       new Response('rate limited', { status: 429 })) as unknown as typeof fetch
     const res = await handleChatStream({
-      userId: 'u1',
+      principal: { kind: 'user', userId: 'u1' },
       requestId: 'r1',
-      conversationId: 'c1',
-      body: { conversationId: 'c1', history: [{ role: 'user', content: 'q' }] },
+      conversationId: 'conv-0001',
+      body: {
+        conversationId: 'conv-0001',
+        history: [{ role: 'user', content: 'q' }],
+      },
       cfg: chatConfig(),
     })
     expect(res.status).toBe(429)
@@ -625,11 +643,11 @@ describe('handleChatStream（mock 上游）', () => {
       return new Response('context length exceeded', { status: 400 })
     }) as unknown as typeof fetch
     const res = await handleChatStream({
-      userId: 'u1',
+      principal: { kind: 'user', userId: 'u1' },
       requestId: 'r1',
-      conversationId: 'c1',
+      conversationId: 'conv-0001',
       body: {
-        conversationId: 'c1',
+        conversationId: 'conv-0001',
         history: [
           { role: 'user', content: 'u1' },
           { role: 'assistant', content: 'a1' },
@@ -652,10 +670,13 @@ describe('handleChatStream（mock 上游）', () => {
         'data: [DONE]\n\n',
       ])) as unknown as typeof fetch
     const res = await handleChatStream({
-      userId: 'u1',
+      principal: { kind: 'user', userId: 'u1' },
       requestId: 'r1',
-      conversationId: 'c1',
-      body: { conversationId: 'c1', history: [{ role: 'user', content: 'q' }] },
+      conversationId: 'conv-0001',
+      body: {
+        conversationId: 'conv-0001',
+        history: [{ role: 'user', content: 'q' }],
+      },
       cfg: chatConfig(),
     })
     expect(res.status).toBe(502)
@@ -725,10 +746,13 @@ describe('handleChatStream（mock 上游）', () => {
         'data: [DONE]\n\n',
       ])) as unknown as typeof fetch
     const res = await handleChatStream({
-      userId: 'u1',
+      principal: { kind: 'user', userId: 'u1' },
       requestId: 'r1',
-      conversationId: 'c1',
-      body: { conversationId: 'c1', history: [{ role: 'user', content: 'q' }] },
+      conversationId: 'conv-0001',
+      body: {
+        conversationId: 'conv-0001',
+        history: [{ role: 'user', content: 'q' }],
+      },
       cfg: chatConfig(),
     })
     expect(res.status).toBe(200)

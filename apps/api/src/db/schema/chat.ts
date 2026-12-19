@@ -1,0 +1,101 @@
+import { sql } from 'drizzle-orm'
+import {
+  check,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+  varchar,
+} from 'drizzle-orm/pg-core'
+import { users } from './auth'
+
+// galrc_chat_conversations — 登录用户的 chat 会话（见 docs/chat-history-spec.md §2.1）
+export const chatConversations = pgTable(
+  'galrc_chat_conversations',
+  {
+    id: varchar('id', { length: 64 }).primaryKey(),
+    userId: varchar('userId', { length: 255 })
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    title: varchar('title', { length: 120 }).notNull().default('新对话'),
+    createdAt: timestamp('createdAt', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updatedAt', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    userUpdatedIdx: index('idx_galrc_chat_conversations_user_updated').on(
+      table.userId,
+      table.updatedAt.desc(),
+      table.id.desc(),
+    ),
+  }),
+)
+
+// galrc_chat_messages — 登录用户会话内的消息（见 docs/chat-history-spec.md §2.2）
+export const chatMessages = pgTable(
+  'galrc_chat_messages',
+  {
+    id: varchar('id', { length: 64 }).primaryKey(),
+    conversationId: varchar('conversationId', { length: 64 })
+      .notNull()
+      .references(() => chatConversations.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    role: varchar('role', { length: 16 }).notNull(),
+    content: text('content').notNull().default(''),
+    model: varchar('model', { length: 64 }),
+    finishReason: varchar('finishReason', { length: 16 }),
+    usage: jsonb('usage'),
+    sources: jsonb('sources'),
+    toolCalls: jsonb('toolCalls'),
+    toolCallId: varchar('toolCallId', { length: 128 }),
+    createdAt: timestamp('createdAt', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    conversationSeqUniq: uniqueIndex(
+      'idx_galrc_chat_messages_conversation_seq',
+    ).on(table.conversationId, table.seq),
+    roleCheck: check(
+      'ck_galrc_chat_messages_role',
+      sql`${table.role} in ('user', 'assistant', 'tool')`,
+    ),
+    finishReasonCheck: check(
+      'ck_galrc_chat_messages_finish_reason',
+      sql`${table.finishReason} is null or ${table.finishReason} in ('stop', 'length', 'aborted')`,
+    ),
+  }),
+)
+
+// galrc_chat_guest_quota — 游客配额计数（不存任何消息内容，见 §2.3）
+export const chatGuestQuota = pgTable(
+  'galrc_chat_guest_quota',
+  {
+    browserId: varchar('browserId', { length: 64 }).notNull(),
+    ipHash: varchar('ipHash', { length: 64 }).notNull(),
+    used: integer('used').notNull().default(0),
+    firstUsedAt: timestamp('firstUsedAt', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    lastUsedAt: timestamp('lastUsedAt', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    pk: primaryKey({
+      name: 'pk_galrc_chat_guest_quota',
+      columns: [table.browserId, table.ipHash],
+    }),
+    ipIdx: index('idx_galrc_chat_guest_quota_ip').on(
+      table.ipHash,
+      table.lastUsedAt,
+    ),
+  }),
+)

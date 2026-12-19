@@ -1,10 +1,16 @@
 import { buildCoverUrl } from '../../libs/image-url'
 import {
   acquireLockKv,
+  acquireLockKvStrict,
   incrKv,
   isRedisEnabled,
   releaseLockKv,
 } from '../../libs/redis/kv'
+import {
+  checkGuestIpRateLimit,
+  GuestQuotaUnavailableError,
+  shortKey,
+} from './guest'
 
 /** 与 docs/chat-page-spec.md §4.1/§3.3 对齐的聊天事件与来源类型。 */
 export type ChatSourceItem = {
@@ -39,6 +45,7 @@ export type ChatEvent =
       nextHistory: Array<Record<string, unknown>>
       usage?: { promptTokens: number; completionTokens: number }
       elapsedMs: number
+      guestQuota?: { limit: number; used: number; remaining: number }
     }
   | {
       type: 'error'
@@ -68,6 +75,12 @@ export type ChatConfig = {
   rateLimitPerMin: number
   rateLimitPerDay: number
   sourceLimit: number
+  guestEnabled: boolean
+  guestQuotaLimit: number
+  guestIpDailyLimit: number
+  guestIpPerMin: number
+  guestHashSalt: string
+  maxConversationsPerUser: number
 }
 
 const numEnv = (value: string | undefined, fallback: number): number => {
@@ -99,8 +112,18 @@ export function getChatConfig(
     maxRetries: Math.max(0, numEnv(env.CHAT_MAX_RETRIES, 1)),
     retryBaseMs: Math.max(0, numEnv(env.CHAT_RETRY_BASE_MS, 1000)),
     rateLimitPerMin: Math.max(1, numEnv(env.CHAT_RATE_LIMIT_PER_MIN, 10)),
-    rateLimitPerDay: Math.max(1, numEnv(env.CHAT_RATE_LIMIT_PER_DAY, 100)),
+    // 0 = 不限；规格 §5.6 / §13 Q2 默认改为 0（登录用户不限次数）
+    rateLimitPerDay: Math.max(0, numEnv(env.CHAT_RATE_LIMIT_PER_DAY, 0)),
     sourceLimit: Math.max(1, numEnv(env.CHAT_SOURCE_LIMIT, 5)),
+    guestEnabled: env.CHAT_GUEST_ENABLED !== 'false',
+    guestQuotaLimit: Math.max(1, numEnv(env.CHAT_GUEST_QUOTA_LIMIT, 20)),
+    guestIpDailyLimit: Math.max(1, numEnv(env.CHAT_GUEST_IP_DAILY_LIMIT, 60)),
+    guestIpPerMin: Math.max(1, numEnv(env.CHAT_GUEST_IP_PER_MIN, 10)),
+    guestHashSalt: env.CHAT_GUEST_HASH_SALT || env.BETTER_AUTH_SECRET || '',
+    maxConversationsPerUser: Math.max(
+      1,
+      numEnv(env.CHAT_MAX_CONVERSATIONS_PER_USER, 200),
+    ),
   }
 }
 
@@ -225,6 +248,8 @@ function lastUserIndex(messages: ChatMessage[]): number {
   return -1
 }
 
+const CONVERSATION_ID_RE = /^[A-Za-z0-9_-]{8,64}$/
+
 function byteLength(value: unknown): number {
   return new TextEncoder().encode(JSON.stringify(value)).length
 }
@@ -342,8 +367,7 @@ export function parseChatRequest(
   const conversationId = body.conversationId
   if (
     typeof conversationId !== 'string' ||
-    conversationId.length < 1 ||
-    conversationId.length > 64
+    !CONVERSATION_ID_RE.test(conversationId)
   ) {
     return { ok: false, code: 'bad_request', message: '缺少有效的会话标识' }
   }
@@ -482,6 +506,7 @@ export function normalizeSourcesPayload(
 export class SourceCollector {
   private seen = new Set<string>()
   private total = 0
+  readonly collected: ChatSourceItem[] = []
   constructor(
     private readonly perEventLimit: number,
     private readonly totalLimit = 10,
@@ -502,6 +527,7 @@ export class SourceCollector {
       this.seen.add(item.id)
       this.total++
       out.push(item)
+      this.collected.push(item)
     }
     return { items: out, dropped }
   }
@@ -523,6 +549,8 @@ export type MapperOptions = {
   requestId: string
   startedAt: number
   now?: () => number
+  /** 游客路径不把上游工具参数原文写进日志（规格 §7.2）。 */
+  redactToolArguments?: boolean
 }
 
 /**
@@ -619,6 +647,22 @@ export class ChatStreamMapper {
 
   getAnswer(): string {
     return this.answer
+  }
+
+  getAppended(): Array<Record<string, unknown>> {
+    return this.appended
+  }
+
+  getSources(): ChatSourceItem[] {
+    return this.collector.collected
+  }
+
+  getUsage(): { promptTokens: number; completionTokens: number } | undefined {
+    return this.usage
+  }
+
+  getFinishReason(): 'stop' | 'length' {
+    return this.finishReason
   }
 
   isFinished(): boolean {
@@ -783,16 +827,21 @@ export class ChatStreamMapper {
   private warnUnresolvedTools() {
     for (const [index, slot] of this.toolCalls) {
       if (!slot.processed && slot.args) {
-        console.warn(
-          JSON.stringify({
-            tag: 'chat',
-            requestId: this.options.requestId,
-            warn: 'tool_call_unresolved',
-            index,
-            callId: slot.id,
-            arguments: slot.args.slice(0, 200),
-          }),
-        )
+        const payload: Record<string, unknown> = {
+          tag: 'chat',
+          requestId: this.options.requestId,
+          warn: 'tool_call_unresolved',
+          index,
+          callId: this.options.redactToolArguments
+            ? shortKey(slot.id)
+            : slot.id,
+        }
+        if (this.options.redactToolArguments) {
+          payload.argumentsLength = slot.args.length
+        } else {
+          payload.arguments = slot.args.slice(0, 200)
+        }
+        console.warn(JSON.stringify(payload))
       }
     }
   }
@@ -960,15 +1009,19 @@ export function chatErrorResponse(
   message: string,
   requestId: string,
   extraHeaders: Record<string, string> = {},
+  extraBody: Record<string, unknown> = {},
 ): Response {
-  return new Response(JSON.stringify({ code, message, requestId }), {
-    status,
-    headers: {
-      'content-type': 'application/json; charset=utf-8',
-      'cache-control': 'no-store',
-      ...extraHeaders,
+  return new Response(
+    JSON.stringify({ code, message, requestId, ...extraBody }),
+    {
+      status,
+      headers: {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-store',
+        ...extraHeaders,
+      },
     },
-  })
+  )
 }
 
 export function buildSseHeaders(): Record<string, string> {
@@ -993,6 +1046,7 @@ export async function checkRateLimit(
     const elapsedSec = Math.floor((now % 60_000) / 1000)
     return Math.max(1, 60 - elapsedSec)
   }
+  if (cfg.rateLimitPerDay <= 0) return null
   const day = new Date(now).toISOString().slice(0, 10)
   const dayKey = `chat:rl:day:${userId}:${day}`
   const dayCount = await incrKv(dayKey, 86_400)
@@ -1253,28 +1307,76 @@ export async function fetchUpstreamFirstLine(
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms))
 
+export type ChatPrincipal =
+  | { kind: 'user'; userId: string }
+  | {
+      kind: 'guest'
+      browserId: string
+      ipHash: string
+      guestKey: string
+      ipKey: string
+    }
+
+export type GuestQuotaPort = {
+  consume: (limit: number) => Promise<number | null>
+  refund: () => Promise<void>
+}
+
+export type PersistedAppendedMessage = {
+  role: string
+  content: string
+  tool_calls?: unknown
+  tool_call_id?: string | null
+}
+
+export type PersistTurnPayload = {
+  conversationId: string
+  requestId: string
+  userMessage: string
+  appended: PersistedAppendedMessage[]
+  assistant: {
+    content: string
+    model: string
+    finishReason: 'stop' | 'length' | 'aborted'
+    usage: { promptTokens: number; completionTokens: number } | null
+    sources: ChatSourceItem[] | null
+  } | null
+}
+
 export type StreamRequestContext = {
-  userId: string
+  principal: ChatPrincipal
   requestId: string
   conversationId: string
   body: unknown
   requestSignal?: AbortSignal
   cfg: ChatConfig
+  checkConversationOwnership?: () => Promise<boolean>
+  guestQuota?: GuestQuotaPort
+  persistTurn?: (payload: PersistTurnPayload) => Promise<void>
 }
 
 function encodeEvent(event: ChatEvent): Uint8Array {
   return new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)
 }
 
+function lastUserContent(history: ChatMessage[]): string {
+  for (let i = history.length - 1; i >= 0; i--) {
+    if (history[i].role === 'user') return history[i].content
+  }
+  return ''
+}
+
 /**
- * 核心入口：校验、限流、并发锁、上游首行探测（含重试与上下文减半），
+ * 核心入口：校验、限流、并发锁、游客配额扣减、上游首行探测（含重试与上下文减半），
  * 然后返回 SSE Response。所有错误在写 SSE 头前都返回统一 JSON。
  */
 export async function handleChatStream(
   ctx: StreamRequestContext,
 ): Promise<Response> {
-  const { cfg, userId, requestId, conversationId } = ctx
+  const { cfg, principal, requestId, conversationId } = ctx
   const startedAt = Date.now()
+  const isGuest = principal.kind === 'guest'
+  const userId = principal.kind === 'user' ? principal.userId : undefined
 
   if (!cfg.enabled || !cfg.host || !cfg.chatKey) {
     return chatErrorResponse(503, 'chat_disabled', 'AI 问答暂未开放', requestId)
@@ -1286,18 +1388,113 @@ export async function handleChatStream(
     return chatErrorResponse(status, parsed.code, parsed.message, requestId)
   }
 
-  const retryAfter = await checkRateLimit(userId, cfg)
-  if (retryAfter !== null) {
-    return chatErrorResponse(
-      429,
-      'user_rate_limited',
-      `问得太快了，请 ${retryAfter} 秒后再试`,
-      requestId,
-      { 'retry-after': String(retryAfter) },
-    )
+  // 4. 登录用户会话归属校验
+  if (principal.kind === 'user' && ctx.checkConversationOwnership) {
+    let owned = false
+    try {
+      owned = await ctx.checkConversationOwnership()
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          tag: 'chat',
+          requestId,
+          error: 'conversation_check_failed',
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      )
+      return chatErrorResponse(
+        500,
+        'internal_error',
+        '出了点问题，请稍后再试',
+        requestId,
+      )
+    }
+    if (!owned) {
+      return chatErrorResponse(
+        404,
+        'conversation_not_found',
+        '会话不存在',
+        requestId,
+      )
+    }
   }
 
-  const acquired = await acquireChatLock(userId, requestId)
+  // 5. 限流（登录用户现有维度；游客 IP 分钟/日）
+  if (principal.kind === 'user') {
+    const retryAfter = await checkRateLimit(principal.userId, cfg)
+    if (retryAfter !== null) {
+      return chatErrorResponse(
+        429,
+        'user_rate_limited',
+        `问得太快了，请 ${retryAfter} 秒后再试`,
+        requestId,
+        { 'retry-after': String(retryAfter) },
+      )
+    }
+  } else {
+    try {
+      const rate = await checkGuestIpRateLimit(principal.ipHash, cfg)
+      if (!rate.allowed) {
+        return chatErrorResponse(
+          429,
+          'guest_ip_rate_limited',
+          '今天提问次数较多，登录后可继续',
+          requestId,
+          { 'retry-after': String(rate.retryAfter) },
+        )
+      }
+    } catch (error) {
+      const unavailable = error instanceof GuestQuotaUnavailableError
+      console.error(
+        JSON.stringify({
+          tag: 'chat',
+          requestId,
+          guestKey: principal.guestKey,
+          ipKey: principal.ipKey,
+          error: unavailable
+            ? 'guest_quota_unavailable'
+            : 'guest_rate_limit_error',
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      )
+      return chatErrorResponse(
+        503,
+        'guest_quota_unavailable',
+        '游客提问暂时不可用，登录后可继续',
+        requestId,
+      )
+    }
+  }
+
+  // 6. 在途锁
+  let acquired: boolean
+  try {
+    acquired =
+      principal.kind === 'user'
+        ? await acquireChatLock(principal.userId, requestId)
+        : await acquireLockKvStrict(
+            `chat:inflight:guest:${principal.browserId}`,
+            requestId,
+            90_000,
+          )
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        tag: 'chat',
+        requestId,
+        guestKey: principal.kind === 'guest' ? principal.guestKey : undefined,
+        ipKey: principal.kind === 'guest' ? principal.ipKey : undefined,
+        error: 'guest_lock_unavailable',
+        message: error instanceof Error ? error.message : String(error),
+      }),
+    )
+    return chatErrorResponse(
+      503,
+      'guest_quota_unavailable',
+      '游客提问暂时不可用，登录后可继续',
+      requestId,
+    )
+  }
   if (!acquired) {
     return chatErrorResponse(409, 'busy', '上一个回答还在生成', requestId)
   }
@@ -1306,7 +1503,59 @@ export async function handleChatStream(
   const release = async () => {
     if (released) return
     released = true
-    await releaseChatLock(userId, requestId)
+    if (principal.kind === 'user') {
+      await releaseChatLock(principal.userId, requestId)
+    } else {
+      await releaseLockKv(
+        `chat:inflight:guest:${principal.browserId}`,
+        requestId,
+      )
+    }
+  }
+
+  // 7. 游客硬配额扣减（PostgreSQL 单条 upsert，原子）
+  let guestUsed: number | null = null
+  let guestConsumed = false
+  let guestRefunded = false
+  const refundGuestOnce = async () => {
+    if (!isGuest || !guestConsumed || guestRefunded) return
+    guestRefunded = true
+    await ctx.guestQuota?.refund()
+  }
+  if (principal.kind === 'guest') {
+    try {
+      guestUsed = await ctx.guestQuota!.consume(cfg.guestQuotaLimit)
+    } catch (error) {
+      await release()
+      console.error(
+        JSON.stringify({
+          tag: 'chat',
+          requestId,
+          guestKey: principal.guestKey,
+          ipKey: principal.ipKey,
+          error: 'guest_quota_unavailable',
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      )
+      return chatErrorResponse(
+        503,
+        'guest_quota_unavailable',
+        '游客提问暂时不可用，登录后可继续',
+        requestId,
+      )
+    }
+    if (guestUsed === null) {
+      await release()
+      return chatErrorResponse(
+        429,
+        'guest_limit_reached',
+        '游客提问次数已用完，登录或注册后可以继续',
+        requestId,
+        {},
+        { limit: cfg.guestQuotaLimit, used: cfg.guestQuotaLimit },
+      )
+    }
+    guestConsumed = true
   }
 
   let history = parsed.history
@@ -1322,6 +1571,7 @@ export async function handleChatStream(
       })
 
       if (result.kind === 'aborted') {
+        await refundGuestOnce()
         await release()
         return new Response(null, { status: 499 })
       }
@@ -1341,11 +1591,16 @@ export async function handleChatStream(
           await sleep(cfg.retryBaseMs * 2 ** (attempt - 1))
           continue
         }
+        await refundGuestOnce()
         await release()
         logChat({
           requestId,
           conversationId,
-          userId,
+          ...(userId
+            ? { userId }
+            : principal.kind === 'guest'
+              ? { guestKey: principal.guestKey, ipKey: principal.ipKey }
+              : {}),
           errorCode: err.code,
           elapsedMs: Date.now() - startedAt,
         })
@@ -1368,9 +1623,12 @@ export async function handleChatStream(
         upstream: result,
         startedAt,
         release,
+        guestUsed,
+        refundGuestOnce,
       })
     }
   } catch (error) {
+    await refundGuestOnce()
     await release()
     console.error(
       JSON.stringify({
@@ -1395,25 +1653,43 @@ function buildStreamResponse(input: {
   upstream: Extract<FetchUpstreamResult, { kind: 'response' }>
   startedAt: number
   release: () => Promise<void>
+  guestUsed: number | null
+  refundGuestOnce: () => Promise<void>
 }): Response {
-  const { ctx, history, upstream, startedAt, release } = input
-  const { cfg, requestId, conversationId, userId } = ctx
+  const {
+    ctx,
+    history,
+    upstream,
+    startedAt,
+    release,
+    guestUsed,
+    refundGuestOnce,
+  } = input
+  const { cfg, requestId, conversationId, principal } = ctx
+  const userId = principal.kind === 'user' ? principal.userId : undefined
+  const isGuest = principal.kind === 'guest'
   const mapper = new ChatStreamMapper({
     history,
     cfg,
     requestId,
     startedAt,
+    redactToolArguments: isGuest,
   })
 
   let firstEventMs: number | null = null
   let firstTokenMs: number | null = null
   let sourceCount = 0
   let finishReason = 'stop'
+  let doneReason: 'stop' | 'length' = 'stop'
   let promptTokens: number | undefined
   let completionTokens: number | undefined
   let errorCode: string | null = null
   let closed = false
   let finishLogged = false
+  let emittedAnyEvent = false
+  let doneEmitted = false
+  let clientAborted = false
+  let finalized = false
 
   const finishLog = () => {
     if (finishLogged) return
@@ -1421,7 +1697,15 @@ function buildStreamResponse(input: {
     logChat({
       requestId,
       conversationId,
-      userId,
+      ...(userId ? { userId } : {}),
+      ...(principal.kind === 'guest'
+        ? {
+            guestKey: principal.guestKey,
+            ipKey: principal.ipKey,
+            used: guestUsed,
+            limit: cfg.guestQuotaLimit,
+          }
+        : {}),
       firstEventMs,
       firstTokenMs,
       sourceCount,
@@ -1433,6 +1717,70 @@ function buildStreamResponse(input: {
     })
   }
 
+  const finalize = async () => {
+    if (finalized) return
+    finalized = true
+    // 游客：扣减后未写出任何 SSE 事件就结束 → 退回 1 次（规格 §4.4）
+    if (isGuest && !emittedAnyEvent) {
+      await refundGuestOnce()
+    }
+    // 登录用户：done / aborted 时落库；error 不落库（规格 §2.6）
+    if (userId && ctx.persistTurn && !errorCode) {
+      if (doneEmitted || clientAborted) {
+        const appended = mapper
+          .getAppended()
+          .map((item): PersistedAppendedMessage => {
+            const out: PersistedAppendedMessage = {
+              role: typeof item.role === 'string' ? item.role : '',
+              content: typeof item.content === 'string' ? item.content : '',
+            }
+            if (item.tool_calls !== undefined) out.tool_calls = item.tool_calls
+            if (item.tool_call_id !== undefined) {
+              out.tool_call_id = item.tool_call_id as string | null
+            }
+            return out
+          })
+        const answer = mapper.getAnswer()
+        const usage = mapper.getUsage()
+        const sources = mapper.getSources()
+        const finish: 'stop' | 'length' | 'aborted' = doneEmitted
+          ? doneReason
+          : 'aborted'
+        try {
+          await ctx.persistTurn({
+            conversationId,
+            requestId,
+            userMessage: lastUserContent(history),
+            appended,
+            assistant:
+              answer.trim() !== '' || sources.length > 0
+                ? {
+                    content: answer,
+                    model: cfg.model,
+                    finishReason: finish,
+                    usage: usage ?? null,
+                    sources: sources.length > 0 ? sources : null,
+                  }
+                : null,
+          })
+        } catch (error) {
+          console.error(
+            JSON.stringify({
+              tag: 'chat',
+              requestId,
+              conversationId,
+              userId,
+              error: 'persist_failed',
+              message: error instanceof Error ? error.message : String(error),
+            }),
+          )
+        }
+      }
+    }
+    await release()
+    finishLog()
+  }
+
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       let totalTimedOut = false
@@ -1442,6 +1790,7 @@ function buildStreamResponse(input: {
       }, cfg.totalTimeoutMs)
 
       const onAbort = () => {
+        clientAborted = true
         upstream.abort()
         void upstream.reader.cancel()
       }
@@ -1456,15 +1805,25 @@ function buildStreamResponse(input: {
           if (event.type === 'sources') sourceCount += event.items.length
           if (event.type === 'done') {
             finishReason = event.reason
+            doneReason = event.reason
+            doneEmitted = true
             if (event.usage) {
               promptTokens = event.usage.promptTokens
               completionTokens = event.usage.completionTokens
+            }
+            if (isGuest && guestUsed !== null) {
+              event.guestQuota = {
+                limit: cfg.guestQuotaLimit,
+                used: guestUsed,
+                remaining: Math.max(cfg.guestQuotaLimit - guestUsed, 0),
+              }
             }
           }
           if (event.type === 'error') errorCode = event.code
           if (closed) return
           try {
             controller.enqueue(encodeEvent(event))
+            emittedAnyEvent = true
           } catch {
             closed = true
           }
@@ -1496,6 +1855,10 @@ function buildStreamResponse(input: {
             const timeoutMs = Math.min(cfg.idleTimeoutMs, remainingTotal)
             line = await upstream.reader.readLine(timeoutMs)
           } catch (error) {
+            if (ctx.requestSignal?.aborted || clientAborted) {
+              clientAborted = true
+              break
+            }
             const isTimeout =
               totalTimedOut ||
               (error instanceof DOMException && error.name === 'TimeoutError')
@@ -1522,7 +1885,7 @@ function buildStreamResponse(input: {
           if (mapper.isFinished()) break
         }
       } catch (error) {
-        if (!closed) {
+        if (!closed && !ctx.requestSignal?.aborted) {
           emit([
             {
               type: 'error',
@@ -1545,6 +1908,8 @@ function buildStreamResponse(input: {
       } finally {
         clearTimeout(totalTimer)
         ctx.requestSignal?.removeEventListener('abort', onAbort)
+        if (ctx.requestSignal?.aborted) clientAborted = true
+        await finalize()
         closed = true
         try {
           controller.close()
@@ -1552,15 +1917,14 @@ function buildStreamResponse(input: {
           /* already closed */
         }
         await upstream.reader.cancel().catch(() => {})
-        await release()
-        finishLog()
       }
     },
     cancel() {
       closed = true
+      clientAborted = true
       upstream.abort()
       void upstream.reader.cancel()
-      void release().then(finishLog)
+      void finalize()
     },
   })
 
