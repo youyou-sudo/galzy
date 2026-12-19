@@ -13,7 +13,10 @@ import {
 	BreadcrumbPage,
 	BreadcrumbSeparator,
 } from "@web/components/shared/breadcrumb";
-import { GameCardGridSkeleton } from "@web/components/shared/route-skeletons";
+import {
+	GameCardGridSkeleton,
+	GameListPageSkeleton,
+} from "@web/components/shared/route-skeletons";
 import {
 	FilterChip,
 	type FilterOption,
@@ -202,6 +205,8 @@ export const route = defineRoute("/games/")
 			path: "/games",
 		}),
 	)
+	// 站内切页超过 200ms 才出骨架，出后至少停留 300ms；首屏文档请求不渲染它。
+	.pending(GameListPageSkeleton, { ms: 200, minMs: 300 })
 	.page(({ firstPage, query }) => (
 		<GamesRoute firstPage={firstPage} query={query} />
 	));

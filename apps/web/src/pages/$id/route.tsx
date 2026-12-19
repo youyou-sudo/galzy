@@ -7,6 +7,7 @@ import {
 	BreadcrumbList,
 	BreadcrumbSeparator,
 } from "@web/components/shared/breadcrumb";
+import { GameDetailPageSkeleton } from "@web/components/shared/route-skeletons";
 import {
 	canonicalGameId,
 	isGameRouteId,
@@ -53,6 +54,8 @@ export const route = defineRoute("/$id")
 		}
 		return { game, id: gameId };
 	})
+	// 站内进入详情页超过 200ms 才出骨架，出后至少停留 300ms；首屏文档请求不渲染它。
+	.pending(GameDetailPageSkeleton, { ms: 200, minMs: 300 })
 	.layout(({ children, game, id, path }) => (
 		<GameDetailShell game={game} id={id} path={path}>
 			{children}
