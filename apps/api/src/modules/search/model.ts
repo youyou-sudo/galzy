@@ -41,7 +41,8 @@ export namespace SearchModel {
 
   export const meilisearchEmbeddersUpdate = t.Object({
     url: t.String(),
-    embeddingApiKey: t.String(),
+    // 可选：用户不修改密钥时省略，Meilisearch 部分更新保留旧 apiKey
+    embeddingApiKey: t.Optional(t.String()),
     model: t.String(),
     documentTemplateMaxBytes: t.Number({ minimum: 1 }),
     // 可选：前端空模板时省略，回落 Meilisearch 默认模板

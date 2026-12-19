@@ -32,7 +32,8 @@ import type { EmbedderConfig, EmbeddersResponse } from "./types";
 /** 提交给服务端的最小配置（与 updateEmbedders 的 validator 对齐） */
 type EmbedderPayload = {
 	url: string;
-	embeddingApiKey: string;
+	/** 未传表示保留服务端已保存的旧密钥 */
+	embeddingApiKey?: string;
 	model: string;
 	documentTemplateMaxBytes: number;
 	documentTemplate: string;
@@ -41,6 +42,11 @@ type EmbedderPayload = {
 /** 与后端 normalizeEmbeddingApiKey 对等：去掉用户粘贴的 Bearer 前缀 */
 function normalizeApiKey(value: string): string {
 	return value.replace(/^\s*Bearer\s+/i, "").trim();
+}
+
+/** Meilisearch 读取时返回的掩码密钥以 ... 结尾，绝不能当真实密钥提交 */
+function isMaskedApiKey(value: string): boolean {
+	return value.endsWith("...");
 }
 
 /** 从 API 响应中提取第一个 embedder 配置（后端已归一化为扁平形状） */
@@ -73,7 +79,9 @@ function optimisticEmbedders(
 		...existing,
 		source: "rest",
 		url: payload.url,
-		apiKey: payload.embeddingApiKey,
+		// 密钥永不回显；保留既有 hasApiKey，填了新 key 则标记为已配置
+		apiKey: "",
+		hasApiKey: Boolean(payload.embeddingApiKey) || Boolean(existing.hasApiKey),
 		model: payload.model,
 		documentTemplateMaxBytes: payload.documentTemplateMaxBytes,
 		documentTemplate: payload.documentTemplate,
@@ -95,11 +103,16 @@ export function EmbeddersTab() {
 	const [template, setTemplate] = useState("");
 
 	const serverConfig = useMemo(() => parseEmbedder(data), [data]);
+	// 服务端是否已保存过密钥：新后端用 hasApiKey；兜底兼容旧响应里非空的 apiKey（含掩码）
+	const hasSavedApiKey = Boolean(
+		serverConfig?.hasApiKey || serverConfig?.apiKey,
+	);
 	// 无配置时以空表单为基线：任一字段有值即脏，否则按钮永久置灰。
+	// 密钥永不回填（服务端只返回掩码，不能当真实密钥再提交）。
 	const baseline = useMemo(
 		() => ({
 			url: serverConfig?.url ?? "",
-			apiKey: serverConfig?.apiKey ?? "",
+			apiKey: "",
 			model: serverConfig?.model ?? "",
 			maxBytes: serverConfig?.documentTemplateMaxBytes,
 			template: serverConfig?.documentTemplate ?? "",
@@ -168,9 +181,13 @@ export function EmbeddersTab() {
 			toast.error("文档模板最大字节数必须是不小于 1 的整数");
 			return;
 		}
+		const cleanApiKey = normalizeApiKey(apiKey);
+		// 留空（或误填 mask）时不提交 apiKey，保留 Meilisearch 里已保存的旧密钥
+		const embeddingApiKey =
+			cleanApiKey && !isMaskedApiKey(cleanApiKey) ? cleanApiKey : undefined;
 		saveMutation.mutate({
 			url,
-			embeddingApiKey: normalizeApiKey(apiKey),
+			...(embeddingApiKey ? { embeddingApiKey } : {}),
 			model,
 			// 留空回退 Meilisearch 默认 400；0 会被 BFF validator 与 Meilisearch 拒绝
 			documentTemplateMaxBytes: maxBytes ?? 400,
@@ -266,8 +283,15 @@ export function EmbeddersTab() {
 								type="password"
 								value={apiKey}
 								onChange={(event) => setApiKey(event.target.value)}
-								placeholder="sk-..."
+								placeholder={
+									hasSavedApiKey ? "已保存（留空保持不变）" : "sk-..."
+								}
 							/>
+							<FieldDescription>
+								{hasSavedApiKey
+									? "已保存的 API Key 不会回显；留空保存将沿用旧密钥，需要更换时请重新填写。"
+									: "Meilisearch 会以 Authorization: Bearer 发送此密钥。"}
+							</FieldDescription>
 						</FieldContent>
 					</Field>
 

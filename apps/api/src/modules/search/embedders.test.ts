@@ -47,9 +47,12 @@ describe('buildRestEmbedders', () => {
     expect(embedders?.default).not.toHaveProperty('headers')
   })
 
-  test('apiKey 为空时省略该字段', () => {
-    const embedders = buildRestEmbedders({ ...input, embeddingApiKey: '  ' })
-    expect(embedders?.default).not.toHaveProperty('apiKey')
+  test('apiKey 为空/未传时省略该字段（部分更新保留旧密钥）', () => {
+    const { embeddingApiKey: _omit, ...withoutKey } = input
+    expect(
+      buildRestEmbedders({ ...input, embeddingApiKey: '  ' })?.default,
+    ).not.toHaveProperty('apiKey')
+    expect(buildRestEmbedders(withoutKey)?.default).not.toHaveProperty('apiKey')
   })
 
   test('文档模板为空/未传时省略该字段回落 Meilisearch 默认值', () => {
@@ -68,7 +71,7 @@ describe('buildRestEmbedders', () => {
 })
 
 describe('normalizeEmbedders', () => {
-  test('REST 形状（apiKey/request.model）归一化为前端扁平形状', () => {
+  test('REST 形状（apiKey/request.model）归一化为前端扁平形状，密钥不回显', () => {
     const raw = {
       default: {
         source: 'rest',
@@ -84,7 +87,8 @@ describe('normalizeEmbedders', () => {
       default: {
         source: 'rest',
         url: input.url,
-        apiKey: input.embeddingApiKey,
+        apiKey: '',
+        hasApiKey: true,
         model: input.model,
         documentTemplateMaxBytes: input.documentTemplateMaxBytes,
         documentTemplate: input.documentTemplate,
@@ -92,7 +96,21 @@ describe('normalizeEmbedders', () => {
     })
   })
 
-  test('兼容历史 headers.Authorization 写入（含 Bearer 前缀与裸 key）', () => {
+  test('Meilisearch 掩码 apiKey 不会被当作真实密钥返回（只标记 hasApiKey）', () => {
+    const masked = normalizeEmbedders({
+      default: {
+        source: 'rest',
+        url: input.url,
+        apiKey: 'sk-xxxxxxxx...',
+        request: { model: input.model },
+      },
+    })
+    expect(masked.default?.apiKey).toBe('')
+    expect(masked.default?.apiKey).not.toContain('...')
+    expect(masked.default?.hasApiKey).toBe(true)
+  })
+
+  test('兼容历史 headers.Authorization 写入（含 Bearer 前缀与裸 key），同样不回显', () => {
     const bare = normalizeEmbedders({
       default: {
         source: 'rest',
@@ -101,7 +119,8 @@ describe('normalizeEmbedders', () => {
         request: { model: input.model },
       },
     })
-    expect(bare.default?.apiKey).toBe(input.embeddingApiKey)
+    expect(bare.default?.apiKey).toBe('')
+    expect(bare.default?.hasApiKey).toBe(true)
     expect(bare.default?.model).toBe(input.model)
     expect(bare.default?.documentTemplate).toBe('')
 
@@ -113,10 +132,20 @@ describe('normalizeEmbedders', () => {
         request: { model: input.model },
       },
     })
-    expect(bearer.default?.apiKey).toBe('sk-legacy')
+    expect(bearer.default?.apiKey).toBe('')
+    expect(bearer.default?.hasApiKey).toBe(true)
+
+    const none = normalizeEmbedders({
+      default: {
+        source: 'rest',
+        url: input.url,
+        request: { model: input.model },
+      },
+    })
+    expect(none.default?.hasApiKey).toBe(false)
   })
 
-  test('写入形状经归一化后可完整回填五项表单字段', () => {
+  test('写入形状经归一化可回填 url/model/模板/maxBytes 并标记密钥已配置', () => {
     const written = buildRestEmbedders({
       url: input.url,
       embeddingApiKey: input.embeddingApiKey,
@@ -128,7 +157,8 @@ describe('normalizeEmbedders', () => {
       default: {
         source: 'rest',
         url: input.url,
-        apiKey: input.embeddingApiKey,
+        apiKey: '',
+        hasApiKey: true,
         model: input.model,
         documentTemplateMaxBytes: input.documentTemplateMaxBytes,
         documentTemplate: input.documentTemplate,

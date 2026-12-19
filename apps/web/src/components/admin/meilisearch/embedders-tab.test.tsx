@@ -88,7 +88,8 @@ describe("EmbeddersTab 脏检查", () => {
 			default: {
 				source: "rest",
 				url: "https://api.example.com/v1/embeddings",
-				apiKey: "sk-seeded",
+				apiKey: "",
+				hasApiKey: true,
 				model: "bge-large-zh-v1.5",
 				documentTemplateMaxBytes: 1024,
 				documentTemplate: "{{doc.title}}",
@@ -98,7 +99,10 @@ describe("EmbeddersTab 脏检查", () => {
 		const urlInput = screen.getByDisplayValue(
 			"https://api.example.com/v1/embeddings",
 		);
-		expect(screen.getByDisplayValue("sk-seeded")).toBeTruthy();
+		// 密钥不回显：输入框为空，placeholder/说明提示已保存
+		const keyInput = screen.getByPlaceholderText("已保存（留空保持不变）");
+		expect(keyInput).toHaveProperty("value", "");
+		expect(screen.getByText(/留空保存将沿用旧密钥/)).toBeTruthy();
 		expect(screen.getByDisplayValue("bge-large-zh-v1.5")).toBeTruthy();
 		expect(screen.getByDisplayValue("1024")).toBeTruthy();
 		expect(screen.getByDisplayValue("{{doc.title}}")).toBeTruthy();
@@ -148,6 +152,58 @@ describe("EmbeddersTab 脏检查", () => {
 		await waitFor(() => expect(toastErrorMock).toHaveBeenCalled());
 		expect(toastErrorMock.mock.calls.flat().join(" ")).toContain("不小于 1");
 		expect(updateEmbeddersMock).not.toHaveBeenCalled();
+	});
+
+	it("刷新后只改 maxBytes 再保存不提交 apiKey（保留旧密钥）", async () => {
+		renderTab({
+			default: {
+				source: "rest",
+				url: "https://api.example.com/v1/embeddings",
+				apiKey: "",
+				hasApiKey: true,
+				model: "BAAI/bge-m3",
+				documentTemplateMaxBytes: 1024,
+				documentTemplate: "{{doc.title}}",
+			},
+		});
+		await screen.findByRole("button", { name: /保存配置/ });
+		fireEvent.change(screen.getByDisplayValue("1024"), {
+			target: { value: "2048" },
+		});
+		fireEvent.click(saveButton());
+		await waitFor(() => expect(updateEmbeddersMock).toHaveBeenCalledTimes(1));
+		const payload = (updateEmbeddersMock.mock.calls as unknown[][])[0]?.[0] as {
+			data: Record<string, unknown>;
+		};
+		expect(payload.data.documentTemplateMaxBytes).toBe(2048);
+		expect(payload.data).not.toHaveProperty("embeddingApiKey");
+		await waitFor(() => expect(toastSuccessMock).toHaveBeenCalled());
+	});
+
+	it("服务端返回掩码 apiKey 时也不会把掩码当密钥提交", async () => {
+		renderTab({
+			default: {
+				source: "rest",
+				url: "https://api.example.com/v1/embeddings",
+				apiKey: "sk-xxxxxxxx...",
+				hasApiKey: true,
+				model: "BAAI/bge-m3",
+				documentTemplateMaxBytes: 1024,
+				documentTemplate: "{{doc.title}}",
+			},
+		});
+		await screen.findByRole("button", { name: /保存配置/ });
+		// 掩码值绝不能进入输入框
+		expect(screen.queryByDisplayValue("sk-xxxxxxxx...")).toBeNull();
+		fireEvent.change(screen.getByDisplayValue("1024"), {
+			target: { value: "2048" },
+		});
+		fireEvent.click(saveButton());
+		await waitFor(() => expect(updateEmbeddersMock).toHaveBeenCalledTimes(1));
+		const payload = (updateEmbeddersMock.mock.calls as unknown[][])[0]?.[0] as {
+			data: Record<string, unknown>;
+		};
+		expect(payload.data).not.toHaveProperty("embeddingApiKey");
 	});
 
 	it("保存成功时发送归一化后的扁平 apiKey 并提示成功", async () => {

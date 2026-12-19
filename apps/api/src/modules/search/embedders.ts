@@ -8,7 +8,8 @@ export const EMBEDDERS_TASK_TIMEOUT_MS = 20_000
 
 export type RestEmbedderInput = {
   url: string
-  embeddingApiKey: string
+  /** 未传/空时省略 apiKey 字段，Meilisearch 保留该 embedder 已保存的旧密钥 */
+  embeddingApiKey?: string
   model: string
   documentTemplateMaxBytes: number
   /** 空/未传时省略该字段，回落 Meilisearch 默认文档模板 */
@@ -19,7 +20,12 @@ export type RestEmbedderInput = {
 export type NormalizedEmbedderConfig = {
   source: string
   url: string
+  /**
+   * 密钥永不回显（Meilisearch 只返回掩码，且原始密钥不可取回），固定为空串；
+   * 是否已配置由 `hasApiKey` 表达，前端留空保存时省略该字段以保留旧密钥。
+   */
   apiKey: string
+  hasApiKey: boolean
   model: string
   documentTemplateMaxBytes?: number
   documentTemplate: string
@@ -74,8 +80,13 @@ export function buildRestEmbedders(
 
 /**
  * 把 Meilisearch `getEmbedders()` 返回的 REST 形状归一化为前端表单使用的
- * 扁平形状：`apiKey`（也兼容历史上写入的 `headers.Authorization`）与
- * `request.model` → `model`。
+ * 扁平形状：`request.model` → `model`，并提供 `hasApiKey` 标记（兼容历史上
+ * 写入的 `headers.Authorization`）。
+ *
+ * 注意：Meilisearch 读取时会把 `apiKey` 掩码（如 `sk-xxxx...`），该掩码不能
+ * 再写回作为真实密钥。因此这里绝不把任何密钥值返回给前端：`apiKey` 恒为空串，
+ * 只返回 `hasApiKey`；用户不改密钥时前端省略 `embeddingApiKey`，Meilisearch
+ * 的 embedder 部分更新会保留旧密钥。
  */
 export function normalizeEmbedders(raw: unknown): NormalizedEmbedders {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
@@ -97,6 +108,7 @@ export function normalizeEmbedders(raw: unknown): NormalizedEmbedders {
       typeof config.apiKey === 'string' && config.apiKey
         ? config.apiKey
         : headerAuth
+    const hasApiKey = Boolean(normalizeEmbeddingApiKey(rawApiKey))
     const request =
       config.request && typeof config.request === 'object'
         ? (config.request as Record<string, unknown>)
@@ -104,7 +116,8 @@ export function normalizeEmbedders(raw: unknown): NormalizedEmbedders {
     const normalized: NormalizedEmbedderConfig = {
       source: typeof config.source === 'string' ? config.source : 'rest',
       url: typeof config.url === 'string' ? config.url : '',
-      apiKey: normalizeEmbeddingApiKey(rawApiKey),
+      apiKey: '',
+      hasApiKey,
       model: typeof request?.model === 'string' ? request.model : '',
       documentTemplate:
         typeof config.documentTemplate === 'string'

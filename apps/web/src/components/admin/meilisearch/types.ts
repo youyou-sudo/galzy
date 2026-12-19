@@ -21,7 +21,10 @@ export interface MeiliStats {
 export interface EmbedderConfig {
 	source: string;
 	url: string;
+	/** 后端不回显密钥，恒为空串 */
 	apiKey: string;
+	/** 是否已保存过密钥（留空保存将沿用旧密钥） */
+	hasApiKey: boolean;
 	model: string;
 	documentTemplateMaxBytes?: number;
 	documentTemplate: string;
