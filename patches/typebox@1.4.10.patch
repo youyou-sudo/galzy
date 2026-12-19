@@ -1,5 +1,5 @@
 diff --git a/build/system/system.mjs b/build/system/system.mjs
-index 4319007bc623ecbb5c8628dc92cc34645d6232dc..12558ac14ffc0ba393fb3054805c3a0a679b0fb5 100644
+index 4319007bc623ecbb5c8628dc92cc34645d6232dc..28996aa93f28ce60ffe415e10831905215a36144 100644
 --- a/build/system/system.mjs
 +++ b/build/system/system.mjs
 @@ -1,4 +1,4 @@
@@ -8,3 +8,4 @@ index 4319007bc623ecbb5c8628dc92cc34645d6232dc..12558ac14ffc0ba393fb3054805c3a0a
  export * from './environment/index.mjs';
  export * from './hashing/index.mjs';
  export * from './locale/index.mjs';
+\ No newline at end of file

@@ -11,6 +11,7 @@ import { buildGameSearchHitsByDisplayIds } from '@api/modules/cron/service'
 import type { SQL } from 'drizzle-orm'
 import { status } from 'elysia'
 import { t } from 'try'
+import { buildRestEmbedders } from './embedders'
 import type { SearchModel } from './model'
 
 // Backfill imageUrl: vndb 文档按 image id 构建 CDN 地址；kungal 文档 id 为空、
@@ -434,34 +435,12 @@ export const Search = {
     }
     return data
   },
-  async meilisearchEmbeddersUpdate({
-    url,
-    embeddingApiKey,
-    model,
-    documentTemplateMaxBytes,
-    documentTemplate,
-  }: SearchModel.meilisearchEmbeddersUpdate) {
+  async meilisearchEmbeddersUpdate(
+    input: SearchModel.meilisearchEmbeddersUpdate,
+  ) {
     const indexdata = await MeiliClient.index(
       process.env.MEILISEARCH_INDEXNAME || 'galzy_games',
-    ).updateEmbedders({
-      body: {
-        source: 'rest',
-        url: url,
-        headers: { Authorization: embeddingApiKey },
-        request: { model: model, input: ['{{text}}', '{{..}}'] },
-        documentTemplateMaxBytes: documentTemplateMaxBytes,
-        response: {
-          data: [
-            {
-              embedding: '{{embedding}}',
-            },
-            '{{..}}',
-          ],
-        },
-
-        documentTemplate: documentTemplate,
-      },
-    })
+    ).updateEmbedders(buildRestEmbedders(input))
     return indexdata
   },
   async meilisearchEmbeddersGet() {

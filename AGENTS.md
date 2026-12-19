@@ -214,8 +214,9 @@ export const route = defineRoute("/tags/[tagId]")
 - 组件从 `@web/lib/nav` 导入导航 API：`Link` / `useNavigate` / `useRouter` / `getRouteApi` / `redirect` 直接复用 `@teyik0/furin` 的公开接口，`usePathname` / `useLocation` / `useSearch` 是本地薄封装。
   - `router.preloadRoute` → `router.prefetch`，`router.invalidate` → `router.refresh`（furin 命名）。
   - `<Link>` 不支持 `viewTransition` 属性；需要退出过渡时只在 `navigate()` 上传 `viewTransition: false`。
-  - `useSearch()` 只读地址栏：furin 0.8.0-alpha 的 `useSearch(pattern)` 在切页首帧会用上一帧 SearchStore 快照断言并抛错（把整页打成 500），绕行原因见 `docs/admin-view-site-500.md`，升级 furin 后复评。
-- `pendingComponent` 无对应机制；`isNavigating` 可做顶栏加载指示。
+  - `useSearch()` 只读地址栏：furin 0.9.0-alpha.17 的 `useSearch(from)` 仍在渲染期用 SearchStore 快照断言，而 store 仍在 `useLayoutEffect` 里提交，切页首帧会抛 `useSearch does not match the current route`（把整页打成 500），因此保留地址栏只读封装；上游修掉提交时机后复评（见 `apps/web/src/lib/nav.tsx` 注释）。
+- `pendingComponent` 无直接同名入口；furin 已提供路由级 `.pending(component, options)`（`loading.tsx` 也映射到 `.pending()`），本仓库暂未使用，仍以 `isNavigating` 做顶栏加载指示。
+  - furin 0.9.0-alpha.17 起预加载清单只含 JS chunk、路由级 CSS 走 `#__FURIN_STYLES__` 单独管理，`server.ts` 里旧的 `dropStylesheetPreloads()` 绕行已删除；`lib/cdn-cache.ts` 只改写文档响应（带扩展名的 `/_client/*`、`/public/*` 原样保留 furin 的 `immutable` 头），源站未启用 ISR/pageCache，alpha.16 对 ISR `Cache-Control` / `CDN-Cache-Control` 的调整不冲突。
 - **loader 只服务首屏**：furin 的站内切页会重跑整条 loader 链（root → `_route` → 页面），loader 里做 `web → API → DB` 取数会直接变成切页等待。需要首屏 SSR 数据时用 `@web/lib/spa-request` 的 `documentOnly(request, load)` 包住取数：文档请求正常返回，`?_furin=data` 切页请求返回 `null`，页面内 `useQuery` 自己取（`gcTime` 5 分钟，切回命中缓存）。后台示例见 `docs/admin-spa-refactor.md`。
 - 页内状态（Tab / 筛选 / 分页）用 `@web/lib/admin/use-shallow-search` 的 `useShallowSearch` 改地址栏（`history.replaceState`），**不要**用 `useNavigate`——那会触发一次页面取数与重挂载。
 - **客户端预取策略**：卡片/列表默认走**意图预取**（`hooks/use-viewport-preload.ts` 的 `PREFETCH_MODE = "intent"`：hover 停留 60ms / focus / pointerdown 才发 `?_furin=data`），不要在挂载或滚入视口时成片预取——实测首页一次会打出 16 条预取，占满同源连接后把图片/会话/点击导航全排在后面。`useIdlePreload` 只用于极少量入口：等 `load` 后空闲调度、整页预算 6 条、开发模式（`bun --hot` 按需编译路由）自动关闭。排查数据与取舍见 `docs/client-navigation-perf.md`。
