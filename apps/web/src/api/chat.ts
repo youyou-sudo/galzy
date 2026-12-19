@@ -3,7 +3,74 @@ import { Elysia } from "elysia";
 
 export type ChatRelayOptions = {
 	apiBase?: string;
+	/** SSE 注释心跳间隔（毫秒）；默认 15s，测试可传小值 */
+	heartbeatMs?: number;
 };
+
+const DEFAULT_HEARTBEAT_MS = 15_000;
+
+function heartbeatInterval(options: ChatRelayOptions): number {
+	if (typeof options.heartbeatMs === "number" && options.heartbeatMs > 0) {
+		return options.heartbeatMs;
+	}
+	const raw = Number(process.env.CHAT_SSE_HEARTBEAT_MS);
+	if (Number.isFinite(raw) && raw >= 1000) return raw;
+	return DEFAULT_HEARTBEAT_MS;
+}
+
+/**
+ * 给 SSE 响应体加周期心跳注释行（`: keep-alive\n\n`）。
+ * 浏览器/客户端按 SSE 规范忽略注释行；它保证长推理间隙里 web→浏览器
+ * 这条连接持续有字节，不会被 Bun idleTimeout / 反代空闲超时切断。
+ */
+function withSseHeartbeat(
+	body: ReadableStream<Uint8Array>,
+	intervalMs: number,
+): ReadableStream<Uint8Array> {
+	const reader = body.getReader();
+	const encoder = new TextEncoder();
+	let pendingRead: Promise<ReadableStreamReadResult<Uint8Array>> | null = null;
+	return new ReadableStream<Uint8Array>({
+		async pull(controller) {
+			if (!pendingRead) pendingRead = reader.read();
+			const readPromise = pendingRead;
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			const timeout = new Promise<"heartbeat">((resolve) => {
+				timer = setTimeout(() => resolve("heartbeat"), intervalMs);
+			});
+			try {
+				const result = await Promise.race([
+					readPromise.then((r) => ({ kind: "read" as const, r })),
+					timeout.then(() => ({ kind: "heartbeat" as const })),
+				]);
+				if (timer) clearTimeout(timer);
+				if (result.kind === "heartbeat") {
+					controller.enqueue(encoder.encode(": keep-alive\n\n"));
+					return;
+				}
+				pendingRead = null;
+				if (result.r.done) {
+					controller.close();
+					return;
+				}
+				controller.enqueue(result.r.value);
+			} catch {
+				if (timer) clearTimeout(timer);
+				pendingRead = null;
+				try {
+					controller.close();
+				} catch {
+					/* already closed */
+				}
+				reader.cancel().catch(() => {});
+			}
+		},
+		cancel() {
+			pendingRead = null;
+			reader.cancel().catch(() => {});
+		},
+	});
+}
 
 /**
  * `POST /api/chat/stream` → API `POST /chat/stream` 的 SSE 中继。
@@ -66,7 +133,16 @@ export async function relayChatStream(
 		outHeaders.set("x-accel-buffering", "no");
 	}
 
-	return new Response(guardAbortStream(upstream.body), {
+	const guarded = guardAbortStream(upstream.body);
+	const responseBody = outHeaders
+		.get("content-type")
+		?.includes("text/event-stream")
+		? guarded
+			? withSseHeartbeat(guarded, heartbeatInterval(options))
+			: null
+		: guarded;
+
+	return new Response(responseBody, {
 		status: upstream.status,
 		statusText: upstream.statusText,
 		headers: outHeaders,

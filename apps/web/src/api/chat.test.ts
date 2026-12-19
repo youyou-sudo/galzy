@@ -83,6 +83,37 @@ describe("relayChatStream", () => {
 		expect(await res.json()).toMatchObject({ code: "upstream_unavailable" });
 	});
 
+	it("SSE 长推理间隙每 heartbeatMs 发送注释心跳，且不破坏后续事件", async () => {
+		let upstreamController!: ReadableStreamDefaultController<Uint8Array>;
+		const upstreamBody = new ReadableStream<Uint8Array>({
+			start(controller) {
+				upstreamController = controller;
+			},
+		});
+		globalThis.fetch = vi.fn(async () =>
+			new Response(upstreamBody, {
+				status: 200,
+				headers: { "content-type": "text/event-stream; charset=utf-8" },
+			}),
+		) as unknown as typeof fetch;
+
+		const res = await relayChatStream(request(), {
+			apiBase: "http://api.test",
+			heartbeatMs: 20,
+		});
+		const reader = res.body!.getReader();
+		const decoder = new TextDecoder();
+		const first = await reader.read();
+		expect(decoder.decode(first.value)).toBe(": keep-alive\n\n");
+
+		upstreamController.enqueue(
+			new TextEncoder().encode('data: {"type":"delta","text":"hi"}\n\n'),
+		);
+		const second = await reader.read();
+		expect(decoder.decode(second.value)).toContain('"text":"hi"');
+		await reader.cancel();
+	});
+
 	it("挂载在 /api/chat/stream 路由上", async () => {
 		globalThis.fetch = vi.fn(async () =>
 			new Response('data: [DONE]\n\n', {
