@@ -136,6 +136,61 @@ describe("scrollElementToTop 缓慢滚动", () => {
 		expect(scrolledTops().at(-1)).toBe(1816);
 	});
 
+	it("动画结束后目标被上方内容推移：跟随窗口内把滚动带回原位", () => {
+		const el = mountAnchor(600);
+		scrollElementToTop(el, { followMs: 6_000 });
+		nextFrame(0);
+		nextFrame(720);
+		// 最后一帧精确落位 600，动画结束 != 全部结束：跟随窗口开始
+		expect(scrolledTops().at(-1)).toBe(600);
+		expect(frames).toHaveLength(1);
+
+		// 跟随登记基准的那一帧：在窗口内、无位移、不重写滚动
+		const before = scrolledTops().length;
+		nextFrame(736);
+		expect(scrolledTops()).toHaveLength(before);
+
+		// 图片晚到把上方内容撑开 260px：锚点的文档坐标变了，跟随纠正
+		el.getBoundingClientRect = () => ({ top: 860 }) as unknown as DOMRect;
+		nextFrame(752);
+		expect(scrolledTops().at(-1)).toBe(860);
+
+		// 不再位移：基准已更新，不反复重写同一落点
+		const settled = scrolledTops().length;
+		nextFrame(768);
+		expect(scrolledTops()).toHaveLength(settled);
+	});
+
+	it("跟随期间用户滚轮：立刻停止跟随，不再纠正", () => {
+		const el = mountAnchor(600);
+		scrollElementToTop(el, { followMs: 6_000 });
+		nextFrame(0);
+		nextFrame(720);
+		nextFrame(736);
+		const written = scrolledTops().length;
+
+		window.dispatchEvent(new WheelEvent("wheel"));
+		el.getBoundingClientRect = () => ({ top: 860 }) as unknown as DOMRect;
+		nextFrame(752);
+		expect(scrolledTops()).toHaveLength(written);
+		expect(frames).toHaveLength(0);
+	});
+
+	it("跟随窗口到点退出：窗口后位移不再纠正", () => {
+		const el = mountAnchor(600);
+		scrollElementToTop(el, { followMs: 1_000 });
+		nextFrame(0);
+		nextFrame(720);
+		nextFrame(736);
+		// 超过 followStart(720) + 1000：窗口结束
+		nextFrame(1_800);
+		const written = scrolledTops().length;
+		el.getBoundingClientRect = () => ({ top: 900 }) as unknown as DOMRect;
+		nextFrame(1_816);
+		expect(scrolledTops()).toHaveLength(written);
+		expect(frames).toHaveLength(0);
+	});
+
 	it("元素已从文档移除：动画自行停止", () => {
 		const el = mountAnchor(600);
 		scrollElementToTop(el);

@@ -22,6 +22,7 @@ import {
 // 「下载」按钮的组件会用到导航与缓慢滚动：这里只关心高亮框本身，给最小替身
 vi.mock("@web/lib/nav", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("@web/lib/anchor-scroll", () => ({
+	ANCHOR_FOLLOW_MS: 6_000,
 	scrollElementToTop: () => () => {},
 	scrollElementToCenter: () => () => {},
 }));
@@ -189,6 +190,57 @@ describe("SpotlightFrame", () => {
 			el,
 			document.documentElement,
 		]);
+	});
+
+	it("上方内容推移（尺寸不变）：显示期间逐帧跟上位移", () => {
+		let rafCbs: FrameRequestCallback[] = [];
+		const rafSpy = vi
+			.spyOn(window, "requestAnimationFrame")
+			.mockImplementation((cb) => {
+				rafCbs.push(cb);
+				return rafCbs.length;
+			});
+		const cancelSpy = vi
+			.spyOn(window, "cancelAnimationFrame")
+			.mockImplementation(() => {});
+		const tick = (now: number) => {
+			const cbs = rafCbs;
+			rafCbs = [];
+			for (const cb of cbs) cb(now);
+		};
+
+		const el = mountTarget();
+		stubRect(el, { top: 100, left: 0, width: 100, height: 50 });
+		const view = render(
+			<SpotlightFrame
+				target={el}
+				shown
+				attributes={{ "data-spotlight": "" }}
+			/>, );
+		expect(frame()?.style.top).toBe("94px");
+
+		// 上方图片到达：目标被推开 240px，自身尺寸不变（ResizeObserver 不触发）
+		stubRect(el, { top: 340, left: 0, width: 100, height: 50 });
+		act(() => {
+			tick(16);
+		});
+		expect(frame()?.style.top).toBe("334px");
+		expect(frame()?.style.height).toBe("62px");
+
+		// 隐藏后逐帧循环停掉：不残留 rAF
+		view.rerender(
+			<SpotlightFrame
+				target={el}
+				shown={false}
+				attributes={{ "data-spotlight": "" }}
+			/>, );
+		act(() => {
+			tick(32);
+		});
+		expect(rafCbs).toHaveLength(0);
+
+		rafSpy.mockRestore();
+		cancelSpy.mockRestore();
 	});
 
 	it("淡出期间保留上一次的位置，框不会跳", () => {
