@@ -7,7 +7,7 @@
 | 适用仓库 | galzy（apps/api、apps/web） |
 | 依据 | 任务 #18；Meilisearch 官方文档（抓取时间 2026-12-19，文档 OpenAPI 标注版本 1.60.2）；本仓库现有代码 |
 | 交付物 | 本文档（`docs/chat-page-spec.md`） |
-| 相关规格 | `docs/chat-history-spec.md`（会话列表存储、游客身份与 20 次提问限额；本文决策表 1.3/1.4 与 §3.1、§3.4、§3.5、§3.6、§4.1、§4.5、§5.3、§5.4、§6.1、§6.6、§7.1、§8.1、§11 的相关条目已按它修订，见本文 §13 变更记录 v2） |
+| 相关规格 | `docs/chat-history-spec.md`（会话列表存储、游客身份与 20 次提问限额；本文决策表 1.3/1.4 与 §3.1、§3.4、§3.5、§3.6、§4.1、§4.5、§5.3、§5.4、§6.1、§6.6、§7.1、§8.1、§11 的相关条目已按它修订，见本文 §13 变更记录 v2；每分钟上限与 Q1–Q3、游客身份的定稿见 v3） |
 
 本文档只写规格，不包含实现代码，也不代替评估员验收。凡属推断而非已验证事实的内容标为「假设 A#」，在 §9 汇总并写明依据与验证方法。
 
@@ -421,7 +421,7 @@ content-type: application/json
 登录用户（反滥用，不是额度）：
 
 - 维度：登录用户（`session.user.id`）。
-- 默认：每分钟 10 次（`CHAT_RATE_LIMIT_PER_MIN`）；每天 `CHAT_RATE_LIMIT_PER_DAY`，默认改为 **0 = 不限**（与「登录用户不限次数」的决策一致，原默认 100 被修订，见 `chat-history-spec.md` §13 Q2）。
+- 默认：每分钟 50 次（`CHAT_RATE_LIMIT_PER_MIN`，v3 由 10 上调）；每天 `CHAT_RATE_LIMIT_PER_DAY`，默认 **0 = 不限**（与「登录用户不限次数」的决策一致，原默认 100 被修订）。两条值均由用户确认，见 `chat-history-spec.md` §13 Q2。
 - 实现：`apps/api/src/libs/redis/kv.ts` 的 `incrKv`。键 `chat:rl:min:{userId}:{floor(now/60000)}`（TTL 60s）与 `chat:rl:day:{userId}:{YYYY-MM-DD}`（TTL 86400s，该变量为 0 时跳过日窗口计数）。
 - 超限返回 429 + `Retry-After`：分钟窗口给剩余秒数，天窗口给到次日 0 点的秒数。
 - Redis 未启用时跳过登录用户的限流与并发检查（与仓库其他限流点一致）。
@@ -429,7 +429,7 @@ content-type: application/json
 游客（额度与兜底，细则见 `chat-history-spec.md` §4）：
 
 - 硬配额：同一 (浏览器 ID, IP) 累计 20 次（`CHAT_GUEST_QUOTA_LIMIT`），记 PostgreSQL `galrc_chat_guest_quota`，累计不重置；满额返回 429 `guest_limit_reached`。
-- IP 维度：同一 IP 每 UTC 日 60 次（`CHAT_GUEST_IP_DAILY_LIMIT`）、每分钟 10 次（`CHAT_GUEST_IP_PER_MIN`），记 Redis，超限返回 429 `guest_ip_rate_limited` + `Retry-After`。
+- IP 维度：同一 IP 每 UTC 日 60 次（`CHAT_GUEST_IP_DAILY_LIMIT`）、每分钟 50 次（`CHAT_GUEST_IP_PER_MIN`，v3 由 10 上调），记 Redis，超限返回 429 `guest_ip_rate_limited` + `Retry-After`。游客身份维持 (浏览器 ID, IP) 组合键，不引入浏览器指纹（`chat-history-spec.md` §3、§13）。
 - 游客在途并发：键 `chat:inflight:guest:{browserId}`。
 - 失败策略与登录用户不同：Redis 已启用但故障时游客请求返回 503 `guest_quota_unavailable`，不静默放行；Redis 未启用的开发模式下 IP 维度用进程内 Map 计数，硬配额照常查库。
 
@@ -485,7 +485,7 @@ content-type: application/json
 - 已登录：正常输入，输入区不显示次数；会话与消息存服务端，侧栏显示会话列表（`chat-history-spec.md` §5.2、§6）。
 - 管理员没有额外权限，也不提供管理界面（§8）。
 - API 侧 `POST /chat/stream` 按 `chat-history-spec.md` §3.4 判定身份：带 better-auth 会话 cookie 且会话失效、或 `CHAT_GUEST_ENABLED=false` 时的游客返回 401 `unauthenticated`；普通游客正常受理。
-- 会话在生成中过期：API 返回 401 时客户端保留输入内容并跳登录；登录后回到页面，服务端会话列表可恢复，游客本地会话按 `chat-history-spec.md` §13 Q1 的处理方式呈现。
+- 会话在生成中过期：API 返回 401 时客户端保留输入内容并跳登录；登录后回到页面，服务端会话列表可恢复，游客本地会话仍保留在浏览器里，登录后侧栏不显示，退出登录后又能看到；不迁移、不删除（`chat-history-spec.md` §13 Q1）。
 
 ### 5.4 页面结构与布局
 
@@ -648,12 +648,12 @@ pages/chat/index.tsx                 route + head + 面包屑
 | `CHAT_TOTAL_TIMEOUT_MS` | `90000` | api | §4.6 |
 | `CHAT_MAX_RETRIES` | `1` | api | §4.6 |
 | `CHAT_RETRY_BASE_MS` | `1000` | api | §4.6 |
-| `CHAT_RATE_LIMIT_PER_MIN` | `10` | api | §4.5（登录用户） |
-| `CHAT_RATE_LIMIT_PER_DAY` | `0`（不限；原文为 100，已修订，见 `chat-history-spec.md` §13 Q2） | api | §4.5（登录用户） |
+| `CHAT_RATE_LIMIT_PER_MIN` | `50`（v3 由 10 上调，见 `chat-history-spec.md` §13 Q2） | api | §4.5（登录用户） |
+| `CHAT_RATE_LIMIT_PER_DAY` | `0`（不限；原文为 100，已修订并确认，见 `chat-history-spec.md` §13 Q2） | api | §4.5（登录用户） |
 | `CHAT_GUEST_ENABLED` | `true` | api | 游客提问总开关；`false` 时游客请求返回 401 `unauthenticated` |
 | `CHAT_GUEST_QUOTA_LIMIT` | `20` | api | 游客 (浏览器 ID, IP) 累计上限（`chat-history-spec.md` §4.1） |
 | `CHAT_GUEST_IP_DAILY_LIMIT` | `60` | api | 同一 IP 每 UTC 日的游客提问上限（§4.5） |
-| `CHAT_GUEST_IP_PER_MIN` | `10` | api | 同一 IP 每分钟的游客提问上限（§4.5） |
+| `CHAT_GUEST_IP_PER_MIN` | `50`（v3 由 10 上调，见 `chat-history-spec.md` §13 Q3） | api | 同一 IP 每分钟的游客提问上限（§4.5） |
 | `CHAT_GUEST_HASH_SALT` | 回落 `BETTER_AUTH_SECRET` | api | IP 哈希用的盐；不进日志 |
 | `CHAT_MAX_CONVERSATIONS_PER_USER` | `200` | api | 单用户会话数上限（`chat-history-spec.md` §5.2） |
 | `MEILISEARCH_CHAT_KEY` | 回落 `MEILISEARCH_MASTER` | api | 调 `/chats/*` 用；需带 `search` + `chatCompletions` action |
@@ -715,7 +715,7 @@ pages/chat/index.tsx                 route + head + 面包屑
 
 ### 8.1 本期不做
 
-- 游客会话的跨设备同步；游客会话在登录/注册后迁移入库（呈现方式见 `chat-history-spec.md` §13 Q1）
+- 游客会话的跨设备同步；游客会话在登录/注册后迁移入库（`chat-history-spec.md` §13 Q1 已确认：不迁移、不删除）
 - 会话分享链接与公开只读会话；切换会话后后台继续生成；重新生成
 - 文件、图片、语音的上传与语音输出
 - 文本内 `[n]` 编号引用与逐句引用
@@ -883,3 +883,4 @@ pages/chat/index.tsx                 route + head + 面包屑
 |---|---|---|
 | 2026-12-19 | v1 | 初稿：接口形态与适配归属、数据流、页面与路由、交互与状态、配置清单、非目标、假设、迭代计划、验收清单 |
 | 2026-12-19 | v2 | 按 `docs/chat-history-spec.md` 修订：D2 改为游客可发问（20 次限额 + IP 兜底）；§1.4/§3.4/§8.1/§8.2 改为会话持久化（游客本地、登录入库）；§3.1/§3.5/§4.1/§4.4/§4.5/§6.1/§6.6 增补游客身份、限额、错误码与 `guestQuota`；§5.3/§5.4 改写为游客可发问并增会话侧栏；§7.1 增 6 个环境变量并改 `CHAT_RATE_LIMIT_PER_DAY` 默认值为 0；§11 的 V3.3/V6.1 随之改写 |
+| 2026-12-19 | v3 | 按 `chat-history-spec.md` §13 的已确认决策定稿：`CHAT_RATE_LIMIT_PER_MIN` 与 `CHAT_GUEST_IP_PER_MIN` 默认值由 10 上调为 50（§4.5、§7.1）；游客身份维持 (浏览器 ID, IP) 组合键、不引入浏览器指纹（§4.5 游客段）；登录后本地游客会话不显示但保留、退出登录后可见（§5.3、§8.1） |

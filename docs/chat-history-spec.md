@@ -2,10 +2,10 @@
 
 | 项 | 值 |
 |---|---|
-| 状态 | 待评审（本规格定稿前不进入实现） |
+| 状态 | 已定稿 v2（2026-12-19）：Q1–Q3 与游客身份已由用户确认（见 §13），每分钟上限默认 50；评审签字后进入迭代 1（照旧不进入实现直至签字） |
 | 作者角色 | 规划师 |
 | 适用仓库 | galzy（apps/api、apps/web、docs） |
-| 依据 | 任务 #24 的用户已定决策；`docs/chat-page-spec.md` v1；PR #57（eta/task-21）现状代码，提交 `f05fa73`；仓库内 Drizzle 迁移流程（`AGENTS.md`、`apps/api/src/db/up.ts`） |
+| 依据 | 任务 #24 的用户已定决策；任务 #28 的用户确认（§13 Q1–Q3、游客身份）；`docs/chat-page-spec.md` v1；PR #57（eta/task-21）现状代码，提交 `f05fa73`；仓库内 Drizzle 迁移流程（`AGENTS.md`、`apps/api/src/db/up.ts`） |
 | 交付物 | 本文档（`docs/chat-history-spec.md`），并在 `docs/chat-page-spec.md` 中引用与修订冲突条目 |
 | 关系 | 本文是 `docs/chat-page-spec.md` 的增补与修订：不改该文档的接口形态、数据流与交互约定，只增会话存储、游客身份、限额计数、会话 CRUD、前端会话列表与相应验收点 |
 
@@ -22,7 +22,7 @@
 | 5 前端：侧栏/抽屉交互、游客与登录用户 UI 差异、本地存储失败降级、刷新/切会话状态恢复、流式中途切换会话 | §6（6.1–6.9） |
 | 6 安全：游客输入不进库、日志隐私、XSS、越权 | §7（7.1–7.6） |
 | 7 §11 风格验收清单：游客与登录用户两条路径、限额边界（第 20 次成功、第 21 次拒绝、并发） | §12（M、G、U、S、F 五组） |
-| 8 本期不做的事与需用户拍板的问题 | §8、§13 |
+| 8 本期不做的事与已确认的决策 | §8、§13（Q1–Q3 与游客身份，已确认） |
 
 ---
 
@@ -36,6 +36,10 @@
 | 1.1.2 | 游客限额口径：每发一条消息（含追问）算 1 次；同一 (浏览器 ID, IP) 合计 20 次；打开 `/chat` 页面不计次。满 20 次后服务端拒绝，前端提示注册/登录。 |
 | 1.1.3 | 游客会话与消息只保存在浏览器本地，服务端不落库。 |
 | 1.1.4 | 登录用户不限次数，会话与消息保存到用户数据库（PostgreSQL / Drizzle），按用户隔离。 |
+| 1.1.5 | 游客身份维持 `(browserId, ipHash)` 组合键，不引入真实浏览器指纹（任务 #28，用户选 A）。`browserId` 仍由 cookie `galzy_guest_id` 下发（§3.1、§3.2）。理由：VPN 与共享出口下多个用户共用一个 IP，只按 IP 认人会让一位游客用掉别人的额度。 |
+| 1.1.6 | Q1 选 A：登录后侧栏只显示服务端会话；本地游客会话保留在浏览器里，退出登录后又能看到；不迁移、不删除。 |
+| 1.1.7 | Q2 选 A：`CHAT_RATE_LIMIT_PER_DAY` 默认 `0`（不限），登录用户只保留每分钟上限，默认 `50` 次/分钟（`CHAT_RATE_LIMIT_PER_MIN`，原默认 10 上调）。 |
+| 1.1.8 | Q3 选 A：IP 维度默认 60 次/UTC 日（`CHAT_GUEST_IP_DAILY_LIMIT`）+ 50 次/分钟（`CHAT_GUEST_IP_PER_MIN`，原 10 上调）；不启用「仅按 browserId」的二级上限（原选项 D）。 |
 
 ### 1.2 规划决策（本文补定，实现按此执行；有异议在评审时提出）
 
@@ -57,7 +61,7 @@
 |---|---|---|
 | 决策摘要 1.3 / D2 / §5.3 | 仅登录用户可发问，未登录只有登录按钮 | 游客可直接提问，受 §4 的 20 次限额与 IP 维度上限约束；到限或游客功能关闭时才回到登录按钮 |
 | 决策摘要 1.4 / §3.4 / §8.1 / §8.2 / V6.1 | 本期不做历史持久化，刷新即清空，DB 无新增表 | 登录用户会话与消息入库并可在侧栏切换；游客会话存浏览器本地；刷新不再清空 |
-| §4.5 | 只有登录用户维度限流 | 增加游客维度（IP 分钟/日）与游客硬配额；登录用户日限默认改为不限（见 §13 Q2） |
+| §4.5 | 只有登录用户维度限流 | 增加游客维度（IP 分钟/日）与游客硬配额；登录用户日限默认改为不限，登录与游客的每分钟上限默认都是 50（§1.1.7、§1.1.8、§13） |
 | §4.1 / §4.4 / §6.6 | 只有登录路径的错误码 | 增补 `guest_limit_reached`、`guest_ip_rate_limited`、`guest_quota_unavailable`、`conversation_not_found`、`conversation_limit_reached`、`payload_too_large` |
 
 ---
@@ -280,6 +284,13 @@ export const chatGuestQuota = pgTable(
 
 ## 3. 游客身份（需求 2）
 
+**已确认（任务 #28，用户选 A）：游客身份维持 `(browserId, ipHash)` 组合键，不引入真实浏览器指纹。** 这是本节与 §4 全部计数口径的前提，不再讨论。
+
+- 组合键两半缺一不可：`browserId` 来自 cookie `galzy_guest_id`（§3.1、§3.2），`ipHash` 来自客户端 IP（§3.3）。硬配额 `(browserId, ipHash)` 记 PostgreSQL，IP 维度（每 UTC 日 60 次、每分钟 50 次）记 Redis（§4.1）。
+- 不按 IP 单独认人的理由：VPN 与共享出口（校园网、公司 NAT、运营商 CGNAT）下多个用户共用一个 IP。只按 IP 认人时，一个人用完额度就挡住了同一出口的所有人。
+- 不引入真实浏览器指纹的理由：指纹要用 canvas、字体、UA 组合这类跨站可识别的设备特征，为了挡住「清 cookie + 换 IP」这条路径而新增一份长期标识与隐私面；这条路径已由 IP 维度上限与登录用户不受限部分承接。
+- 代价：清 cookie 会得到新的 `(browserId, ipHash)` 键，共享出口按 IP 池共享 60 次/日。两者都由已确认决策接受，见 §4.8 与假设 A3、A11。
+
 ### 3.1 浏览器 ID 的载体：cookie `galzy_guest_id`
 
 | 项 | 值 |
@@ -345,7 +356,7 @@ export const chatGuestQuota = pgTable(
 |---|---|---|---|---|
 | 硬配额（用户决策的唯一额度） | `(browserId, ipHash)` | 累计 20 次（`CHAT_GUEST_QUOTA_LIMIT=20`） | PostgreSQL `galrc_chat_guest_quota` | 游客的同一条消息额度：累计、不重置 |
 | IP 日上限 | `ipHash` | 60 次 / UTC 日（`CHAT_GUEST_IP_DAILY_LIMIT=60`） | Redis `chat:guest:rl:ip:day:{ipHash}:{YYYY-MM-DD}`，TTL 86400s | 清 cookie 或禁 cookie 时的兜底 |
-| IP 分钟上限 | `ipHash` | 10 次 / 分钟（`CHAT_GUEST_IP_PER_MIN=10`） | Redis `chat:guest:rl:ip:min:{ipHash}:{floor(now/60000)}`，TTL 60s | 突发保护 |
+| IP 分钟上限 | `ipHash` | 50 次 / 分钟（`CHAT_GUEST_IP_PER_MIN=50`） | Redis `chat:guest:rl:ip:min:{ipHash}:{floor(now/60000)}`，TTL 60s | 突发保护 |
 | 游客在途并发 | `browserId` | 1 条在途流 | Redis 锁 `chat:inflight:guest:{browserId}`，TTL 90s | 防同一浏览器并发刷 |
 
 - 分钟/日窗口的口径与 `chat-page-spec.md` §4.5 完全一致（UTC 自然日，键里带日期，首次自增时设 TTL）。
@@ -428,9 +439,9 @@ RETURNING used;
 - 清掉 `galzy_guest_id` 后，下一次请求拿到新 `browserId`，`(browserId, ipHash)` 是新键，硬配额从 0 开始。这是用户已定键的必然结果，按已确认决策接受（见假设 A3）。
 - 阻断由 IP 维度承担：
   - 同一 `ipHash` 每 UTC 日最多 60 次游客提问（`CHAT_GUEST_IP_DAILY_LIMIT`），第 61 次返回 429 `guest_ip_rate_limited`，带 `Retry-After`（到下一个 UTC 0 点的秒数）。
-  - 同一 `ipHash` 每分钟最多 10 次（`CHAT_GUEST_IP_PER_MIN`），超限返回同样的 `429 guest_ip_rate_limited`，`Retry-After` 为分钟窗口剩余秒数。
+  - 同一 `ipHash` 每分钟最多 50 次（`CHAT_GUEST_IP_PER_MIN`），超限返回同样的 `429 guest_ip_rate_limited`，`Retry-After` 为分钟窗口剩余秒数。
   - 因此单个 IP 每天最多换来 60 次游客提问，脚本靠清 cookie 刷量被压在 60 次/日。
-- 代价：同一出口 IP 的多位游客（校园网、公司 NAT、运营商 CGNAT）共享 60 次/日。到限后页面提示登录，登录用户不受此限。数值可调，见 §13 Q3。
+- 代价：同一出口 IP 的多位游客（校园网、公司 NAT、运营商 CGNAT）共享 60 次/日。到限后页面提示登录，登录用户不受此限。数值由用户确认为 60 次/日 + 50 次/分钟，见 §13 Q3。
 
 ### 4.9 剩余次数的读取
 
@@ -601,12 +612,13 @@ API 模块位置：`apps/api/src/modules/chat/`（现有 `index.ts` / `model.ts`
 | `CHAT_GUEST_ENABLED` | `true` | api | 游客提问总开关。`false` 时游客判定为 401 `unauthenticated`（§3.4 第 4 行） |
 | `CHAT_GUEST_QUOTA_LIMIT` | `20` | api | `(browserId, ipHash)` 累计上限；≤ 0 按 1 处理 |
 | `CHAT_GUEST_IP_DAILY_LIMIT` | `60` | api | 同一 `ipHash` 每 UTC 日的游客提问上限 |
-| `CHAT_GUEST_IP_PER_MIN` | `10` | api | 同一 `ipHash` 每分钟的游客提问上限 |
+| `CHAT_GUEST_IP_PER_MIN` | `50` | api | 同一 `ipHash` 每分钟的游客提问上限。原默认 10 被本规格上调（§13 Q3） |
 | `CHAT_GUEST_HASH_SALT` | 回落 `BETTER_AUTH_SECRET` | api | IP 哈希用的盐；不写进日志 |
 | `CHAT_MAX_CONVERSATIONS_PER_USER` | `200` | api | 单用户会话数上限 |
-| `CHAT_RATE_LIMIT_PER_DAY` | `0`（改为不限，见 §13 Q2） | api | 登录用户日限；`0` = 不限。现有默认 100 被本规格修订 |
+| `CHAT_RATE_LIMIT_PER_MIN` | `50` | api | 登录用户每分钟提问上限（现有变量）。原默认 10 被本规格上调（§13 Q2） |
+| `CHAT_RATE_LIMIT_PER_DAY` | `0`（已确认不限，见 §13 Q2） | api | 登录用户日限；`0` = 不限。现有默认 100 被本规格修订 |
 
-- 复用现有 `CHAT_MAX_HISTORY_MESSAGES`、`CHAT_MAX_HISTORY_BYTES`、`CHAT_MAX_MESSAGE_CHARS`、`CHAT_RATE_LIMIT_PER_MIN`。
+- 复用现有 `CHAT_MAX_HISTORY_MESSAGES`、`CHAT_MAX_HISTORY_BYTES`、`CHAT_MAX_MESSAGE_CHARS`（这三个的默认值不变）。`CHAT_RATE_LIMIT_PER_MIN` 是现有变量，只改默认值 10 → 50，已列在上表。
 - 新增变量写进 `apps/api/.env.example` 占位并注明默认值；不涉及任何真实域名与密钥。
 - web 层不新增环境变量（`getClientIp()` 与 `crypto.randomUUID()` 都是运行时能力）。
 
@@ -619,7 +631,7 @@ API 模块位置：`apps/api/src/modules/chat/`（现有 `index.ts` / `model.ts`
 | 历史字节 | ≤ 24576 字节 | 服务端 `pruneHistory`（现有） |
 | 请求体大小 | ≤ 64 KiB | web 中继 + API（新增） |
 | `conversationId` 字符集 | `^[A-Za-z0-9_-]{8,64}$` | API（收紧） |
-| IP 分钟窗口 | 10 次/分钟 | API Redis（新增） |
+| IP 分钟窗口 | 50 次/分钟 | API Redis（新增） |
 | IP 日窗口 | 60 次/UTC 日 | API Redis（新增） |
 | 硬配额 | 20 次/累计 | API PostgreSQL（新增） |
 | 在途并发 | 1 条/浏览器 ID | API Redis（新增，钥匙 `chat:inflight:guest:{browserId}`） |
@@ -825,7 +837,7 @@ chat-page.tsx                 容器：身份（useAuthSession）、会话列表
 
 | 不做的事 | 说明 / 后续归属 |
 |---|---|
-| 游客会话在登录或注册后迁移到数据库 | 本期登录后游客本地会话不导入（呈现方式见 §13 Q1）；需要时另立任务 |
+| 游客会话在登录或注册后迁移到数据库 | 本期登录后游客本地会话不导入、不删除，退出登录后又可见（§13 Q1 已确认）；需要时另立任务 |
 | 跨设备同步游客会话 | 游客数据只在产生它的浏览器里 |
 | 导出会话（Markdown / JSON）与整段复制 | 沿用 `chat-page-spec.md` §8.1；只提供单条回答复制 |
 | 分享会话链接、公开只读会话 | 需要新的可见性模型 |
@@ -848,7 +860,7 @@ chat-page.tsx                 容器：身份（useAuthSession）、会话列表
 |---|---|---|---|---|
 | A1 | 生产环境里 API 端口不对公网暴露，只有 web 中继能访问它（因此 API 可以信任 `x-client-ip` 与 `galzy_guest_id`） | 现有 `views` 模块已经依赖 `x-client-ip`（`apps/api/src/modules/views/index.ts`）；仓库里没有部署拓扑文件可核对（`AGENTS.md` 提到的 `deploy/` 不在本分支） | 部署后从公网直接请求 `API_PORT` 应超时/被拒 | 若 API 直接可达，则改为由 web 中继用服务端签名头（HMAC 时间戳）传递 IP 与游客 ID，并仍保留 IP 维度上限 |
 | A2 | 生产流量经 Cloudflare，`CF-Connecting-IP` 存在；否则至少 `X-Forwarded-For` 第一段可信 | `apps/web/src/lib/request-context.ts::getClientIp` 的现有写法与注释 | 在线上用假 IP 的 `X-Forwarded-For` 请求，观察计数键是否变化 | 修正代理头配置；否则 IP 维度退化为全站一个桶（日志有 `client_ip_missing` 警告） |
-| A3 | 同一个浏览器换 IP 会得到新的 `(browserId, ipHash)` 配额 | 用户已定键是 (浏览器 ID, IP) | 切换网络后看 `galrc_chat_guest_quota` 是否新增行 | 若要阻止，需要增加「仅按 browserId」的二级上限（见 §13 Q3） |
+| A3 | 同一个浏览器换 IP 会得到新的 `(browserId, ipHash)` 配额 | 用户已确认维持 `(browserId, ipHash)` 组合键、不引入真实浏览器指纹（§1.1.5、§3、§13 Q3 选 A） | 切换网络后看 `galrc_chat_guest_quota` 是否新增行 | 用户已确认不启用「仅按 browserId」的二级上限（原 Q3 选项 D）；若日后要阻止，另立决策 |
 | A4 | 每轮落库是一个短事务（2–4 行 INSERT + 1 行 UPDATE），对 p95 延迟的影响可忽略 | 表结构与索引设计（§2） | 压测一轮 20 并发，比较落库前后的 `elapsedMs` | 把落库改为异步队列（会牺牲「落库失败即报错」的强一致） |
 | A5 | 游客本地数据总量 < 500 KB，localStorage 够用 | 20 条提问上限 ×（2000 字符 + 约 4 KB 回答）≈ 120 KB；加上来源卡片仍 < 500 KB | 用 20 条满长问答灌入后看 `localStorage` 用量 | 改存 IndexedDB（`galzy.chat.guest.v1` 键名保留，存储实现替换） |
 | A6 | 禁用 cookie 的浏览器每个请求拿到新 `browserId`，硬配额实际失效，只剩 IP 维度 | §3.2 的下发规则 | 浏览器禁用 cookie 后连续提问，观察是否在 60 次（而非 20 次）被拒 | 若需更严格，对「无 cookie 回来」的游客直接 401 并提示登录 |
@@ -856,6 +868,7 @@ chat-page.tsx                 容器：身份（useAuthSession）、会话列表
 | A8 | 自动标题用 `Intl.Segmenter` 取字形在 Bun 运行时可用 | Bun 1.3+ 提供完整 `Intl` | 单测一条 emoji 标题 | 退化为 `slice(0, 30)` |
 | A9 | `_meiliAppendConversationMessage` 的内部消息可以原样存库并在下一轮原样回传 | 它们本来就出现在现有 `done.nextHistory` 里并被客户端回传（`chat-page-spec.md` §4.3） | 取一条真实两轮对话，第二轮用指代确认上下文正确 | 只落库 user/assistant 文本，接受多轮里工具上下文缺失（需重新评估 Meilisearch 行为） |
 | A10 | `galrc_chat_messages` 的 CHECK 约束能被 Drizzle 0.45 的 `check()` 生成并被 `bun-sql` 迁移器应用 | drizzle-orm ^0.45.4 的 `pg-core` 导出 `check` | `db:generate` 后检查 SQL 含 `ADD CONSTRAINT ... CHECK`；`db:up` 成功 | 去掉 CHECK，改由服务层白名单保证（§2.2 备注） |
+| A11 | 游客身份维持 `(browserId, ipHash)` 组合键、不引入真实浏览器指纹，共享出口按 IP 池共享 60 次/UTC 日与 50 次/分钟的额度 | 用户决策（§1.1.5、§13 Q3 选 A，任务 #28）：VPN 共享 IP 下多个用户共用一个 IP，不能只按 IP 认人；指纹要引入跨站可识别的设备特征，只挡「清 cookie + 换 IP」这一条路径 | 同一出口的两位游客合计第 61 次请求被拒；同一浏览器换 IP 后 `galrc_chat_guest_quota` 新增一行 | 若共享出口误伤明显，调高 `CHAT_GUEST_IP_DAILY_LIMIT` 或引导登录；仍不引入浏览器指纹 |
 
 ---
 
@@ -872,12 +885,12 @@ chat-page.tsx                 容器：身份（useAuthSession）、会话列表
 | §4.1 请求体校验 | `conversationId` 1–64 字符任意字符串 | 需要字符集限制与登录用户的归属校验 | 改为 `^[A-Za-z0-9_-]{8,64}$`，登录用户须拥有该会话（本文 §5.3） |
 | §4.1 事件表 `done` | 无 `guestQuota` | 游客需要剩余次数 | 增可选字段 `guestQuota`（只对游客） |
 | §4.1 流开始前错误表 / §4.4 错误映射 | 无游客相关错误码 | 新增限额与配额故障 | 增 429 `guest_limit_reached`、429 `guest_ip_rate_limited`、503 `guest_quota_unavailable`、404 `conversation_not_found`、409 `conversation_limit_reached`、413 `payload_too_large` |
-| §4.5 限流与配额 | 只按登录用户维度；「Redis 未启用时跳过限流」 | 游客需要 IP 维度、硬配额与失败策略 | 增游客段落并指向本文 §4；说明游客不适用「Redis 未启用就放行」；日限默认改 0（§13 Q2） |
+| §4.5 限流与配额 | 只按登录用户维度；「Redis 未启用时跳过限流」 | 游客需要 IP 维度、硬配额与失败策略 | 增游客段落并指向本文 §4；说明游客不适用「Redis 未启用就放行」；日限默认改 0、每分钟上限默认改 50（§13 Q2） |
 | §5.3 登录态与权限 | 未登录只有登录按钮、示例问题跳登录 | 游客可以发问 | 整节改写：游客可发问、剩余次数、到限后登录提示；401 只在会话失效/游客关闭时出现 |
 | §5.4 页面结构 | 单列聊天页 | 需要会话侧栏/抽屉 | 增 `chat-sidebar` / `chat-mobile-bar` / 会话列表组件（本文 §6.1） |
 | §6.1 状态机 | `unauthenticated` 覆盖所有未登录 | 游客进入 `idle` | 收窄 `unauthenticated` 的触发条件，新增 `conversation_loading`、`guest_limit_reached` |
 | §6.6 错误、超时与降级 | 无游客行 | 新错误码需要文案与操作 | 增 3 行（`guest_limit_reached`、`guest_ip_rate_limited`、`guest_quota_unavailable`）与 `conversation_not_found` |
-| §7.1 环境变量 | 无游客相关变量 | 新增 6 个 | 补 `CHAT_GUEST_*`、`CHAT_MAX_CONVERSATIONS_PER_USER`，并修改 `CHAT_RATE_LIMIT_PER_DAY` 默认值 |
+| §7.1 环境变量 | 无游客相关变量 | 新增 6 个 | 补 `CHAT_GUEST_*`、`CHAT_MAX_CONVERSATIONS_PER_USER`；`CHAT_RATE_LIMIT_PER_DAY` 默认值改 0，`CHAT_RATE_LIMIT_PER_MIN` 与 `CHAT_GUEST_IP_PER_MIN` 默认值改 50 |
 | §8.1 非目标第 1 条 | 「多会话持久化、会话列表、跨设备同步、分享链接（刷新即清空…）」 | 本期做会话列表（游客本地 + 登录入库） | 改为「游客跨设备同步、导出与分享」；会话列表移出非目标 |
 | §11 V3.3 | 「直接 POST `/api/chat/stream` 返回 401」 | 游客现在可以发问 | 改为：`CHAT_GUEST_ENABLED=false` 时返回 401；默认游客返回 200 并计入配额（本文 G2/G9） |
 | §11 V6.1 | 「刷新 `/chat` 后对话清空；DB 无新增表」 | 与新行为直接矛盾 | 改为：游客刷新后会话仍在本地；登录用户刷新后会话从 API 恢复；DB 新增 §2 的三张表 |
@@ -893,7 +906,7 @@ chat-page.tsx                 容器：身份（useAuthSession）、会话列表
 
 | 批次 | 目标 | 负责人角色 | 前置依赖 | 交付物 | 完成条件 |
 |---|---|---|---|---|---|
-| 迭代 0：定稿 | 规格评审与三个待定问题的答案 | 规划师 + 用户 | — | 本文 v1 定稿；§13 三问有答案并回写本文 | §13 有明确答案；表定义与错误码在评审中签字 |
+| 迭代 0：定稿 | 规格评审与三个待定问题的答案（三条已由任务 #28 答复，剩评审签字） | 规划师 + 用户 | — | 本文 v2 定稿；§13 的 Q1–Q3 已确认为 A 并回写全文（任务 #28） | §13 三条结论已写入；每分钟上限与 IP 维度数字已同步；表定义与错误码在评审中签字 |
 | 迭代 1：数据层与迁移 | 三张表可建、可回滚说明清楚 | 后端工程师 | 迭代 0 | `apps/api/src/db/schema/chat.ts`、`schema/index.ts` 导出、`drizzle/0039_*.sql`、迁移验证记录 | M1–M4 |
 | 迭代 2：游客路径（后端） | 游客可发问，20 次硬配额与 IP 维度生效 | 后端工程师 | 迭代 1 | `chat` 模块身份判定、硬配额 upsert 与退回、`incrKvStrict` 与进程内 Map、IP 限流、`GET /chat/quota`、`done.guestQuota` | G2、G3、G4、G5、G6、G7、G9 |
 | 迭代 3：游客路径（web 与前端） | 游客在页面上完成一问一答，本地会话可用 | 前端工程师（后端配合） | 迭代 2 的 `/chat/stream` 与 `/chat/quota` 契约（可先 mock） | 中继下发游客 cookie 与 `x-client-ip`、`chat-history-store` 的游客实现、侧栏/抽屉、剩余次数与到限提示、本地存储降级 | G1、G10、F1（桌面部分）、F2、F3、F5 |
@@ -931,7 +944,7 @@ chat-page.tsx                 容器：身份（useAuthSession）、会话列表
 | G3 | 用脚本把某键的 `used` 置为 18，然后并发发出 5 条不同问题的 `POST /chat/stream`：恰好 2 条 200、3 条 `429 guest_limit_reached`；`SELECT used` 结果为 20（不是 19，也不是 21+） |
 | G4 | 打开 `/chat`、刷新 10 次，切换会话 10 次，点「新对话」10 次，`GET /api/chat/quota` 10 次：`galrc_chat_guest_quota.used` 不变（仍是之前的值） |
 | G5 | 把上游 mock 成 502 / 首字节超时各一次：请求返回既有错误码（`upstream_unavailable` / `upstream_timeout`），且 `used` 回到请求前的值（每次退回 1）。再 mock 一条「发出一个 `delta` 后断流」：`used` 不退回 |
-| G6 | 清掉 cookie 后再次提问：`galrc_chat_guest_quota` 出现 `browserId` 不同的新行；同一 IP 累计第 61 次游客请求返回 `429 guest_ip_rate_limited` 且带 `Retry-After`（到下一个 UTC 0 点的秒数）；同一 IP 一分钟内第 11 次返回 `429 guest_ip_rate_limited`（分钟窗口秒数） |
+| G6 | 清掉 cookie 后再次提问：`galrc_chat_guest_quota` 出现 `browserId` 不同的新行；同一 IP 累计第 61 次游客请求返回 `429 guest_ip_rate_limited` 且带 `Retry-After`（到下一个 UTC 0 点的秒数）；同一 IP 一分钟内第 51 次返回 `429 guest_ip_rate_limited`（分钟窗口秒数） |
 | G7 | `NODE_ENV=production` 且 `REDIS_URL` 指向不可达端口：游客请求返回 `503 guest_quota_unavailable`（不是 200），服务端日志有 error 记录（含 `requestId` 与 `guestKey`，不含问题原文）；同条件下登录用户仍可正常发问（沿用 §4.5 现状） |
 | G8 | 游客完成一轮问答后：`SELECT count(*) FROM galrc_chat_conversations` 与 `galrc_chat_messages` 为 0；用该问题文本对三张新表做 `ILIKE` 搜索无命中；服务端日志全文 `grep` 该问题文本无命中 |
 | G9 | `CHAT_GUEST_ENABLED=false` 时，无会话 cookie 的 `POST /chat/stream` 返回 `401 unauthenticated`，页面输入区是「登录后提问」按钮（等同修订前的 V3.3） |
@@ -950,7 +963,7 @@ chat-page.tsx                 容器：身份（useAuthSession）、会话列表
 | U7 | 重试不重复：把上游 mock 成一次 502（流未开始）后点「重试」成功，该轮 `galrc_chat_messages` 里 user 行只有 1 条、assistant 行 1 条 |
 | U8 | 点停止：库里落 user 行与部分回答行，`finishReason='aborted'`；重开该会话能看到部分文本并标注「已停止生成」 |
 | U9 | 会话数达到 `CHAT_MAX_CONVERSATIONS_PER_USER` 后 `POST /chat/conversations` 返回 `409 conversation_limit_reached`；删一条后可以再建 |
-| U10 | 「登录用户不限次数」：连续发送 21 条不同问题，无任何 `429 guest_*`；在 `CHAT_RATE_LIMIT_PER_MIN=10` 下每分钟第 11 条返回现有 `429 user_rate_limited`；`CHAT_RATE_LIMIT_PER_DAY=0` 时不出现日限 429 |
+| U10 | 「登录用户不限次数」：连续发送 21 条不同问题，无任何 `429 guest_*`；在 `CHAT_RATE_LIMIT_PER_MIN=50`（默认）下每分钟第 51 条返回现有 `429 user_rate_limited`；`CHAT_RATE_LIMIT_PER_DAY=0` 时不出现日限 429 |
 
 ### S：安全与隐私
 
@@ -976,13 +989,16 @@ chat-page.tsx                 容器：身份（useAuthSession）、会话列表
 
 ---
 
-## 13. 需要用户拍板的问题（3 条，各附推荐）
+## 13. 已确认的决策记录（原 Q1–Q3 与游客身份）
 
-| 编号 | 问题 | 选项 | 推荐 | 影响 |
+任务 #28（2026-12-19）：用户对下列四条给出结论，全部为推荐 A，本规格按此定稿，不再留待拍板的问题。原问题与备选方案保留在表里，便于回看被放弃选项的代价。
+
+| 编号 | 原问题 | 结论（已确认） | 理由与影响 | 回写到 |
 |---|---|---|---|---|
-| Q1 | 游客登录后，之前那些本地会话怎么呈现？ | A：登录后侧栏只显示服务端会话，本地游客会话保留在浏览器里，退出登录后又能看到；B：登录后侧栏额外显示一个「游客会话」分区（只读或可继续提问，但仍存本地）；C：登录时删除本地游客会话 | A | 选 B 需要额外分区与「登录状态下继续写本地」的规则；选 C 会造成数据丢失，不推荐 |
-| Q2 | `chat-page-spec.md` §4.5 的登录用户日限 100 次与「登录用户不限次数」冲突，怎么处理？ | A：`CHAT_RATE_LIMIT_PER_DAY` 默认改 0（不限），只留每分钟 10 次的突发保护；B：保留 100 次/日，把它理解为「不限游客额度」 | A | 影响 §5.6、§10、U10；日限 100 在真实使用里会撞到 |
-| Q3 | IP 维度上限默认值取多少？（清 cookie 后的兜底，也是 NAT 共享出口的共享额度） | A：60 次/UTC 日 + 10 次/分钟（本文默认）；B：20 次/日 + 5 次/分钟（更省成本，NAT 下更容易误伤）；C：100 次/日 + 10 次/分钟（更宽松，刷量成本更高）；D：在 A 之外再给 `browserId` 加一个「仅按浏览器 ID 的 20 次上限」，防止换 IP 拿新额度 | A | 影响 §4.1、§4.8、G6；D 会与「同一 (浏览器 ID, IP) 合计 20 次」的已定口径有出入，故不默认开启 |
+| Q1 | 游客登录后，之前那些本地会话怎么呈现？ | 选 A：登录后侧栏只显示服务端会话，本地游客会话保留在浏览器里，退出登录后又能看到。**不迁移、不删除**。 | 登录不导入、不改写本地数据，也不多一个登录流程里的确认步骤；退出登录即回到原来的本地会话。放弃 B（额外分区）要多一套「登录状态下继续写本地」的规则，放弃 C（登录时删除）会丢数据 | §1.1.6、§6.3、§6.6、§8、`chat-page-spec.md` §5.3 |
+| Q2 | `chat-page-spec.md` §4.5 的登录用户日限 100 次与「登录用户不限次数」冲突，怎么处理？ | 选 A：`CHAT_RATE_LIMIT_PER_DAY` 默认 `0`（不限），只保留每分钟上限；每分钟上限默认 `50` 次（`CHAT_RATE_LIMIT_PER_MIN`，原默认 10 上调）。 | 日限 100 在真实使用里会撞到；每分钟 50 次足够挡住脚本，也不挡连续追问。放弃 B（保留 100 次/日） | §1.1.7、§5.6、§12 U10、`chat-page-spec.md` §4.5/§7.1 |
+| Q3 | IP 维度上限默认值取多少？ | 选 A：每 IP 每 UTC 日 60 次（`CHAT_GUEST_IP_DAILY_LIMIT`）+ 每分钟 50 次（`CHAT_GUEST_IP_PER_MIN`，原默认 10 上调）。不启用原选项 D 的「仅按 browserId 的 20 次上限」。 | 日值 60 保持推荐 A 不变；分钟值按 Q2 的同一口径由 10 上调到 50。选项 D 会与已定的「同一 (浏览器 ID, IP) 合计 20 次」口径冲突 | §1.1.8、§4.1、§4.8、§5.7、§12 G6 |
+| 游客身份 | 用什么认游客？A：`(browserId cookie, ipHash)` 组合键；B：引入真实浏览器指纹 | 选 A：维持组合键，不引入真实浏览器指纹。`browserId` 仍由 cookie `galzy_guest_id` 下发。 | VPN 与共享出口下多个用户共用一个 IP，只按 IP 认人会互相吃掉额度；指纹要引入跨站可识别的设备特征，只覆盖「清 cookie + 换 IP」一条路径。代价见 §4.8、假设 A3 与 A11 | §1.1.5、§3、§9 A3/A11 |
 
 ---
 
@@ -1013,3 +1029,4 @@ chat-page.tsx                 容器：身份（useAuthSession）、会话列表
 | 日期 | 版本 | 变更 |
 |---|---|---|
 | 2026-12-19 | v1 | 初稿：三张新表与迁移流程、游客 cookie 身份、硬配额（PostgreSQL）与 IP 维度限流（Redis）、会话 CRUD 与 `/chat/stream` 增量、侧栏/抽屉与本地存储、失败降级、安全与日志、假设清单、与现有 chat 规格的冲突与改法、迭代计划、验收清单（M/G/U/S/F）、三个待拍板问题 |
+| 2026-12-19 | v2 | 按任务 #28 的用户确认定稿：每分钟上限 10 → 50（`CHAT_RATE_LIMIT_PER_MIN` 与 `CHAT_GUEST_IP_PER_MIN`；§4.1、§4.8、§5.6、§5.7、§12 G6/U10）；游客身份确认为 `(browserId, ipHash)` 组合键、不引入浏览器指纹（§1.1.5、§3、§9 A11）；Q1–Q3 确认为 A，§13 改为已确认的决策记录（§1.1.6–1.1.8） |
