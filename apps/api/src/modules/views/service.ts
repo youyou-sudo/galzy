@@ -103,8 +103,12 @@ async function queryTagRankings(weekStartKey: string, exactWindow = false) {
 }
 
 /**
- * 一次 SQL 求出指定 kind 中不超过 weekStartKey、最近一个有数据的周窗口起点。
+ * 一次 SQL 求出指定 kind 中严格早于 weekStartKey、最近一个有数据的周窗口起点。
  * 走现有 (kind, window_start, total) 索引，不做循环/递归回溯。
+ *
+ * 前提：仅在「当前周查询返回 0 行」时才调用。必须严格小于 weekStartKey：
+ * 本周可能有行但全被 R18 过滤（或 total=0），此时回退到本周仍会得到空榜单，
+ * 必须退到上一个有数据的周。
  */
 async function findLatestActiveWindow(
   weekStartKey: string,
@@ -115,10 +119,10 @@ async function findLatestActiveWindow(
     sql`, `,
   )
   const rows = (await db.execute(sql`
-    SELECT MAX(window_start)::text AS window_start
+    SELECT to_char(MAX(window_start), 'YYYY-MM-DD') AS window_start
     FROM galrc_stat_windows
     WHERE kind IN (${kindList})
-      AND window_start <= ${weekStartKey}::date
+      AND window_start < ${weekStartKey}::date
       AND total > 0
   `)) as unknown as Array<{ window_start: string | null }>
   const value = rows[0]?.window_start ?? null

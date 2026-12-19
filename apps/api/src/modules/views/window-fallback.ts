@@ -11,7 +11,7 @@ export type WeekFallbackOptions<T> = {
   currentWeekKey: string
   /** 按窗口查榜单；mode 区分当前周查询（沿用原有 >= 口径）与回退窗口查询（精确窗口） */
   runQuery: (weekKey: string, mode: 'current' | 'fallback') => Promise<T[]>
-  /** SQL 一次求出不超过当前周、最近一个有数据的窗口起点；没有则 null */
+  /** SQL 一次求出严格早于当前周、最近一个有数据的窗口起点；没有则 null */
   findLatestWindow: () => Promise<string | null>
 }
 
