@@ -146,6 +146,7 @@ kungal-only（`kungalOnly === true`）时：**`vn` 不是 null，而是由 kunga
 ## 6.1 kungal-only 条目的 work 行水合（`kungal-sync`）
 
 扫描只负责落 `galrc_alistb` 行，**不**建 `galrc_kungal_works`。两者必须由 kungal-sync 对齐：
+
 - 锚点来源两路，缺一不可：
   - `getAlistbVids()` —— `vid IS NOT NULL`，走 `refs=` 批量通道（vndb → work）；
   - `getKungalOnlyWorkIds()` —— `vid IS NULL AND kungal_id IS NOT NULL`，走 `ids=` 批量通道（kungal work id → work）。

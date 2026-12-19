@@ -1,7 +1,6 @@
 // ====== 通用请求/响应 ======
 export type VndbFilter =
-  | [string, string, unknown]
-  | ['and' | 'or', ...VndbFilter[]]
+  [string, string, unknown] | ['and' | 'or', ...VndbFilter[]]
 
 export interface VndbQuery {
   filters: VndbFilter
