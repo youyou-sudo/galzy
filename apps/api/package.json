@@ -10,6 +10,7 @@
     "lint": "biome check --write",
     "format": "biome format --write .",
     "check": "biome check",
+    "test": "bun test",
     "docker": "cd ../.. && docker build -t mono-api:$(node -e \"console.log(require('./apps/api/package.json').version)\") -f ./apps/api/Dockerfile .",
     "docker:api": "cd ../.. && docker build -t mono-api:$(node -e \"console.log(require('./apps/api/package.json').version)\") -f ./apps/api/Dockerfile .",
     "db:generate": "drizzle-kit generate",
