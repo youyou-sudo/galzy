@@ -43,16 +43,29 @@ export function sanitizeHtml(html: string): string {
 
 /** 从 HTML 中剥离标签，得到纯文本（用于列表摘要 / 前端 meta description） */
 export function stripHtml(html: string): string {
-  return html
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/\s+/g, ' ')
-    .trim()
+  return (
+    html
+      .replace(/<style[\s\S]*?<\/style\s*>/gi, ' ')
+      .replace(/<script[\s\S]*?<\/script\s*>/gi, ' ')
+      // 未闭合的 style/script 整段丢弃到结尾：列表摘要按原始 HTML 截断时，
+      // 截断点可能落在 style/script 内部，只剥开标签会把 CSS/JS 文本漏进预览
+      .replace(/<(?:style|script)\b[\s\S]*$/i, ' ')
+      // 图片不进纯文本预览：整标签替换为占位，src/class 等属性一律不暴露；
+      // 属性值里可能带 >（如 alt="a>b"），按引号配对匹配才不会在半截断处漏判
+      .replace(/<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi, ' [图片] ')
+      .replace(/<(?:[^>"']|"[^"]*"|'[^']*')*>/g, ' ')
+      // 截断在标签中途的残片（没有闭合的 >）：列表摘要在 DB 里先对原始 HTML
+      // 做 substring(content, 1, 400) 再剥标签，截断点切进 <img ... src="https://…
+      // 中间时上面的正则都匹配不到，残片会原样漏进预览——从最后一个疑似标签
+      // 起点到结尾整段剥掉（普通文本里的 < 后不是字母的保持不动）
+      .replace(/<\/?[a-zA-Z!][^<]*$/, ' ')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/\s+/g, ' ')
+      .trim()
+  )
 }
