@@ -1,5 +1,5 @@
+import { Suggestion, Suggestions } from "@web/components/ai-elements/suggestion";
 import { Sparkles } from "lucide-react";
-import { Button } from "@web/components/ui/button";
 
 export const CHAT_SAMPLE_QUESTIONS = [
 	"有没有类似《CLANNAD》的校园日常向纯爱游戏？",
@@ -23,20 +23,19 @@ export function ChatEmpty({ onPick, disabled }: Props) {
 			<p className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground">
 				用自然语言找游戏、问设定、要推荐。回答基于站内游戏库检索，引用的条目可点开查看。
 			</p>
-			<div className="grid grid-cols-1 gap-2 mt-6 w-full sm:grid-cols-2">
+			<Suggestions className="flex-wrap justify-center gap-2 mt-6 w-full whitespace-normal">
 				{CHAT_SAMPLE_QUESTIONS.map((question) => (
-					<Button
+					<Suggestion
 						key={question}
-						type="button"
-						variant="outline"
+						suggestion={question}
+						onClick={onPick}
 						disabled={disabled}
-						className="justify-start h-auto py-3 text-left whitespace-normal"
-						onClick={() => onPick(question)}
+						className="h-auto max-w-full py-2 text-left whitespace-normal rounded-xl"
 					>
 						{question}
-					</Button>
+					</Suggestion>
 				))}
-			</div>
+			</Suggestions>
 		</div>
 	);
 }

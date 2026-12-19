@@ -1,5 +1,9 @@
+import {
+	MessageAction,
+	MessageActions,
+} from "@web/components/ai-elements/message";
 import { Link } from "@web/lib/nav";
-import { Button, buttonVariants } from "@web/components/ui/button";
+import { buttonVariants } from "@web/components/ui/button";
 import { cn } from "@web/lib/utils";
 import { Check, Copy, RotateCcw, Search } from "lucide-react";
 import { useState } from "react";
@@ -12,7 +16,7 @@ type Props = {
 	onRetry: () => void;
 };
 
-/** 单条回答操作行：复制 / 重试 / 普通搜索。 */
+/** 单条回答操作行：复制 / 重试 / 普通搜索（MessageActions + MessageAction）。 */
 export function ChatMessageActions({ text, question, canRetry, onRetry }: Props) {
 	const [copied, setCopied] = useState(false);
 	const searchHref = question
@@ -31,30 +35,20 @@ export function ChatMessageActions({ text, question, canRetry, onRetry }: Props)
 	};
 
 	return (
-		<div className="flex flex-wrap gap-1 mt-2">
+		<MessageActions className="mt-2">
 			{text.trim() ? (
-				<Button
-					type="button"
-					variant="ghost"
-					size="xs"
+				<MessageAction
+					label="复制回答"
+					tooltip="复制回答"
 					onClick={copy}
-					aria-label="复制回答"
 				>
 					{copied ? <Check /> : <Copy />}
-					复制
-				</Button>
+				</MessageAction>
 			) : null}
 			{canRetry ? (
-				<Button
-					type="button"
-					variant="ghost"
-					size="xs"
-					onClick={onRetry}
-					aria-label="重试"
-				>
+				<MessageAction label="重试" tooltip="重试" onClick={onRetry}>
 					<RotateCcw />
-					重试
-				</Button>
+				</MessageAction>
 			) : null}
 			<Link
 				to={searchHref}
@@ -63,6 +57,6 @@ export function ChatMessageActions({ text, question, canRetry, onRetry }: Props)
 				<Search />
 				普通搜索
 			</Link>
-		</div>
+		</MessageActions>
 	);
 }

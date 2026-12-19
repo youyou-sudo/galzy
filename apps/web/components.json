@@ -23,6 +23,7 @@
   "menuAccent": "subtle",
   "registries": {
     "@animate-ui": "https://animate-ui.com/r/{name}.json",
-    "@shadcnblocks": "https://shadcnblocks.com/r/{name}.json"
+    "@shadcnblocks": "https://shadcnblocks.com/r/{name}.json",
+    "@ai-elements": "https://ai-sdk.dev/elements/api/registry/{name}.json"
   }
 }

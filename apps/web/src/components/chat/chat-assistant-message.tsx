@@ -1,4 +1,4 @@
-import { Sparkles } from "lucide-react";
+import { Message, MessageContent } from "@web/components/ai-elements/message";
 import { ChatErrorCard } from "./chat-error-card";
 import { ChatMarkdown } from "./chat-markdown";
 import { ChatMessageActions } from "./chat-message-actions";
@@ -25,15 +25,14 @@ export function ChatAssistantMessage({ item, question, onRetry }: Props) {
 	const showSources = item.sources.length > 0;
 
 	return (
-		<div
-			className="flex gap-2.5 items-start animate-in fade-in duration-150"
+		<Message
+			from="assistant"
+			data-chat-assistant
+			className="max-w-full gap-1.5 animate-in fade-in duration-150"
 			aria-live="polite"
 			aria-busy={isStreaming}
 		>
-			<div className="flex justify-center items-center mt-0.5 size-7 shrink-0 text-primary bg-primary/10 rounded-lg">
-				<Sparkles className="size-4" />
-			</div>
-			<div className="flex-1 min-w-0">
+			<MessageContent className="gap-1.5 w-full max-w-full overflow-visible">
 				<ChatStatusLine
 					lines={item.statusLines}
 					active={item.status === "searching" || item.status === "submitting"}
@@ -76,7 +75,7 @@ export function ChatAssistantMessage({ item, question, onRetry }: Props) {
 						onRetry={onRetry}
 					/>
 				) : null}
-			</div>
-		</div>
+			</MessageContent>
+		</Message>
 	);
 }

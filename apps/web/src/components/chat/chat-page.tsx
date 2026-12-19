@@ -1,7 +1,10 @@
 import { useAuthSession } from "@web/lib/use-auth-session";
-import { ArrowDown } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button } from "@web/components/ui/button";
+import {
+	Conversation,
+	ConversationContent,
+	ConversationScrollButton,
+} from "@web/components/ai-elements/conversation";
 import { redirectToLogin } from "./chat-auth";
 import { ChatComposer } from "./chat-composer";
 import { ChatEmpty } from "./chat-empty";
@@ -47,34 +50,15 @@ export function ChatPage() {
 	const [isGenerating, setIsGenerating] = useState(false);
 	const [cooldown, setCooldown] = useState(0);
 	const [banner, setBanner] = useState<string | null>(null);
-	const [showJump, setShowJump] = useState(false);
 
 	const conversationIdRef = useRef(newId());
 	const abortRef = useRef<AbortController | null>(null);
 	const pendingHistoryRef = useRef<ChatMessage[]>([]);
 	const lastQuestionRef = useRef("");
 	const questionByAssistantRef = useRef(new Map<string, string>());
-	const scrollRef = useRef<HTMLDivElement>(null);
-	const autoFollowRef = useRef(true);
 	const deltaBufferRef = useRef("");
 	const deltaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const activeAssistantRef = useRef<string | null>(null);
-
-	const scrollToBottom = useCallback((behavior: ScrollBehavior = "auto") => {
-		const el = scrollRef.current;
-		if (!el) return;
-		if (typeof el.scrollTo === "function") {
-			el.scrollTo({ top: el.scrollHeight, behavior });
-		} else {
-			el.scrollTop = el.scrollHeight;
-		}
-		autoFollowRef.current = true;
-		setShowJump(false);
-	}, []);
-
-	useEffect(() => {
-		if (autoFollowRef.current) scrollToBottom();
-	}, [items, scrollToBottom]);
 
 	useEffect(() => {
 		if (cooldown <= 0) return;
@@ -455,15 +439,6 @@ export function ChatPage() {
 		[authenticated, send],
 	);
 
-	const onScroll = useCallback(() => {
-		const el = scrollRef.current;
-		if (!el) return;
-		const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-		const follow = distance <= 80;
-		autoFollowRef.current = follow;
-		setShowJump(!follow && el.scrollHeight > el.clientHeight);
-	}, []);
-
 	const questionFor = useCallback(
 		(assistantId: string) => questionByAssistantRef.current.get(assistantId),
 		[],
@@ -474,36 +449,37 @@ export function ChatPage() {
 		.find((item): item is AssistantDisplayItem => item.role === "assistant");
 
 	return (
-		<div className="flex flex-col mx-auto w-full max-w-3xl min-h-[calc(100dvh-8rem)]">
+		<div className="flex flex-col mx-auto w-full max-w-3xl h-[calc(100dvh-var(--app-header-height)-9.5rem)] min-h-[20rem]">
 			<ChatHeader />
-			<div
-				ref={scrollRef}
-				onScroll={onScroll}
-				className="relative flex-1 pb-4 overflow-y-auto"
+			<Conversation
+				data-chat-conversation
+				className="relative flex-1 min-h-0"
 			>
-				{items.length === 0 ? (
-					<ChatEmpty onPick={onPick} disabled={isPending || isGenerating} />
-				) : (
-					<>
-						<ChatMessages items={items} onRetry={retry} questionFor={questionFor} />
-						{lastAssistant?.status === "no_results" ? (
-							<ChatEmpty onPick={onPick} disabled={isPending || isGenerating} />
-						) : null}
-					</>
-				)}
-				{showJump ? (
-					<Button
-						type="button"
-						size="sm"
-						variant="outline"
-						className="fixed right-4 bottom-28 z-20 shadow-md"
-						onClick={() => scrollToBottom("smooth")}
-					>
-						<ArrowDown />
-						回到底部
-					</Button>
-				) : null}
-			</div>
+				<ConversationContent className="flex flex-col gap-5 px-1 pb-4">
+					{items.length === 0 ? (
+						<ChatEmpty onPick={onPick} disabled={isPending || isGenerating} />
+					) : (
+						<>
+							<ChatMessages
+								items={items}
+								onRetry={retry}
+								questionFor={questionFor}
+							/>
+							{lastAssistant?.status === "no_results" ? (
+								<ChatEmpty
+									onPick={onPick}
+									disabled={isPending || isGenerating}
+								/>
+							) : null}
+						</>
+					)}
+				</ConversationContent>
+				<ConversationScrollButton
+					data-chat-jump
+					aria-label="回到底部"
+					title="回到底部"
+				/>
+			</Conversation>
 			<ChatComposer
 				value={input}
 				onChange={setInput}
