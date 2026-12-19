@@ -20,6 +20,7 @@ const anchorSpy = vi.hoisted(() => ({
 }));
 
 vi.mock("@web/lib/anchor-scroll", () => ({
+	ANCHOR_FOLLOW_MS: 6_000,
 	scrollElementToTop: (el: Element) => {
 		anchorSpy.targets.push(el);
 		return anchorSpy.cancel;

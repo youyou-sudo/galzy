@@ -1,5 +1,9 @@
 import { SPOTLIGHT_SHOW_MS } from "@web/components/shared/spotlight-frame";
-import { type AnchorScroll, scrollElementToTop } from "@web/lib/anchor-scroll";
+import {
+	ANCHOR_FOLLOW_MS,
+	type AnchorScroll,
+	scrollElementToTop,
+} from "@web/lib/anchor-scroll";
 import { useEffect, useRef, useState } from "react";
 
 /**
@@ -145,7 +149,11 @@ export function useCommentAnchor(): CommentAnchor {
 			// 上一段还在播就停掉，别让两段动画抢滚动
 			cancelRunningScroll();
 			setTarget(element);
-			cancelScroll = scrollElementToTop(element);
+			// 跟随窗口必须覆盖图片晚到的 settle 窗口，但不晚于高亮生命周期之后太久：
+			// 动画结束后图片到达会把上方内容撑开（布局位移），窗口内把锚点带回原位。
+			cancelScroll = scrollElementToTop(element, {
+				followMs: ANCHOR_FOLLOW_MS,
+			});
 			clearHideTimer();
 			setShown(true);
 			hideTimer = setTimeout(() => {
