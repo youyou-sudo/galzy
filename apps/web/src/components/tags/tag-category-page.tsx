@@ -2,13 +2,8 @@ import { Link } from "@web/lib/nav";
 import { EmptyState } from "@web/components/shared/empty-state";
 import { PageHeader } from "@web/components/shared/page-header";
 import { TagSortBar, tagMetricsTitle } from "@web/components/tags/tag-sort-bar";
-import {
-	TagTooltip,
-	TagTooltipContent,
-} from "@web/components/tags/tag-tooltip";
 import { Button } from "@web/components/ui/button";
 import { Skeleton } from "@web/components/ui/skeleton";
-import { TooltipTrigger } from "@web/components/ui/tooltip";
 import { cn } from "@web/lib/utils";
 import type {
 	TagGroupCategory,
@@ -230,35 +225,34 @@ function CategoryTagList({
 /**
  * 分类页的一行标签。
  *
- * memo 是刻意加的：一次切换要动上千行，逐行重渲染（每行还挂着 tooltip
- * 上下文）是这里最大的一笔开销；换排序时每行的 props（tag 对象）都没变，
+ * memo 是刻意加的：一次切换要动上千行，逐行重渲染是这里最大的一笔
+ * 开销；换排序时每行的 props（tag 对象）都没变，
  * 整行跳过，React 只需要重排已有的 DOM 节点。
  */
 const TagRow = memo(function TagRow({ tag }: { tag: TagHubTag }) {
-	// 尾部固定显示收录游戏数（见 tags-page 的同名说明）
+	// 尾部固定显示收录游戏数（见 tags-page 的同名说明）。
+	// 指标提示不再逐行挂 Base UI Tooltip（2472 行时每行生成
+	// base-ui-_R_x 触发 id + data-base-ui-tooltip-trigger 等属性并建
+	// tooltip 运行时实例，生产 SSR HTML 净减约 151KB）。改原生 title：
+	// 零运行时、SSR 零额外节点；指标文本与原来浮层完全一致。代价只是
+	// 浮层样式与延迟由浏览器决定（原生提示停留约 1s 后出现）。
 	return (
 		<li className="min-w-0">
-			<TagTooltip>
-				<TooltipTrigger
-					render={
-						<Link
-							to="/tags/:tagId"
-							params={{ tagId: tag.id }}
-							// 点击时回写展示名，标签详情 pending 态复用
-							onClick={() => tagHeroActions.fromTag(tag)}
-							className="flex gap-3 items-baseline px-1.5 py-[5px] -mx-1.5 text-xs leading-[18px] no-underline rounded-sm border-b border-border/70 transition-colors duration-200 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
-						>
-							<span className="flex-1 min-w-0 truncate">{tag.name}</span>
-							{tag.vnCount > 0 && (
-								<span className="shrink-0 font-mono tabular-nums text-muted-foreground/80">
-									{tag.vnCount}
-								</span>
-							)}
-						</Link>
-					}
-				/>
-				<TagTooltipContent>{tagMetricsTitle(tag)}</TagTooltipContent>
-			</TagTooltip>
+			<Link
+				to="/tags/:tagId"
+				params={{ tagId: tag.id }}
+				// 点击时回写展示名，标签详情 pending 态复用
+				onClick={() => tagHeroActions.fromTag(tag)}
+				title={tagMetricsTitle(tag)}
+				className="flex gap-3 items-baseline px-1.5 py-[5px] -mx-1.5 text-xs leading-[18px] no-underline rounded-sm border-b border-border/70 transition-colors duration-200 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+			>
+				<span className="flex-1 min-w-0 truncate">{tag.name}</span>
+				{tag.vnCount > 0 && (
+					<span className="shrink-0 font-mono tabular-nums text-muted-foreground/80">
+						{tag.vnCount}
+					</span>
+				)}
+			</Link>
 		</li>
 	);
 });
