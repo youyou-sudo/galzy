@@ -12,7 +12,7 @@ import {
   vnTitles,
   zhtags,
 } from '@api/libs'
-import { getRedisClient, isRedisEnabled } from '@api/libs/redis'
+import { incrKv, isRedisEnabled } from '@api/libs/redis'
 import { getWeekKey } from '@api/libs/time-window'
 import { and, eq, inArray, isNull, or } from 'drizzle-orm'
 import { status } from 'elysia'
@@ -34,9 +34,8 @@ async function hitViewRateLimit(
   if (!isRedisEnabled) return false
   try {
     const key = `galzy:views:rl:${scope}:${ip}`
-    const count = await getRedisClient().incr(key)
-    if (count === 1)
-      await getRedisClient().expire(key, VIEW_RATE_WINDOW_SECONDS)
+    // incrKv 内用 Lua 原子完成 INCR+首次 EXPIRE，避免两步分离留下无 TTL 计数器（报告 V4）。
+    const count = await incrKv(key, VIEW_RATE_WINDOW_SECONDS)
     return count > VIEW_RATE_LIMIT
   } catch {
     return false

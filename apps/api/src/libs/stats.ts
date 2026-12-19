@@ -18,7 +18,7 @@
 import { sql } from 'drizzle-orm'
 import { db } from '../db/client'
 import { statWindows } from '../db/schema/services'
-import { getWeekKey } from './time-window'
+import { getWriteWeekKey } from './time-window'
 
 /** 计数维度：与 galrc_stat_windows.kind 一一对应。 */
 export type StatKind = 'game_view' | 'tag_view' | 'game_download' | 'topic_view'
@@ -49,8 +49,9 @@ export const gameDownloadCountSql = (gameIdExpr: string): string =>
  * - 单条语句完成，无读改写竞态：`ON CONFLICT … DO UPDATE SET total = total + excluded.total`；
  * - 同一批里的重复 target 先合并计数：一条 INSERT 里出现两行相同主键会直接报
  *   "ON CONFLICT DO UPDATE command cannot affect row a second time"；
- * - 窗口起点用 getWeekKey()（本地时区周一，周一当天仍记上一周），与排行榜读取口径
- *   完全一致，见 libs/time-window.ts。
+ * - 窗口起点用 getWriteWeekKey()（真实周一）：周一事件记入新周，周二起被
+ *   排行榜读取口径（getWeekKey）正确计入；读取侧周一仍展示上周榜，见
+ *   libs/time-window.ts。
  *
  * 调用方对写入失败的语义：浏览/下载计数属于旁路统计，业务方一律 `.catch()` 后
  * 放行，不要因为计数失败影响主流程。
@@ -65,7 +66,7 @@ export async function bumpStatWindows(
     if (id) counts.set(id, (counts.get(id) ?? 0) + 1)
   }
   if (counts.size === 0) return
-  const windowStart = getWeekKey()
+  const windowStart = getWriteWeekKey()
   await db
     .insert(statWindows)
     .values(

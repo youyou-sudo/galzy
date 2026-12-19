@@ -57,6 +57,16 @@ export function getWeekKey(now: Date = new Date()): string {
 }
 
 /**
+ * 写入侧周窗口标识：真实周一（本周一），不做展示回退。
+ * 周一事件必须记入新周窗口，否则周二起读榜（getWeekKey 切到本周）时
+ * window_start >= 阈值 不包含上一周行，周一的统计被永久漏计（报告 V2）。
+ * 读取侧仍用 getWeekKey，周一当日展示上周榜单的既有口径不变。
+ */
+export function getWriteWeekKey(now: Date = new Date()): string {
+  return localDateKey(getWeekStart(now))
+}
+
+/**
  * 时间窗聚合结果的缓存键标识：周窗口 + 月窗口。
  *
  * 时间窗聚合（热门榜、标签库的「本周 / 本月热门」）只能服务同一个窗口：窗口一
