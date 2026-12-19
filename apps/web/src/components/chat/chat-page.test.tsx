@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ChatPage } from "./chat-page";
 
 const { redirectToLogin } = vi.hoisted(() => ({ redirectToLogin: vi.fn() }));
@@ -21,6 +21,15 @@ vi.mock("@web/lib/nav", () => ({
 		</a>
 	),
 }));
+
+beforeAll(() => {
+	// use-stick-to-bottom（AI Elements Conversation）依赖 ResizeObserver，jsdom 未实现
+	globalThis.ResizeObserver = class {
+		observe() {}
+		unobserve() {}
+		disconnect() {}
+	} as unknown as typeof ResizeObserver;
+});
 
 afterEach(() => {
 	cleanup();

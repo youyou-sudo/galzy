@@ -29,11 +29,10 @@ function withSseHeartbeat(
 ): ReadableStream<Uint8Array> {
 	const reader = body.getReader();
 	const encoder = new TextEncoder();
-	let pendingRead: Promise<ReadableStreamReadResult<Uint8Array>> | null = null;
+	let pendingRead: Promise<{ done: boolean; value?: Uint8Array }> | null = null;
 	return new ReadableStream<Uint8Array>({
 		async pull(controller) {
-			if (!pendingRead) pendingRead = reader.read();
-			const readPromise = pendingRead;
+			const readPromise = (pendingRead ??= reader.read());
 			let timer: ReturnType<typeof setTimeout> | undefined;
 			const timeout = new Promise<"heartbeat">((resolve) => {
 				timer = setTimeout(() => resolve("heartbeat"), intervalMs);
@@ -53,7 +52,7 @@ function withSseHeartbeat(
 					controller.close();
 					return;
 				}
-				controller.enqueue(result.r.value);
+				if (result.r.value) controller.enqueue(result.r.value);
 			} catch {
 				if (timer) clearTimeout(timer);
 				pendingRead = null;
