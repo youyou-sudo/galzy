@@ -281,13 +281,15 @@ export const TaskLifecycle = {
       .where(
         and(
           eq(queueJob.id, jobId),
-          inArray(queueJob.status, ['queued', 'running']),
+          inArray(queueJob.status, ['queued', 'running', 'interrupted']),
         ),
       )
       .returning({ id: queueJob.id })
       .then((rows: { id: string }[]) => {
         if (rows.length === 0)
-          console.warn('[queue] markCompleted 未生效（行不存在或已终态）: jobId=' + jobId)
+          console.warn(
+            '[queue] markCompleted 未生效（行不存在或已终态）: jobId=' + jobId,
+          )
       })
   },
   async markFailed(jobId: string, error: string) {
@@ -297,13 +299,15 @@ export const TaskLifecycle = {
       .where(
         and(
           eq(queueJob.id, jobId),
-          inArray(queueJob.status, ['queued', 'running']),
+          inArray(queueJob.status, ['queued', 'running', 'interrupted']),
         ),
       )
       .returning({ id: queueJob.id })
       .then((rows: { id: string }[]) => {
         if (rows.length === 0)
-          console.warn('[queue] markFailed 未生效（行不存在或已终态）: jobId=' + jobId)
+          console.warn(
+            '[queue] markFailed 未生效（行不存在或已终态）: jobId=' + jobId,
+          )
       })
   },
   /** 死信：重试耗尽后进入 DLQ（由 queue.events jobMovedToDeadLetter 驱动）。 */
@@ -318,13 +322,20 @@ export const TaskLifecycle = {
       .where(
         and(
           eq(queueJob.id, jobId),
-          inArray(queueJob.status, ['queued', 'running', 'failed']),
+          inArray(queueJob.status, [
+            'queued',
+            'running',
+            'failed',
+            'interrupted',
+          ]),
         ),
       )
       .returning({ id: queueJob.id })
       .then((rows: { id: string }[]) => {
         if (rows.length === 0)
-          console.warn('[queue] markDeadLetter 未生效（行不存在或已终态）: jobId=' + jobId)
+          console.warn(
+            '[queue] markDeadLetter 未生效（行不存在或已终态）: jobId=' + jobId,
+          )
       })
   },
   /** 死信重放（republish）：回到 queued，等待重新消费。 */
@@ -337,13 +348,14 @@ export const TaskLifecycle = {
         finishedAt: null,
         progress: 0,
       })
-      .where(
-        and(eq(queueJob.id, jobId), eq(queueJob.status, 'dead-letter')),
-      )
+      .where(and(eq(queueJob.id, jobId), eq(queueJob.status, 'dead-letter')))
       .returning({ id: queueJob.id })
       .then((rows: { id: string }[]) => {
         if (rows.length === 0)
-          console.warn('[queue] markRequeued 未生效（行不存在或非 dead-letter）: jobId=' + jobId)
+          console.warn(
+            '[queue] markRequeued 未生效（行不存在或非 dead-letter）: jobId=' +
+              jobId,
+          )
       })
   },
   /** 进程异常重启对账：把上次遗留的 running 标记为 interrupted。 */
