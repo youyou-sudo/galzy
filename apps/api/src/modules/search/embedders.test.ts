@@ -31,6 +31,14 @@ describe('buildRestEmbedders', () => {
     })
   })
 
+  test('文档模板为空/未传时省略该字段回落 Meilisearch 默认值', () => {
+    const { documentTemplate: _omit, ...withoutTemplate } = input
+    const empty = buildRestEmbedders({ ...input, documentTemplate: '' })
+    const omitted = buildRestEmbedders(withoutTemplate)
+    expect(empty?.default).not.toHaveProperty('documentTemplate')
+    expect(omitted?.default).not.toHaveProperty('documentTemplate')
+  })
+
   test('可指定其它嵌入器名', () => {
     expect(Object.keys(buildRestEmbedders(input, 'custom') ?? {})).toEqual([
       'custom',

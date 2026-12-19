@@ -89,44 +89,52 @@ export function EmbeddersTab() {
 	const [template, setTemplate] = useState("");
 
 	const serverConfig = useMemo(() => parseEmbedder(data), [data]);
+	// 无配置时以空表单为基线：任一字段有值即脏，否则按钮永久置灰。
+	const baseline = useMemo(
+		() => ({
+			url: serverConfig?.url ?? "",
+			apiKey: serverConfig?.apiKey ?? "",
+			model: serverConfig?.model ?? "",
+			maxBytes: serverConfig?.documentTemplateMaxBytes,
+			template: serverConfig?.documentTemplate ?? "",
+		}),
+		[serverConfig],
+	);
 	const dataFingerprint = useMemo(
-		() => (serverConfig ? JSON.stringify(serverConfig) : null),
+		() => (serverConfig ? JSON.stringify(serverConfig) : "__none__"),
 		[serverConfig],
 	);
 	const lastFingerprintRef = useRef<string | null>(null);
 
 	// 仅在服务端数据变化时回填表单（非用户编辑导致的 refetch）
 	useEffect(() => {
-		if (!serverConfig) return;
 		if (lastFingerprintRef.current === dataFingerprint) return;
 		lastFingerprintRef.current = dataFingerprint;
-		setUrl(serverConfig.url ?? "");
-		setApiKey(serverConfig.apiKey ?? "");
-		setModel(serverConfig.model ?? "");
-		setMaxBytes(serverConfig.documentTemplateMaxBytes);
-		setTemplate(serverConfig.documentTemplate ?? "");
-	}, [serverConfig, dataFingerprint]);
+		setUrl(baseline.url);
+		setApiKey(baseline.apiKey);
+		setModel(baseline.model);
+		setMaxBytes(baseline.maxBytes);
+		setTemplate(baseline.template);
+	}, [baseline, dataFingerprint]);
 
-	const isDirty = useMemo(() => {
-		if (!serverConfig) return false;
-		return (
-			url !== (serverConfig.url ?? "") ||
-			apiKey !== (serverConfig.apiKey ?? "") ||
-			model !== (serverConfig.model ?? "") ||
-			maxBytes !== serverConfig.documentTemplateMaxBytes ||
-			template !== (serverConfig.documentTemplate ?? "")
-		);
-	}, [url, apiKey, model, maxBytes, template, serverConfig]);
+	const isDirty = useMemo(
+		() =>
+			url !== baseline.url ||
+			apiKey !== baseline.apiKey ||
+			model !== baseline.model ||
+			maxBytes !== baseline.maxBytes ||
+			template !== baseline.template,
+		[url, apiKey, model, maxBytes, template, baseline],
+	);
 
 	const handleReset = useCallback(() => {
-		if (!serverConfig) return;
-		setUrl(serverConfig.url ?? "");
-		setApiKey(serverConfig.apiKey ?? "");
-		setModel(serverConfig.model ?? "");
-		setMaxBytes(serverConfig.documentTemplateMaxBytes);
-		setTemplate(serverConfig.documentTemplate ?? "");
-		toast.info("已还原至服务端配置");
-	}, [serverConfig]);
+		setUrl(baseline.url);
+		setApiKey(baseline.apiKey);
+		setModel(baseline.model);
+		setMaxBytes(baseline.maxBytes);
+		setTemplate(baseline.template);
+		toast.info(serverConfig ? "已还原至服务端配置" : "已清空表单");
+	}, [baseline, serverConfig]);
 
 	const saveMutation = useAdminMutation<unknown, EmbedderPayload>({
 		mutationFn: (payload) => updateEmbedders({ data: payload }),
@@ -145,11 +153,22 @@ export function EmbeddersTab() {
 			toast.error("请填写 API 端点与模型名称");
 			return;
 		}
+		if (
+			maxBytes !== undefined &&
+			(!Number.isFinite(maxBytes) ||
+				!Number.isInteger(maxBytes) ||
+				maxBytes < 1)
+		) {
+			toast.error("文档模板最大字节数必须是不小于 1 的整数");
+			return;
+		}
 		saveMutation.mutate({
 			url,
 			embeddingApiKey: apiKey,
 			model,
-			documentTemplateMaxBytes: maxBytes ?? 0,
+			// 留空回退 Meilisearch 默认 400；0 会被 BFF validator 与 Meilisearch 拒绝
+			documentTemplateMaxBytes: maxBytes ?? 400,
+			// 空模板放行：后端省略该字段，回落 Meilisearch 默认模板
 			documentTemplate: template,
 		});
 	};
@@ -274,10 +293,11 @@ export function EmbeddersTab() {
 									const value = event.target.value;
 									setMaxBytes(value === "" ? undefined : Number(value));
 								}}
-								placeholder="0 = 无限制"
+								placeholder="400"
 							/>
 							<FieldDescription>
-								单个文档嵌入时的最大字节数，0 表示无限制
+								单个文档嵌入时的最大字节数，留空按 400 发送，必须是不小于 1
+								的整数
 							</FieldDescription>
 						</FieldContent>
 					</Field>
@@ -297,7 +317,8 @@ export function EmbeddersTab() {
 								className="font-mono text-xs"
 							/>
 							<FieldDescription>
-								Liquid 模板语法，用于将文档字段渲染为嵌入文本
+								Liquid 模板语法，用于将文档字段渲染为嵌入文本；留空则使用
+								Meilisearch 默认模板
 							</FieldDescription>
 						</FieldContent>
 					</Field>

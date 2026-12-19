@@ -43,8 +43,9 @@ export namespace SearchModel {
     url: t.String(),
     embeddingApiKey: t.String(),
     model: t.String(),
-    documentTemplateMaxBytes: t.Number(),
-    documentTemplate: t.String(),
+    documentTemplateMaxBytes: t.Number({ minimum: 1 }),
+    // 可选：前端空模板时省略，回落 Meilisearch 默认模板
+    documentTemplate: t.Optional(t.String()),
   })
   export const meilisearchSearchableAttributesUpdate = t.Object({
     fields: t.Array(t.String()),

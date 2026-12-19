@@ -8,7 +8,8 @@ export type RestEmbedderInput = {
   embeddingApiKey: string
   model: string
   documentTemplateMaxBytes: number
-  documentTemplate: string
+  /** 空/未传时省略该字段，回落 Meilisearch 默认文档模板 */
+  documentTemplate?: string
 }
 
 /**
@@ -35,7 +36,9 @@ export function buildRestEmbedders(
           '{{..}}',
         ],
       },
-      documentTemplate: input.documentTemplate,
+      ...(input.documentTemplate
+        ? { documentTemplate: input.documentTemplate }
+        : {}),
     },
   }
 }
