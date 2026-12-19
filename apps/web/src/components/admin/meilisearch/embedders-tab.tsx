@@ -38,7 +38,12 @@ type EmbedderPayload = {
 	documentTemplate: string;
 };
 
-/** 从 API 响应中提取第一个 embedder 配置 */
+/** 与后端 normalizeEmbeddingApiKey 对等：去掉用户粘贴的 Bearer 前缀 */
+function normalizeApiKey(value: string): string {
+	return value.replace(/^\s*Bearer\s+/i, "").trim();
+}
+
+/** 从 API 响应中提取第一个 embedder 配置（后端已归一化为扁平形状） */
 function parseEmbedder(raw: unknown): EmbedderConfig | null {
 	if (!raw || typeof raw !== "object") return null;
 	const response = raw as EmbeddersResponse;
@@ -66,6 +71,7 @@ function optimisticEmbedders(
 			: {};
 	base.default = {
 		...existing,
+		source: "rest",
 		url: payload.url,
 		apiKey: payload.embeddingApiKey,
 		model: payload.model,
@@ -164,7 +170,7 @@ export function EmbeddersTab() {
 		}
 		saveMutation.mutate({
 			url,
-			embeddingApiKey: apiKey,
+			embeddingApiKey: normalizeApiKey(apiKey),
 			model,
 			// 留空回退 Meilisearch 默认 400；0 会被 BFF validator 与 Meilisearch 拒绝
 			documentTemplateMaxBytes: maxBytes ?? 400,

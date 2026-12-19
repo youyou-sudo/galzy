@@ -17,12 +17,13 @@ export interface MeiliStats {
 
 // ─── Embedders ────────────────────────────────────────────────
 
+/** 后端 getEmbedders 归一化后的扁平形状（与表单字段一一对应） */
 export interface EmbedderConfig {
 	source: string;
 	url: string;
 	apiKey: string;
 	model: string;
-	documentTemplateMaxBytes: number;
+	documentTemplateMaxBytes?: number;
 	documentTemplate: string;
 }
 
