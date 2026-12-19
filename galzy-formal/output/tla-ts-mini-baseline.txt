@@ -1,0 +1,3 @@
+$ node galzy-formal/tools/package/dist/cli.js galzy-formal/output/mini-test.ts -deadlock (tla@0.0.22; official docs bank.ts example with guard)
+exit=255
+TlaStackLimitError: tla-ts can't check this program within the stack: its check overflowed its 8 MB stack

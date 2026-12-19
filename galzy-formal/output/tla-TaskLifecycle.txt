@@ -1,0 +1,48 @@
+$ node galzy-formal/tools/package/dist/cli.js galzy-formal/tla/TaskLifecycle.tla -config galzy-formal/tla/TaskLifecycle.cfg -deadlock (tla@0.0.22)
+exit=12
+TLC2 Version 0.0.22 (rev: tla-ts)
+Running breadth-first search Model-Checking with fp 41 and seed -8553787215889462270 with 1 worker on 16 cores with 4288MB heap and 64MB offheap memory [pid: 27772] (Windows_NT 10.0.26200 x64, Node.js 25.6.1 64bit, MSBDiskFPSet, DiskStateQueue).
+Parsing file C:\Users\Administrator\.eta\worktrees\f5818b9c-e16b-4995-ab2f-5234d7dc0704\task-14\galzy-formal\tla\TaskLifecycle.tla (file:C:%5CUsers%5CAdministrator%5C.eta%5Cworktrees%5Cf5818b9c-e16b-4995-ab2f-5234d7dc0704%5Ctask-14/galzy-formal/tla/TaskLifecycle.tla)
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-5423817429875971468\Naturals.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-5423817429875971468\_TLCTrace.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-5423817429875971468\TLC.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-5423817429875971468\TLCExt.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-5423817429875971468\Sequences.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-5423817429875971468\FiniteSets.tla
+Parsing file C:\Users\Administrator\AppData\Local\Temp\tlc-5423817429875971468\Integers.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module Integers
+Semantic processing of module TLCExt
+Semantic processing of module _TLCTrace
+Semantic processing of module TaskLifecycle
+Linting of module TLCExt
+Linting of module _TLCTrace
+Linting of module TaskLifecycle
+Starting... (2026-12-19 14:39:27)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-19 14:39:27.
+Error: Invariant CompletedIsStable is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ lastWasInterrupt = FALSE
+/\ status = "queued"
+/\ everCompleted = FALSE
+
+State 2: <MarkCompleted line 7, col 18 to line 7, col 92 of module TaskLifecycle>
+/\ lastWasInterrupt = FALSE
+/\ status = "completed"
+/\ everCompleted = TRUE
+
+State 3: <MarkRunning line 6, col 16 to line 6, col 90 of module TaskLifecycle>
+/\ lastWasInterrupt = FALSE
+/\ status = "running"
+/\ everCompleted = TRUE
+
+14 states generated, 7 distinct states found, 3 states left on queue.
+The depth of the complete state graph search is 3.
+Finished in 00s at (2026-12-19 14:39:27)
+Trace exploration spec path: galzy-formal/tla/TaskLifecycle_TTrace_1797662367.tla
+

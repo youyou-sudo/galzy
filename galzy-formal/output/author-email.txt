@@ -1,0 +1,4 @@
+$ node --stack-size=65536 galzy-formal/tools/package/dist/cli.js galzy-formal/models/author-email.tla.ts -deadlock  (tla@0.0.22)
+exit=255
+
+TlaStackLimitError: tla-ts can't check this program within the stack: its check overflowed its 8 MB stack

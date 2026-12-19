@@ -145,12 +145,26 @@ export const getKvTime = async (key: string) => {
  * 供 better-auth 的 secondaryStorage.increment 等「计数器 + 过期」场景使用；
  * 只有从 0 → 1 的那次才设置 TTL，后续自增不重置过期时间。
  */
+const INCR_WITH_TTL_SCRIPT = `
+local v = redis.call("INCR", KEYS[1])
+if v == 1 and ARGV[1] ~= "0" then
+  redis.call("EXPIRE", KEYS[1], ARGV[1])
+end
+return v
+`
+
 export const incrKv = async (key: string, time?: number) => {
   return safeRedisOp(
     async (client) => {
-      const value = await client.incr(key)
-      if (time && value === 1) await client.expire(key, time)
-      return value
+      // INCR 与首次 EXPIRE 用 Lua 合并为一条原子命令，避免两步之间
+      // 故障导致计数器永久无 TTL（报告 V4）。
+      const value = await client.send('EVAL', [
+        INCR_WITH_TTL_SCRIPT,
+        '1',
+        key,
+        time ? String(time) : '0',
+      ])
+      return Number(value)
     },
     0,
     `incrKv(${key})`,
@@ -348,12 +362,22 @@ export const isLockHeldKv = async (key: string): Promise<boolean | null> => {
  * @param ttl 过期时间（秒）
  * @returns 是否成功占用 Key
  */
+const localIdempotentKeys = new Map<string, number>()
+
 export async function acquireIdempotentKey(
   key: string,
   ttl: number,
 ): Promise<boolean> {
-  // 开发模式 Redis 不生效：不做幂等去重，直接放行
-  if (!isRedisEnabled) return true
+  // 开发模式 Redis 不生效：用进程内集合兜底去重（单进程有效），
+  // 不再恒放行；同一 key 在 ttl 秒内重复提交被拒绝（报告 V3）。
+  if (!isRedisEnabled) {
+    const now = Date.now()
+    for (const [k, exp] of localIdempotentKeys)
+      if (exp <= now) localIdempotentKeys.delete(k)
+    if (localIdempotentKeys.has(key)) return false
+    localIdempotentKeys.set(key, now + ttl * 1000)
+    return true
+  }
   return safeRedisOp(
     async (client) => {
       const result = await client.send('SET', [

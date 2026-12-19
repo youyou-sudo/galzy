@@ -257,6 +257,8 @@ export const TaskLifecycle = {
       })
       .onConflictDoUpdate({
         target: queueJob.id,
+        // 终态行不被迟到的 markRunning 覆盖（报告 V1）：仅 queued/running 可转 running。
+        setWhere: inArray(queueJob.status, ['queued', 'running']),
         set: {
           queue,
           type: payload.type,
@@ -276,13 +278,37 @@ export const TaskLifecycle = {
         progress: 100,
         result: (result ?? null) as unknown as Record<string, unknown>,
       })
-      .where(eq(queueJob.id, jobId))
+      .where(
+        and(
+          eq(queueJob.id, jobId),
+          inArray(queueJob.status, ['queued', 'running', 'interrupted']),
+        ),
+      )
+      .returning({ id: queueJob.id })
+      .then((rows: { id: string }[]) => {
+        if (rows.length === 0)
+          console.warn(
+            '[queue] markCompleted 未生效（行不存在或已终态）: jobId=' + jobId,
+          )
+      })
   },
   async markFailed(jobId: string, error: string) {
     await db
       .update(queueJob)
       .set({ status: 'failed', finishedAt: new Date(), error })
-      .where(eq(queueJob.id, jobId))
+      .where(
+        and(
+          eq(queueJob.id, jobId),
+          inArray(queueJob.status, ['queued', 'running', 'interrupted']),
+        ),
+      )
+      .returning({ id: queueJob.id })
+      .then((rows: { id: string }[]) => {
+        if (rows.length === 0)
+          console.warn(
+            '[queue] markFailed 未生效（行不存在或已终态）: jobId=' + jobId,
+          )
+      })
   },
   /** 死信：重试耗尽后进入 DLQ（由 queue.events jobMovedToDeadLetter 驱动）。 */
   async markDeadLetter(jobId: string, reason: string) {
@@ -293,7 +319,24 @@ export const TaskLifecycle = {
         finishedAt: new Date(),
         error: reason,
       })
-      .where(eq(queueJob.id, jobId))
+      .where(
+        and(
+          eq(queueJob.id, jobId),
+          inArray(queueJob.status, [
+            'queued',
+            'running',
+            'failed',
+            'interrupted',
+          ]),
+        ),
+      )
+      .returning({ id: queueJob.id })
+      .then((rows: { id: string }[]) => {
+        if (rows.length === 0)
+          console.warn(
+            '[queue] markDeadLetter 未生效（行不存在或已终态）: jobId=' + jobId,
+          )
+      })
   },
   /** 死信重放（republish）：回到 queued，等待重新消费。 */
   async markRequeued(jobId: string) {
@@ -305,7 +348,15 @@ export const TaskLifecycle = {
         finishedAt: null,
         progress: 0,
       })
-      .where(eq(queueJob.id, jobId))
+      .where(and(eq(queueJob.id, jobId), eq(queueJob.status, 'dead-letter')))
+      .returning({ id: queueJob.id })
+      .then((rows: { id: string }[]) => {
+        if (rows.length === 0)
+          console.warn(
+            '[queue] markRequeued 未生效（行不存在或非 dead-letter）: jobId=' +
+              jobId,
+          )
+      })
   },
   /** 进程异常重启对账：把上次遗留的 running 标记为 interrupted。 */
   async reconcileInterrupted() {

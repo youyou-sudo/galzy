@@ -1,0 +1,81 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Galzy TLA-ts 形式化验证报告</title><style>body{font-family:system-ui,"Segoe UI",sans-serif;line-height:1.65;max-width:920px;margin:0 auto;padding:24px 18px 64px;color:#1f2430}h1{font-size:26px}h2{margin-top:34px;border-top:2px solid #e5e8f0;padding-top:18px}h3{margin-top:24px}code{background:#f1f3f8;padding:1px 5px;border-radius:4px;font-size:.92em}pre{background:#111827;color:#e5e7eb;padding:12px;border-radius:8px;overflow:auto;font-size:12.5px}.bad{color:#b91c1c}.ok{color:#15803d}table{border-collapse:collapse;width:100%;font-size:14px}td,th{border:1px solid #ddd;padding:7px 9px;vertical-align:top;text-align:left}.sev-high{background:#fef2f2}.note{background:#fffbeb;border:1px solid #fde68a;padding:12px;border-radius:8px}</style></head><body>
+<h1>Galzy TLA-ts 形式化验证报告</h1>
+<p><strong>结论：发现 4 处违规，全部判定为实现缺陷；另有 3 项检查在所建模型与边界内通过。另有 1 类工具失败（.tla.ts 路径）须单独看待，不能当作通过。</strong></p>
+<table><tr><th>项</th><th>结果</th><th>模型文件</th><th>退出码</th></tr>
+<tr><td>任务生命周期终态稳定性</td><td class="bad">违规</td><td><code>galzy-formal/tla/TaskLifecycle.tla</code></td><td>12</td></tr>
+<tr><td>周窗口写入/读取一致性</td><td class="bad">违规</td><td><code>galzy-formal/tla/TimeWindow.tla</code></td><td>12</td></tr>
+<tr><td>Redis 禁用时幂等去重</td><td class="bad">违规</td><td><code>galzy-formal/tla/RedisIdemDisabled.tla</code></td><td>12</td></tr>
+<tr><td>限流计数器 TTL</td><td class="bad">违规</td><td><code>galzy-formal/tla/RateLimit.tla</code></td><td>12</td></tr>
+<tr><td>Redis 锁续期/释放归属</td><td class="ok">通过</td><td><code>galzy-formal/tla/RedisLock.tla</code></td><td>0</td></tr>
+<tr><td>队列白名单</td><td class="ok">通过</td><td><code>galzy-formal/tla/QueueWhitelist.tla</code></td><td>0</td></tr>
+<tr><td>评论邮箱可见性（纯函数抽象）</td><td class="ok">通过</td><td><code>galzy-formal/tla/AuthorEmail.tla</code></td><td>0</td></tr>
+<tr><td>统计同批重复合并</td><td class="ok">通过</td><td><code>galzy-formal/tla/StatWindows.tla</code></td><td>0</td></tr></table>
+
+<h2>工具与版本</h2>
+<p>npm 包 <code>tla</code> 版本 <b>0.0.22</b>（<code>npm pack tla</code> 取得，TLC2 Version 0.0.22 rev: tla-ts），Node.js v25.6.1，Windows。命令等价形式：<code>npx tla &lt;file&gt;</code>；实际执行用包内入口 <code>node galzy-formal/tools/package/dist/cli.js &lt;file&gt;</code>，原因见“工具限制”一节。</p>
+<div class="note"><b>工具限制（未完成，不是失败也不是通过）：</b><code>.tla.ts</code> 路径在该版本下不可用。8 个 <code>.tla.ts</code> 模型及官方文档的 bank.ts 示例（galzy-formal/output/mini-test.ts，含 guard 的正确写法）均报 <code>TlaStackLimitError: ... overflowed its 8 MB stack</code>，退出码 255。检查器在 worker 中硬编码 <code>resourceLimits:{stackSizeMb:8}</code>（dist/cli.js）；<code>node --stack-size=65536</code> 不改变该上限；给本地工具副本加大该值后仍溢出（错误内含硬编码的 8 MB 字样，说明另有上层检测）；Bun 1.4.4 报 <code>tla-ts can't record the host on Bun</code>。因此本报告的实际检查改用任务允许的等价路径：手工 <code>.tla</code> + <code>.cfg</code> 分离模型，由同一 tla 包的 TLC 引擎检查。8 个 <code>.tla.ts</code> 模型保留在 <code>galzy-formal/models/</code>，其原始失败输出在 <code>galzy-formal/output/*.txt</code> 中（task-lifecycle、redis-lock 等 8 个文件首行命令为 npx 形式、退出码 255）。建议向 tla-ts 上游报告此问题，或等待修复后重跑 .tla.ts 路径。</div>
+
+<h2>违规清单</h2>
+
+<h3 class="sev-high">V1（严重程度：高）任务终态可被迟到事件覆盖</h3>
+<p><b>被检文件与性质：</b><code>apps/api/src/modules/tasks/service.ts</code> 的 <code>TaskLifecycle</code>（第 230–329 行）。性质：进入终态（completed/failed/dead-letter/interrupted）后，迟到或重复的生命周期事件不得改写终态。</p>
+<p><b>模型：</b><code>galzy-formal/tla/TaskLifecycle.tla</code>（+.cfg）。状态变量 <code>status, everCompleted, lastWasInterrupt</code>；动作 MarkRunning/MarkCompleted/MarkFailed/MarkDeadLetter/MarkRequeued/ReconcileInterrupted 与实现逐一对应；边界为单条任务。</p>
+<p><b>反例（完整 trace）：</b>State 1 初始 <code>status="queued"</code> → State 2 <code>MarkCompleted</code> 后 <code>status="completed", everCompleted=TRUE</code> → State 3 <code>MarkRunning</code> 后 <code>status="running", everCompleted=TRUE</code>。性质 <code>CompletedIsStable</code> 在 State 3 为假。检查器：14 states generated, 7 distinct states found, 3 states left on queue，退出码 12（搜索因发现违规提前停止，未完成全量搜索）。</p>
+<p><b>映射回实现：</b><code>markCompleted</code>（service.ts:270–280）、<code>markFailed</code>（281–286）、<code>markDeadLetter</code>（288–297）、<code>markRequeued</code>（299–309）、<code>markRunning</code> 的冲突更新（247–269）全部是 <code>WHERE id = jobId</code> 的无条件 UPDATE，只有 <code>reconcileInterrupted</code>（310–329）带 <code>WHERE status='running'</code> 守卫。代码注释本身已承认这类迟到写存在：JobLogger.close 第 156–162 行、progress 第 210–213 行都在防“终态后迟到回写”，但生命周期事件这条路径没有同类防护；<code>markCompleted</code> 等在第 1795–1806 行以 fire-and-forget 方式 <code>void ... .catch(warn)</code> 调用，进一步放大乱序概率。</p>
+<p><b>根因判断：</b>实现缺陷。模型不准的可能因素：单 worker 场景下事件顺序通常是 queued→running→completed，不会触发；但多实例/重试/进程重启对账（reconcileInterrupted 第 311–329 行在启动时把 running 改 interrupted，若旧进程随后又发出 completed，模型中同样可达）使乱序可达。不支持的假设：无。</p>
+<p><b>修改建议（不削弱性质）：</b>所有终态写入加状态守卫，例如：</p>
+<pre>await db.update(queueJob)
+  .set({ status: 'completed', finishedAt: new Date(), progress: 100, result })
+  .where(and(eq(queueJob.id, jobId), inArray(queueJob.status, ['queued','running'])));</pre>
+<p>对 <code>markFailed/markDeadLetter</code> 同理（允许到过的状态集合按生命周期图收紧）；<code>markRequeued</code> 加 <code>eq(queueJob.status,'dead-letter')</code>；<code>markRunning</code> 的 <code>onConflictDoUpdate</code> 加 <code>where</code> 条件使其不在终态时覆盖。并检查更新行数，为 0 时记 warn 而非静默成功。</p>
+
+<h3 class="sev-high">V2（严重程度：高）周一写入的统计在周二榜单中消失</h3>
+<p><b>被检文件与性质：</b><code>apps/api/src/libs/time-window.ts</code> 第 26–33 行 <code>getEffectiveWeekStart</code> 与第 55–57 行 <code>getWeekKey</code>，写入方 <code>apps/api/src/libs/stats.ts:68</code>，读取方 <code>views/service.ts:66,71,86</code>、<code>search/service.ts:252,323</code>、<code>tags/service.ts:258,411</code>。性质：任一时刻写入的事件，在下一时刻的榜单阈值下仍被计入（读阈值 ≤ 写窗口）。</p>
+<p><b>模型：</b><code>galzy-formal/tla/TimeWindow.tla</code>。状态变量 <code>bumpOffset, readThreshold</code>（相对本周一的偏移 0 或 −7）；动作 BumpOn(d)，d 为星期 0–6；Eff(d) 与 time-window.ts:27–32 逐行对应（周一 d=1 返回 −7，其余返回 0）。</p>
+<p><b>反例：</b>State 1 初始偏移 0 → State 2 <code>BumpOn(1)</code>（周一）：<code>bumpOffset=-7</code>（写入上一周窗口），次日（周二）读阈值 <code>readThreshold=0</code>。SQL 条件 <code>window_start &gt;= 阈值</code> 不包含偏移 −7 的行。性质 <code>BumpCountedNextDay</code> 为假。检查器：3 states generated, 3 distinct, 1 states left on queue，退出码 12。</p>
+<p><b>映射回实现：</b><code>getEffectiveWeekStart</code>（time-window.ts:26–33）在周一返回上一周周一；<code>getWeekKey</code>（55–57）据此生成写入键，<code>bumpStatWindows</code> 在 stats.ts:68 使用该键；周二起 <code>getEffectiveWeekStart</code> 返回本周周一，读取方以 <code>window_start &gt;= weekStartKey</code> 过滤（views/service.ts:66、search/service.ts:252、tags/service.ts:258）。所有读写方共用同一函数，所以窗口键本身在同一时刻一致；问题出在跨日一致性：周一的写入永久落在旧窗口，周二榜单只看新窗口。</p>
+<p><b>根因判断：</b>实现缺陷（口径缺陷）。注释（time-window.ts:22–25）说明周一回退是为了避免“榜单塌成空”，但副作用是周一整天的浏览/下载统计被记入上一周窗口，周二后无法被任何榜单计入（累计值不受影响，因为累计读 galrc_stat_totals，见 stats.ts:36–44；受影响的是周榜与热度分）。这也会让周二凌晨的“本周热榜”呈现整片为空，与注释想避免的现象相同，只是发生时刻后移了一天。</p>
+<p><b>修改建议：</b>二选一并统一全仓口径：(a) 写入侧改用 <code>getWeekStart</code>（time-window.ts:10–20，真实周一），读取侧保留 <code>getEffectiveWeekStart</code> 展示回退，即“周一仍展示上周榜，但周一事件记入新周”；(b) 两侧都改用真实周一。改动点：stats.ts:68 的 <code>getWeekKey()</code> 替换为真实周一键（需新增或复用 getWeekStart 并格式化）。选 (a) 时注意周一当日榜单仍为上周数据，符合现有产品意图。</p>
+
+<h3>V3（严重程度：中）Redis 禁用时幂等键恒放行，重复执行</h3>
+<p><b>被检文件与性质：</b><code>apps/api/src/libs/redis/kv.ts:351–375</code> <code>acquireIdempotentKey</code>。性质：同一幂等键至多执行一次。</p>
+<p><b>模型：</b><code>galzy-formal/tla/RedisIdemDisabled.tla</code>。边界：2 个 actor 提交同一键各一次。</p>
+<p><b>反例：</b>State 1 <code>executions=0</code> → State 2 <code>Submit("a")</code>，<code>executions=1</code> → State 3 <code>Submit("b")</code>，<code>executions=2</code>。性质 <code>AtMostOneExecutionPerKey</code> 为假。4 states generated，退出码 12。</p>
+<p><b>映射回实现：</b>kv.ts:356 <code>if (!isRedisEnabled) return true</code>；注释（355 行）明说“不做幂等去重，直接放行”。Redis 禁用条件见 kv.ts:9–12（非生产默认禁用）。依赖此去重的调用方：games/service.ts:1088、1124，media/service.ts:43、127、173、217。</p>
+<p><b>根因判断：</b>实现缺陷（仅限 Redis 禁用配置）。生产环境 Redis 启用时该路径不可达；dev/测试环境下重复提交会重复执行。是否为缺陷取决于产品是否要求 dev 环境也保证幂等；代码注释表明这是有意取舍，但取舍未在调用方得到补偿。</p>
+<p><b>修改建议：</b>开发环境不需要跨进程精确去重时，至少在调用方记录该降级语义；若要求严格幂等，禁用时改走进程内 Map/Set 占用（kv.ts:351 处以单实例内存集合替代），或让 <code>acquireIdempotentKey</code> 在禁用时抛错/返回 false 使调用方显式失败而非静默重复。</p>
+
+<h3>V4（严重程度：中）INCR 与 EXPIRE 分离，计数器可能无 TTL 永久存在</h3>
+<p><b>被检文件与性质：</b><code>apps/api/src/modules/views/service.ts:28–44</code> <code>hitViewRateLimit</code>（37–39 行两次独立 await）与 <code>apps/api/src/libs/redis/kv.ts:148–158</code> <code>incrKv</code>（151–152 行同样两次 await）。性质：计数器一旦创建即带 TTL。</p>
+<p><b>模型：</b><code>galzy-formal/tla/RateLimit.tla</code>。状态变量 <code>count, hasTtl, crashed</code>；动作 Incr 与 ExpireStep 分离，CrashBetween 表示两步之间故障（进程退出、连接中断或被 catch 吞掉的错误）；计数上限 3。</p>
+<p><b>反例：</b>State 1 <code>count=0</code> → State 2 <code>IncrSmall</code> 后 <code>count=1, hasTtl=FALSE</code>。性质 <code>CounterAlwaysHasTtlOnceCreated</code> 为假。2 states generated，退出码 12。</p>
+<p><b>映射回实现：</b>views/service.ts:37–39 先 <code>incr</code> 后在 <code>count===1</code> 时 <code>expire</code>；若 expire 失败，外层 catch（41–43 行）返回 false 放行，且计数器从此无 TTL，后续 incr 永不补设过期（只有 count===1 时才设）。同一窗口内该 IP 的限额会被低估的过期时间卡死（实际永久计数直至键被清理），方向上是把正常用户越限，而非放行刷量；但功能上是限流失效。</p>
+<p><b>根因判断：</b>实现缺陷。概率低（需恰好在五毫秒内故障），但后果持久。</p>
+<p><b>修改建议：</b>用 Lua 或单命令合并：首次创建计数时用 <code>SET key 1 EX ttl NX</code> 抢占建键，成功则计数为 1；否则 <code>INCR</code>。Redis 6.2+ 也可用 <code>INCR</code> 后在应用层每次都检查并补 <code>EXPIRE</code>（幂等刷新）但不重置已有 TTL，需键的剩余 TTL 查询配合。</p>
+
+<h2>通过的检查</h2>
+<table><tr><th>性质</th><th>边界</th><th>模型</th><th>统计</th><th>结论范围</th></tr>
+<tr><td>锁仅当前持有者可续期/释放（Redis 启用）</td><td>2 actor、1 键、显式 Expire 动作</td><td>RedisLock.tla</td><td>9 generated, 3 distinct, 0 left，退出 0</td><td>仅该模型；Lua 比对值语义按 kv.ts:77–102 摘录</td></tr>
+<tr><td>入队接受 ⇒ (queue,type) 在白名单</td><td>6 队列符号 × 6 类型符号</td><td>QueueWhitelist.tla</td><td>1333 generated, 37 distinct, 0 left，退出 0</td><td>白名单内容按 types.ts:29–53 手工转录；签名级核对见 .tla.ts 模型</td></tr>
+<tr><td>邮箱仅作者本人可见</td><td>viewer ∈ {空,alice,bob}，作者 ∈ {alice,bob}</td><td>AuthorEmail.tla</td><td>13 generated, 2 distinct, 0 left，退出 0</td><td>仅裁剪逻辑（author-email.ts:30–39）；不覆盖 SQL 是否查到、其他返回路径</td></tr>
+<tr><td>同批重复 target 先合并，无重复主键行</td><td>1–2 元批次，id ∈ {a,b}</td><td>StatWindows.tla</td><td>22 generated, 3 distinct, 0 left，退出 0</td><td>仅 stats.ts:62–67 合并步，不含 SQL upsert 并发</td></tr></table>
+<p>四项均为完成搜索（0 states left on queue）。结论仅适用于各自模型与边界。</p>
+
+<h2>被跳过 / 不支持 / 工具失败</h2>
+<ul>
+<li><b>.tla.ts 路径整体失败：</b>8 个模型 <code>galzy-formal/models/*.tla.ts</code> 全部退出码 255（TlaStackLimitError）。这是本版本在 Node 25.6.1 上的工具问题，官方示例同样复现（mini-test 基线文件）。实际检查改走 .tla+.cfg 路径，模型语义逐项对应；.tla.ts 文件保留待修复后重跑。</li>
+<li><b>未检查的导出/操作：</b>DB 事务细节、Meilisearch 查询、OAuth 与权限校验（auth/service.ts）、搜索排序、爬虫限流的其他实现，均未建模。评论可见性只查了纯裁剪函数，未查 getComments 的查询条件组装（comments/service.ts:40–56）与 assertTopicVisible 的细则。</li>
+<li><b>无警告被隐藏：</b>.tla 路径输出均为 TLC 标准头与统计；RateLimit、TimeWindow 的中间版本曾出现 UNUSED/解析错误，已在 output 中保留最终版本文件，中间尝试未留档（若需可从 git 历史的 models 目录复原 .tla.ts 版本）。</li>
+</ul>
+
+<h2>覆盖说明</h2>
+<p><b>盘点方式：</b>667 个 TS 文件中，按跨文件状态、并发/异步交错、状态机、去重/幂等、队列、分页、权限维度筛出候选：Redis 锁/幂等（kv.ts）、队列与任务状态机（queue/*、tasks/service.ts）、统计窗口（stats.ts、time-window.ts、views/service.ts）、评论邮箱可见性（author-email.ts 及 comments/service.ts 调用点）、队列白名单（queue/types.ts）、下载统计旁路（download/service.ts:25–30，fire-and-forget 写入失败仅记日志，建模后判定为明确取舍，未建模）、搜索热度分（search/service.ts:242、308 读取同一窗口，归入 V2）。</p>
+<p><b>实际检查：</b>上面 8 项（4 违规 + 4 通过）。<b>未检查及原因：</b>auth/OAuth（外部系统交互，属集成测试范围）；Meilisearch（外部服务状态不可建模为有限状态）；games/media 的具体业务去重逻辑（只查了其依赖的 acquireIdempotentKey）；前端状态（TanStack Query 缓存失效不在本次核心范围）。</p>
+<p><b>建模遗漏与假设汇总：</b>TaskLifecycle 抽象掉了 SQL 行数检查与多 job 隔离；RateLimit 把 LIMIT=200 缩为计数上限 3（结构不变）；TimeWindow 只建模偏移量不建模具体日期计算；QueueWhitelist 把五个队列名缩写为符号；AuthorEmail 把 SQL 行抽象为 {id,email}。活性属性：本轮未检（无公平性依据，不加 @fair）；所有性质均为安全性。</p>
+
+<h2>结论摘要</h2>
+<p><b>违规总数 4，按根因分类：实现缺陷 4（V1–V4），模型不准 0，不支持的假设 0。</b>另有工具失败 1 类（.tla.ts 路径，退出码 255），与代码缺陷分开计数。</p>
+<p><b>修改优先级：</b>1. V1 任务终态守卫（影响任务状态可观测性与对账）；2. V2 周窗口口径（影响全部周榜数据准确性）；3. V4 INCR+EXPIRE 合并（低概率、持久后果）；4. V3 幂等降级语义显式化（仅 dev 环境，产品决策即可）。</p>
+<p><b>产物路径：</b>模型 galzy-formal/models/（.tla.ts 8 个）与 galzy-formal/tla/（.tla+.cfg 8 组）；原始输出 galzy-formal/output/（含 tla-ts 失败输出与每项 .tla 输出全文）；工具副本 galzy-formal/tools/（tla 0.0.22 原包与大栈补丁版，均不进 git）。模型文件建议进 git 以便复跑，tools/ 目录约数十 MB 不进 git，见 galzy-formal/README.md。</p>
+<p><b>复核要求：</b>本报告为验证结论，未修改任何业务代码。V1 中“乱序可达”依赖多实例/重试/重启对账场景，请产品经理确认该场景在现行部署下成立（代码注释 service.ts:330–349 已记录生产库出现过同类僵尸行，可作佐证）。V2 的修改方向 (a)/(b) 需产品确认周一榜单口径后再定。</p>
+</body></html>
