@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { chatApi, relayChatStream } from "./chat";
+import { chatApi, relayChatQuota, relayChatStream } from "./chat";
 
 const realFetch = globalThis.fetch;
 
@@ -40,13 +40,108 @@ describe("relayChatStream", () => {
 		const res = await relayChatStream(request(), { apiBase: "http://api.test" });
 		expect(calls[0].url).toBe("http://api.test/chat/stream");
 		const headers = calls[0].init.headers as Headers;
-		expect(headers.get("cookie")).toBe("session=abc");
+		// 未登录且无 galzy_guest_id：沿用原 cookie 并追加新生成的游客 ID
+		const cookie = headers.get("cookie") ?? "";
+		expect(cookie).toContain("session=abc");
+		expect(cookie).toMatch(/galzy_guest_id=[0-9a-f-]{36}/);
 		expect(headers.get("content-type")).toBe("application/json");
+		expect(headers.get("x-client-ip")).toBe("");
+		expect(headers.get("x-request-id")).toBeTruthy();
 		expect(res.status).toBe(200);
 		expect(res.headers.get("content-type")).toContain("text/event-stream");
 		expect(res.headers.get("cache-control")).toBe("no-store");
 		expect(res.headers.get("x-accel-buffering")).toBe("no");
+		const setCookie = res.headers.get("set-cookie") ?? "";
+		expect(setCookie).toContain("galzy_guest_id=");
+		expect(setCookie).toContain("HttpOnly");
+		expect(setCookie).toContain("SameSite=Lax");
+		expect(setCookie).toContain("Max-Age=31536000");
 		expect(await res.text()).toContain('"text":"hi"');
+	});
+
+	it("已有合法 galzy_guest_id 时沿用且不再下发 Set-Cookie；better-auth 会话不下发游客 cookie", async () => {
+		const calls: Array<{ init: RequestInit }> = [];
+		globalThis.fetch = vi.fn(async (_url: string, init: RequestInit) => {
+			calls.push({ init });
+			return new Response("data: [DONE]\n\n", {
+				status: 200,
+				headers: { "content-type": "text/event-stream" },
+			});
+		}) as unknown as typeof fetch;
+		const guestId = "11111111-1111-4111-8111-111111111111";
+		const existing = new Request("http://web.test/api/chat/stream", {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				cookie: `galzy_guest_id=${guestId}`,
+			},
+			body: '{"conversationId":"conv-0001","history":[]}',
+		});
+		const res = await relayChatStream(existing, { apiBase: "http://api.test" });
+		expect((calls[0].init.headers as Headers).get("cookie")).toBe(
+			`galzy_guest_id=${guestId}`,
+		);
+		expect(res.headers.get("set-cookie")).toBeNull();
+
+		const authed = new Request("http://web.test/api/chat/stream", {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				cookie: "better-auth.session_token=abc",
+			},
+			body: '{"conversationId":"conv-0001","history":[]}',
+		});
+		const authedRes = await relayChatStream(authed, {
+			apiBase: "http://api.test",
+		});
+		expect((calls[1].init.headers as Headers).get("cookie")).toBe(
+			"better-auth.session_token=abc",
+		);
+		expect(authedRes.headers.get("set-cookie")).toBeNull();
+	});
+
+	it("请求体超过 64 KiB 直接 413 payload_too_large，不转发", async () => {
+		const fetchMock = vi.fn();
+		globalThis.fetch = fetchMock as unknown as typeof fetch;
+		const big = JSON.stringify({
+			conversationId: "conv-0001",
+			history: [{ role: "user", content: "x".repeat(70 * 1024) }],
+		});
+		const res = await relayChatStream(
+			new Request("http://web.test/api/chat/stream", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: big,
+			}),
+			{ apiBase: "http://api.test" },
+		);
+		expect(res.status).toBe(413);
+		expect(await res.json()).toMatchObject({ code: "payload_too_large" });
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("relayChatQuota 转发 cookie 与 x-client-ip，回传 no-store 与 Set-Cookie", async () => {
+		const calls: Array<{ url: string; init: RequestInit }> = [];
+		globalThis.fetch = vi.fn(async (url: string, init: RequestInit) => {
+			calls.push({ url, init });
+			return Response.json({ limit: 20, used: 2, remaining: 18 });
+		}) as unknown as typeof fetch;
+		const res = await relayChatQuota(
+			new Request("http://web.test/api/chat/quota", {
+				headers: {
+					"x-forwarded-for": "203.0.113.9, 10.0.0.1",
+					cookie: "a=b",
+				},
+			}),
+			{ apiBase: "http://api.test" },
+		);
+		expect(calls[0].url).toBe("http://api.test/chat/quota");
+		const headers = calls[0].init.headers as Headers;
+		expect(headers.get("x-client-ip")).toBe("203.0.113.9");
+		expect(headers.get("cookie")).toMatch(/galzy_guest_id=/);
+		expect(res.headers.get("cache-control")).toBe("no-store");
+		expect(res.headers.get("set-cookie")).toContain("galzy_guest_id=");
+		expect(await res.json()).toMatchObject({ remaining: 18 });
 	});
 
 	it("未登录 401 与 Retry-After 原样透传", async () => {

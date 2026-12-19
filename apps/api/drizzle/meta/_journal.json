@@ -274,6 +274,13 @@
       "when": 1797318525561,
       "tag": "0038_reclaim_legacy_stats",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1797694982804,
+      "tag": "0039_tranquil_genesis",
+      "breakpoints": true
     }
   ]
 }

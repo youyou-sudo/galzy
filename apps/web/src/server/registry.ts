@@ -11,6 +11,7 @@ import * as admin_topics from "@web/server/impl/admin/topics";
 import * as admin_vndb_sync from "@web/server/impl/admin/vndb-sync";
 import * as adverts_index from "@web/server/impl/adverts/index";
 import * as auth_auth_functions from "@web/server/impl/auth/auth.functions";
+import * as chat_conversations from "@web/server/impl/chat/conversations";
 import * as collections from "@web/server/impl/collections";
 import * as comments_index from "@web/server/impl/comments/index";
 import * as friend_links_index from "@web/server/impl/friend-links/index";
@@ -113,6 +114,11 @@ export const bffRegistry: Record<string, BffImplLike> = {
 	"auth.auth.functions.listAccounts": auth_auth_functions.listAccounts,
 	"auth.auth.functions.getAccountInfo": auth_auth_functions.getAccountInfo,
 	"auth.auth.functions.adminListUsers": auth_auth_functions.adminListUsers,
+	"chat.conversations.chatListConversations": chat_conversations.chatListConversations,
+	"chat.conversations.chatCreateConversation": chat_conversations.chatCreateConversation,
+	"chat.conversations.chatGetConversation": chat_conversations.chatGetConversation,
+	"chat.conversations.chatRenameConversation": chat_conversations.chatRenameConversation,
+	"chat.conversations.chatDeleteConversation": chat_conversations.chatDeleteConversation,
 	"collections.getCollections": collections.getCollections,
 	"collections.getCollectionById": collections.getCollectionById,
 	"collections.getCollectionPreview": collections.getCollectionPreview,
