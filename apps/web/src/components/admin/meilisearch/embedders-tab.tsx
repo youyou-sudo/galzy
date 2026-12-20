@@ -258,6 +258,11 @@ export function EmbeddersTab() {
 				)}
 			>
 				<Panel className="flex flex-col gap-4">
+					<p className="text-xs text-muted-foreground">
+						<code className="text-xs">default</code>{" "}
+						嵌入器的地址、密钥与模型由「模型配置」tab
+						管理；这里的手工修改会在下一次保存「模型配置」时被覆盖。
+					</p>
 					<Field orientation="vertical">
 						<FieldLabel>
 							<FieldTitle>API 端点 URL</FieldTitle>

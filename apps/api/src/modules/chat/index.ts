@@ -1,5 +1,11 @@
+import { betterAuth } from '@api/modules/auth'
 import { auth } from '@api/modules/auth/service'
 import { Elysia } from 'elysia'
+import {
+  ChatAiSettingsHttpError,
+  ChatAiSettingsService,
+} from './ai-settings-service'
+import { resolveChatConfig } from './config'
 import {
   cleanTitleInput,
   conversationExists,
@@ -24,11 +30,11 @@ import {
   readGuestQuotaUsed,
   refundGuestQuota,
 } from './guest-quota'
+import { ChatModel } from './model'
 import {
   type ChatConfig,
   type ChatPrincipal,
   chatErrorResponse,
-  getChatConfig,
   handleChatStream,
 } from './service'
 import { recordChatUsage } from './usage'
@@ -153,9 +159,33 @@ function logRouteError(
 }
 
 export const chat = new Elysia({ prefix: '/chat' })
+  .use(betterAuth)
+  .get('/admin/settings', async () => await ChatAiSettingsService.getView(), {
+    isAdmin: true,
+  })
+  .put(
+    '/admin/settings',
+    async ({ body, request }) => {
+      const requestId = requestIdOf(request)
+      try {
+        return await ChatAiSettingsService.updateSettings(body)
+      } catch (error) {
+        if (error instanceof ChatAiSettingsHttpError) {
+          return chatErrorResponse(
+            error.status,
+            error.code,
+            error.message,
+            requestId,
+          )
+        }
+        throw error
+      }
+    },
+    { isAdmin: true, body: ChatModel.aiSettingsUpdate },
+  )
   .post('/stream', async ({ body, request, server, set }) => {
     const requestId = requestIdOf(request)
-    const cfg = getChatConfig()
+    const cfg = await resolveChatConfig()
 
     if (!cfg.enabled || !cfg.host || !cfg.chatKey) {
       return chatErrorResponse(
@@ -242,7 +272,7 @@ export const chat = new Elysia({ prefix: '/chat' })
   })
   .get('/quota', async ({ request, server, set }) => {
     const requestId = requestIdOf(request)
-    const cfg = getChatConfig()
+    const cfg = await resolveChatConfig()
     const identity = await resolveIdentity(request, server, cfg)
     set.headers['cache-control'] = 'no-store'
     if (identity.kind === 'unauthenticated') {
@@ -330,7 +360,7 @@ export const chat = new Elysia({ prefix: '/chat' })
     if (!isJsonContentType(request)) {
       return chatErrorResponse(400, 'bad_request', '请求格式不正确', requestId)
     }
-    const cfg = getChatConfig()
+    const cfg = await resolveChatConfig()
     const raw =
       body && typeof body === 'object' ? (body as Record<string, unknown>) : {}
     let title = '新对话'
