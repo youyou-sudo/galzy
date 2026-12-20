@@ -203,17 +203,33 @@ function probeLocalStorage(): boolean {
 	}
 }
 
-/** 惰性探测 localStorage 可用性；不可用时返回内存实现（§6.5）。 */
-export function getGuestStorage(): StorageLike {
+/** 惰性探测 localStorage 可用性；首次探测失败时标记为不可用（§6.5 / F3）。 */
+export function localStorageUsable(): boolean {
 	if (!storageProbed) {
 		storageProbed = true;
 		localStorageAvailable = probeLocalStorage();
+		if (!localStorageAvailable && !fallbackStorage) {
+			fallbackStorage = createMemoryStorage();
+		}
 	}
+	return localStorageAvailable;
+}
+
+/** 惰性探测 localStorage 可用性；不可用时返回内存实现（§6.5）。 */
+export function getGuestStorage(): StorageLike {
+	localStorageUsable();
 	if (localStorageAvailable && typeof window !== "undefined") {
 		return window.localStorage;
 	}
 	if (!fallbackStorage) fallbackStorage = createMemoryStorage();
 	return fallbackStorage;
+}
+
+/** 仅供测试：重置模块级探测状态。 */
+export function resetGuestStorageProbeForTests(): void {
+	storageProbed = false;
+	localStorageAvailable = false;
+	fallbackStorage = null;
 }
 
 /** 强制把后续读写切换到内存实现（写满后降级）。 */
@@ -290,7 +306,8 @@ export function writeGuestState(
 export function titleFromQuestion(question: string): string {
 	const text = question.trim();
 	const parts = Array.from(text);
-	return parts.length <= 30 ? text : `${parts.slice(0, 30).join("")}…`;
+	// 与后端 autoTitle 一致：最多 30 个字形（截断时末位是「…」）
+	return parts.length <= 30 ? text : `${parts.slice(0, 29).join("")}…`;
 }
 
 export function nextSeq(messages: StoredMessage[]): number {

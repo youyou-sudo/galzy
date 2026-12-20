@@ -118,7 +118,7 @@ export function ChatConversationList({
 													<button
 														type="button"
 														aria-label={`更多操作：${conv.title}`}
-														className="inline-flex justify-center items-center rounded-md size-8 text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+														className="inline-flex justify-center items-center rounded-md size-8 text-muted-foreground transition-all hover:bg-background hover:text-foreground opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
 													/>
 												}
 											>

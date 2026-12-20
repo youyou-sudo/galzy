@@ -178,7 +178,8 @@ describe("消息映射与工具函数", () => {
 	it("标题取前 30 字形并加省略号；相对时间；seq 递增", () => {
 		const long = "一".repeat(35);
 		expect(titleFromQuestion("短问题")).toBe("短问题");
-		expect(titleFromQuestion(long)).toBe(`${"一".repeat(30)}…`);
+		expect(titleFromQuestion(long)).toBe(`${"一".repeat(29)}…`);
+		expect(Array.from(titleFromQuestion(long))).toHaveLength(30);
 		const now = Date.parse("2026-01-02T00:00:00.000Z");
 		expect(relativeTime("2026-01-02T00:00:00.000Z", now)).toBe("刚刚");
 		expect(relativeTime("2026-01-01T23:55:00.000Z", now)).toBe("5 分钟前");

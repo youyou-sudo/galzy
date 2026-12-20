@@ -111,14 +111,14 @@ export function getChatConfig(
     totalTimeoutMs: Math.max(1000, numEnv(env.CHAT_TOTAL_TIMEOUT_MS, 90_000)),
     maxRetries: Math.max(0, numEnv(env.CHAT_MAX_RETRIES, 1)),
     retryBaseMs: Math.max(0, numEnv(env.CHAT_RETRY_BASE_MS, 1000)),
-    rateLimitPerMin: Math.max(1, numEnv(env.CHAT_RATE_LIMIT_PER_MIN, 10)),
+    rateLimitPerMin: Math.max(1, numEnv(env.CHAT_RATE_LIMIT_PER_MIN, 50)),
     // 0 = 不限；规格 §5.6 / §13 Q2 默认改为 0（登录用户不限次数）
     rateLimitPerDay: Math.max(0, numEnv(env.CHAT_RATE_LIMIT_PER_DAY, 0)),
     sourceLimit: Math.max(1, numEnv(env.CHAT_SOURCE_LIMIT, 5)),
     guestEnabled: env.CHAT_GUEST_ENABLED !== 'false',
     guestQuotaLimit: Math.max(1, numEnv(env.CHAT_GUEST_QUOTA_LIMIT, 20)),
     guestIpDailyLimit: Math.max(1, numEnv(env.CHAT_GUEST_IP_DAILY_LIMIT, 60)),
-    guestIpPerMin: Math.max(1, numEnv(env.CHAT_GUEST_IP_PER_MIN, 10)),
+    guestIpPerMin: Math.max(1, numEnv(env.CHAT_GUEST_IP_PER_MIN, 50)),
     guestHashSalt: env.CHAT_GUEST_HASH_SALT || env.BETTER_AUTH_SECRET || '',
     maxConversationsPerUser: Math.max(
       1,

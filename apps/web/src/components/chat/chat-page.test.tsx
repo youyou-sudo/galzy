@@ -8,6 +8,10 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatPage } from "./chat-page";
+import { resetGuestStorageProbeForTests } from "./chat-history-store";
+
+const { toastMock } = vi.hoisted(() => ({ toastMock: vi.fn() }));
+vi.mock("sonner", () => ({ toast: toastMock }));
 
 const { redirectToLogin } = vi.hoisted(() => ({ redirectToLogin: vi.fn() }));
 vi.mock("./chat-auth", async (importOriginal) => {
@@ -189,6 +193,72 @@ describe("ChatPage 游客路径", () => {
 			expect(screen.getByText("游客提问次数已用完")).toBeTruthy(),
 		);
 		expect(screen.getByRole("link", { name: /登录 \/ 注册/ })).toBeTruthy();
+	});
+
+	it("localStorage 首次探测失败时仍可提问并弹出一次降级提示（F3 / N2）", async () => {
+		resetGuestStorageProbeForTests();
+		toastMock.mockReset();
+		const spy = vi
+			.spyOn(Storage.prototype, "setItem")
+			.mockImplementation(() => {
+				throw new DOMException("denied", "SecurityError");
+			});
+		mockFetch({ quota: { limit: 20, used: 0, remaining: 20 } });
+		try {
+			const { unmount } = render(<ChatPage />);
+			await waitFor(() =>
+				expect(toastMock).toHaveBeenCalledWith(
+					"当前浏览器无法保存本地会话，刷新后会话会丢失",
+				),
+			);
+			expect(screen.getByLabelText("输入问题")).toBeTruthy();
+			fireEvent.click(
+				screen.getByRole("button", {
+					name: /有没有类似《CLANNAD》的校园日常向纯爱游戏？/,
+				}),
+			);
+			await waitFor(() =>
+				expect(screen.getByText("推荐一部")).toBeTruthy(),
+			);
+			expect(toastMock).toHaveBeenCalledTimes(1);
+			unmount();
+		} finally {
+			spy.mockRestore();
+			resetGuestStorageProbeForTests();
+		}
+	});
+
+	it("多标签页：本标签流式结束时合并另一标签页写入的本地会话（F5 / N1）", async () => {
+		const calls = mockFetch({ quota: { limit: 20, used: 0, remaining: 20 } });
+		render(<ChatPage />);
+		// 模拟另一标签页在本标签不知道的情况下写入了一个新会话
+		const other = {
+			id: "other-tab-conv",
+			title: "别处新建",
+			createdAt: "2026-02-01T00:00:00.000Z",
+			updatedAt: "2026-02-01T00:00:00.000Z",
+			messages: [],
+		};
+		const existing = {
+			version: 1,
+			activeId: null,
+			conversations: [other],
+		};
+		window.localStorage.setItem("galzy.chat.guest.v1", JSON.stringify(existing));
+		fireEvent.change(screen.getByLabelText("输入问题"), {
+			target: { value: "本标签的问题" },
+		});
+		fireEvent.keyDown(screen.getByLabelText("输入问题"), { key: "Enter" });
+		await waitFor(() =>
+			expect(calls.some((c) => c.url === "/api/chat/stream")).toBe(true),
+		);
+		await waitFor(() => expect(screen.getByText("推荐一部")).toBeTruthy());
+		const saved = JSON.parse(
+			window.localStorage.getItem("galzy.chat.guest.v1")!,
+		);
+		const ids = saved.conversations.map((c: { id: string }) => c.id);
+		expect(ids).toContain("other-tab-conv");
+		expect(saved.conversations.length).toBe(2);
 	});
 
 	it("游客功能关闭（quota 401）时输入区是登录后提问按钮", async () => {

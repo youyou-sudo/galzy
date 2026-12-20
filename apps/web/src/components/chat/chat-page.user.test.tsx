@@ -140,14 +140,39 @@ describe("ChatPage 登录用户路径", () => {
 		expect(bff.get).toHaveBeenCalledWith({ data: { id: "conv-bbbb" } });
 	});
 
-	it("新建会话后发送消息：create → /api/chat/stream → 刷新列表", async () => {
+	it("点「新对话」立即创建会话并高亮（U1）", async () => {
 		render(<ChatPage />);
 		await waitFor(() => expect(screen.getByText("回答A")).toBeTruthy());
 		fireEvent.click(screen.getAllByRole("button", { name: "新对话" })[0]);
+		await waitFor(() => expect(bff.create).toHaveBeenCalledTimes(1));
+		await waitFor(() =>
+			expect(
+				screen
+					.getAllByRole("button", { name: /^新对话/ })
+					.some((b) => b.getAttribute("aria-current") === "true"),
+			).toBe(true),
+		);
+		// 已是空会话时再点「新对话」不重复创建（§6.2）
+		fireEvent.click(screen.getAllByRole("button", { name: "新对话" })[0]);
+		await new Promise((r) => setTimeout(r, 20));
+		expect(bff.create).toHaveBeenCalledTimes(1);
+	});
+
+	it("新建会话后发送消息：/api/chat/stream 用新会话 id → 刷新列表", async () => {
+		render(<ChatPage />);
+		await waitFor(() => expect(screen.getByText("回答A")).toBeTruthy());
+		fireEvent.click(screen.getAllByRole("button", { name: "新对话" })[0]);
+		await waitFor(() => expect(bff.create).toHaveBeenCalled());
+		await waitFor(() =>
+			expect(
+				screen
+					.getAllByRole("button", { name: /^新对话/ })
+					.some((b) => b.getAttribute("aria-current") === "true"),
+			).toBe(true),
+		);
 		const input = screen.getByLabelText("输入问题");
 		fireEvent.change(input, { target: { value: "新问题" } });
 		fireEvent.keyDown(input, { key: "Enter" });
-		await waitFor(() => expect(bff.create).toHaveBeenCalled());
 		await waitFor(() => expect(screen.getByText("新回答")).toBeTruthy());
 		const streamCall = (globalThis.fetch as unknown as { mock: { calls: Array<[string, RequestInit]> } }).mock.calls.find(
 			(c) => c[0] === "/api/chat/stream",

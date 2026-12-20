@@ -25,6 +25,7 @@ import {
 	ACTIVE_PREF_KEY,
 	emptyGuestState,
 	GUEST_STORAGE_KEY,
+	localStorageUsable,
 	nextSeq,
 	readGuestState,
 	sanitizeMessage,
@@ -169,6 +170,7 @@ export function ChatPage() {
 	const streamTextRef = useRef("");
 	const streamSourcesRef = useRef<ChatSourceItem[]>([]);
 	const streamConvIdRef = useRef<string | null>(null);
+	const pendingStorageRefreshRef = useRef(false);
 
 	const setActiveId = useCallback((id: string | null) => {
 		activeIdRef.current = id;
@@ -190,13 +192,52 @@ export function ChatPage() {
 			updatedAt: c.updatedAt,
 		}));
 
-	const commitGuest = useCallback((next: GuestStoreState) => {
-		guestStateRef.current = next;
-		const ok = writeGuestState(next);
-		if (!ok) handleDegraded();
-		setConversations(metaOf(next.conversations));
-		setActiveId(next.activeId);
-	}, [handleDegraded, setActiveId]);
+	const commitGuest = useCallback(
+		(next: GuestStoreState, opts?: { authoritative?: boolean }) => {
+			let merged = next;
+			// 多标签页：写入前与存储中的最新状态合并，避免过期内存状态覆盖另一标签页
+			// 新建的会话（删除等显式操作传 authoritative 直接覆盖）。
+			if (!opts?.authoritative) {
+				try {
+					const latest = readGuestState().state;
+					const byId = new Map(
+						latest.conversations.map((c) => [c.id, c] as const),
+					);
+					for (const conv of next.conversations) {
+						const existing = byId.get(conv.id);
+						if (!existing) {
+							byId.set(conv.id, conv);
+							continue;
+						}
+						const existingTs = Date.parse(existing.updatedAt);
+						const nextTs = Date.parse(conv.updatedAt);
+						if (Number.isFinite(existingTs) && existingTs > nextTs) {
+							byId.set(conv.id, existing);
+						} else {
+							byId.set(conv.id, conv);
+						}
+					}
+					const activeCandidate = activeIdRef.current ?? next.activeId;
+					merged = {
+						version: 1,
+						activeId:
+							activeCandidate && byId.has(activeCandidate)
+								? activeCandidate
+								: next.activeId,
+						conversations: sortConversations(Array.from(byId.values())),
+					};
+				} catch {
+					merged = next;
+				}
+			}
+			guestStateRef.current = merged;
+			const ok = writeGuestState(merged);
+			if (!ok) handleDegraded();
+			setConversations(metaOf(merged.conversations));
+			setActiveId(merged.activeId);
+		},
+		[handleDegraded, setActiveId],
+	);
 
 	const loadGuestConversationIntoView = (id: string) => {
 		const conv = guestStateRef.current.conversations.find((c) => c.id === id);
@@ -466,8 +507,9 @@ export function ChatPage() {
 				if (target) await openConversation(target);
 			})();
 		} else {
+			const usable = localStorageUsable();
 			const { state, degraded } = readGuestState();
-			if (degraded) handleDegraded();
+			if (!usable || degraded) handleDegraded();
 			guestStateRef.current = state;
 			const sorted = metaOf(state.conversations);
 			setConversations(sorted);
@@ -510,19 +552,31 @@ export function ChatPage() {
 		};
 	}, []);
 
-	// 多标签页：另一个标签页写了本地会话且当前未在流式时刷新（§6.4）
+	// 多标签页：另一个标签页写了本地会话；在途流期间延后到本轮结束再刷新（§6.4）
+	const reloadGuestFromStorage = useCallback(() => {
+		const { state } = readGuestState();
+		guestStateRef.current = state;
+		setConversations(metaOf(state.conversations));
+		if (state.activeId) {
+			setActiveId(state.activeId);
+			loadGuestConversationIntoView(state.activeId);
+		}
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [setActiveId]);
+
 	useEffect(() => {
 		const onStorage = (event: StorageEvent) => {
 			if (event.key !== GUEST_STORAGE_KEY) return;
-			if (authenticatedRef.current || isGeneratingRef.current) return;
-			const { state } = readGuestState();
-			guestStateRef.current = state;
-			setConversations(metaOf(state.conversations));
-			if (state.activeId) loadGuestConversationIntoView(state.activeId);
+			if (authenticatedRef.current) return;
+			if (isGeneratingRef.current) {
+				pendingStorageRefreshRef.current = true;
+				return;
+			}
+			reloadGuestFromStorage();
 		};
 		window.addEventListener("storage", onStorage);
 		return () => window.removeEventListener("storage", onStorage);
-	}, []);
+	}, [reloadGuestFromStorage]);
 
 	const send = useCallback(
 		async (rawQuestion: string, opts?: { retry?: boolean }) => {
@@ -900,10 +954,15 @@ export function ChatPage() {
 				if (abortRef.current === controller) abortRef.current = null;
 				setIsGenerating(false);
 				isGeneratingRef.current = false;
+				if (pendingStorageRefreshRef.current && !authenticatedRef.current) {
+					pendingStorageRefreshRef.current = false;
+					reloadGuestFromStorage();
+				}
 			}
 		},
 		[
 			appendGuestTurn,
+			reloadGuestFromStorage,
 			commitGuest,
 			conversationLoading,
 			cooldown,
@@ -963,7 +1022,16 @@ export function ChatPage() {
 		activeAssistantRef.current = null;
 		setIsGenerating(false);
 		isGeneratingRef.current = false;
-	}, [appendGuestTurn, refreshUserList, updateAssistant]);
+		if (pendingStorageRefreshRef.current && !authenticatedRef.current) {
+			pendingStorageRefreshRef.current = false;
+			reloadGuestFromStorage();
+		}
+	}, [
+		appendGuestTurn,
+		refreshUserList,
+		reloadGuestFromStorage,
+		updateAssistant,
+	]);
 
 	const retry = useCallback(
 		(assistantId: string) => {
@@ -991,21 +1059,46 @@ export function ChatPage() {
 		[openConversation],
 	);
 
-	const startNew = useCallback(() => {
+	const startNew = useCallback(async () => {
 		setSidebarOpen(false);
 		if (isGeneratingRef.current) {
 			setStreamConfirm({ type: "new" });
 			return;
 		}
-		setActiveId(null);
-		setItems([]);
-		setHistory([]);
 		if (!authenticatedRef.current) {
+			setActiveId(null);
+			setItems([]);
+			setHistory([]);
 			const state = guestStateRef.current;
 			guestStateRef.current = { ...state, activeId: null };
 			writeGuestState(guestStateRef.current);
+			return;
 		}
-	}, [setActiveId]);
+		// 登录用户：当前会话已是空会话时不重复创建（§6.2）
+		if (activeIdRef.current && items.length === 0) {
+			return;
+		}
+		try {
+			const created = (await chatCreateConversation({
+				data: {},
+			})) as unknown as ConversationMeta | null;
+			if (!created) throw new Error("create failed");
+			setConversations((prev) => sortConversations([created, ...prev]));
+			setActiveId(created.id);
+			setItems([]);
+			setHistory([]);
+			try {
+				window.localStorage.setItem(
+					ACTIVE_PREF_KEY,
+					JSON.stringify({ userId, conversationId: created.id }),
+				);
+			} catch {
+				/* 偏好写失败不影响使用 */
+			}
+		} catch {
+			setBanner("会话创建失败，请重试");
+		}
+	}, [items.length, setActiveId, userId]);
 
 	const handleRename = useCallback(
 		async (title: string) => {
@@ -1070,11 +1163,14 @@ export function ChatPage() {
 			const remaining = state.conversations.filter((c) => c.id !== conv.id);
 			const nextActive =
 				state.activeId === conv.id ? null : state.activeId;
-			commitGuest({
-				...state,
-				conversations: remaining,
-				activeId: nextActive,
-			});
+			commitGuest(
+				{
+					...state,
+					conversations: remaining,
+					activeId: nextActive,
+				},
+				{ authoritative: true },
+			);
 		}
 		if (activeIdRef.current === conv.id) {
 			setActiveId(null);
@@ -1243,9 +1339,7 @@ export function ChatPage() {
 					if (action?.type === "switch" && action.id) {
 						void openConversation(action.id);
 					} else if (action?.type === "new") {
-						setActiveId(null);
-						setItems([]);
-						setHistory([]);
+						void startNew();
 					}
 				}}
 			/>

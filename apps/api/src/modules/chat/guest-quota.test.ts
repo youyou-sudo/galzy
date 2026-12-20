@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { autoTitle, cleanTitleInput, countGraphemes } from './conversations'
 import {
   checkGuestIpRateLimit,
   GuestQuotaUnavailableError,
@@ -95,6 +96,47 @@ describe('游客身份纯函数', () => {
   })
 })
 
+describe('会话标题工具（N4）', () => {
+  test('自动标题最多 30 个字形，截断时末位为省略号', () => {
+    expect(autoTitle('短问题')).toBe('短问题')
+    const long = '一'.repeat(35)
+    const title = autoTitle(long)
+    expect(Array.from(title)).toHaveLength(30)
+    expect(title.endsWith('…')).toBe(true)
+    expect(title).toBe(`${'一'.repeat(29)}…`)
+  })
+
+  test('重命名标题清洗：去控制字符、trim、字形计数', () => {
+    expect(cleanTitleInput('  标题\u0000\u001f  ')).toBe('标题')
+    expect(countGraphemes('一'.repeat(60))).toBe(60)
+    expect(countGraphemes('一'.repeat(61))).toBe(61)
+  })
+})
+
+describe('配置默认值（规格 v2：每分钟 50）', () => {
+  test('默认 CHAT_RATE_LIMIT_PER_MIN=50、CHAT_GUEST_IP_PER_MIN=50、日限 0、游客配额 20', () => {
+    const cfg = getChatConfig({})
+    expect(cfg.rateLimitPerMin).toBe(50)
+    expect(cfg.rateLimitPerDay).toBe(0)
+    expect(cfg.guestIpPerMin).toBe(50)
+    expect(cfg.guestIpDailyLimit).toBe(60)
+    expect(cfg.guestQuotaLimit).toBe(20)
+    expect(cfg.guestEnabled).toBe(true)
+  })
+
+  test('默认 IP 每分钟 50：第 50 次放行、第 51 次拒绝（G6）', async () => {
+    const cfg = getChatConfig({})
+    const now = Date.UTC(2026, 0, 1, 0, 0, 10)
+    const ipHash = `rate-default50-${Math.random()}`
+    for (let i = 0; i < 50; i++) {
+      expect((await checkGuestIpRateLimit(ipHash, cfg, now)).allowed).toBe(true)
+    }
+    const blocked = await checkGuestIpRateLimit(ipHash, cfg, now)
+    expect(blocked.allowed).toBe(false)
+    if (!blocked.allowed) expect(blocked.retryAfter).toBe(50)
+  })
+})
+
 describe('游客 IP 维度限流（Redis 未启用时进程内固定窗口）', () => {
   test('同一 IP 每分钟第 11 次被拒并返回剩余秒数', async () => {
     const cfg = { guestIpPerMin: 10, guestIpDailyLimit: 1000 }
@@ -188,6 +230,57 @@ describe('handleChatStream 游客限额与失败退回', () => {
     })
     expect(typeof body.requestId).toBe('string')
     expect(refunds).toEqual([])
+  })
+
+  test('默认配置下（每分钟 50）连续 20 次成功、第 21 次 guest_limit_reached（G2 / B1）', async () => {
+    const cfg = getChatConfig({
+      CHAT_ENABLED: 'true',
+      MEILISEARCH_HOST: 'http://meili.test',
+      MEILISEARCH_MASTER: 'master-key',
+      CHAT_MAX_RETRIES: '0',
+      CHAT_RETRY_BASE_MS: '0',
+    })
+    let used = 0
+    const quota: GuestQuotaPort = {
+      async consume(limit) {
+        if (used >= limit) return null
+        used += 1
+        return used
+      },
+      async refund() {},
+    }
+    globalThis.fetch = (async () =>
+      sseResponse([
+        `data: ${JSON.stringify({ choices: [{ delta: { content: '答' }, finish_reason: 'stop' }] })}\n\n`,
+        'data: [DONE]\n\n',
+      ])) as unknown as typeof fetch
+    const principal = guestPrincipal(`default-${Math.random()}`)
+    for (let i = 1; i <= 20; i++) {
+      const res = await handleChatStream({
+        principal,
+        requestId: `rd${i}`,
+        conversationId: 'conv-0001',
+        body: validBody(),
+        cfg,
+        guestQuota: quota,
+      })
+      expect(res.status).toBe(200)
+      await res.text()
+    }
+    const rejected = await handleChatStream({
+      principal,
+      requestId: 'rd21',
+      conversationId: 'conv-0001',
+      body: validBody(),
+      cfg,
+      guestQuota: quota,
+    })
+    expect(rejected.status).toBe(429)
+    expect(await rejected.json()).toMatchObject({
+      code: 'guest_limit_reached',
+      limit: 20,
+      used: 20,
+    })
   })
 
   test('登录用户不消耗游客配额', async () => {

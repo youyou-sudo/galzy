@@ -26,7 +26,8 @@ export function countGraphemes(text: string): number {
 export function autoTitle(question: string): string {
   const parts = graphemes(question.trim())
   if (parts.length <= AUTO_TITLE_GRAPHEMES) return parts.join('')
-  return parts.slice(0, AUTO_TITLE_GRAPHEMES).join('') + '…'
+  // 规格 §2.6：前 30 个字形，截断时末尾加「…」——总长不超过 30 个字形
+  return parts.slice(0, AUTO_TITLE_GRAPHEMES - 1).join('') + '…'
 }
 
 export function cleanTitleInput(raw: string): string {
