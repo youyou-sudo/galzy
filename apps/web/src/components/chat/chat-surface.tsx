@@ -231,7 +231,7 @@ export function ChatSurface({
 	const handleDegraded = useCallback(() => {
 		if (!toastShownRef.current) {
 			toastShownRef.current = true;
-			toast("当前浏览器无法保存本地会话，刷新后会话会丢失");
+			toast("当前浏览器存不住本地会话，刷新后聊天记录会不见的喵～");
 		}
 	}, []);
 
@@ -505,7 +505,7 @@ export function ChatSurface({
 						/* ignore */
 					}
 				} else {
-					setBanner("会话加载失败，请重试");
+					setBanner("呜呜，会话加载失败了，再试一次吧喵～");
 				}
 				return false;
 			} finally {
@@ -804,7 +804,7 @@ export function ChatSurface({
 						prev.filter((i) => i.id !== userMsgId && i.id !== assistantId),
 					);
 					setInput(question);
-					setBanner("会话创建失败，请重试");
+					setBanner("呜呜，新对话没建起来，再试一次吧喵～");
 					if (abortRef.current === controller) abortRef.current = null;
 					setIsGenerating(false);
 					isGeneratingRef.current = false;
@@ -958,10 +958,23 @@ export function ChatSurface({
 					return;
 				}
 				if (code === "guest_quota_unavailable") {
-					setBanner(message || "游客提问暂时不可用，登录后可继续");
+					setBanner(
+						message || "喵呜…游客通道暂时打盹了，登录后就能继续问喵喵哦～",
+					);
 					setBannerLink(true);
 					removeAssistant(assistantId);
 					setInput((prev) => (prev ? prev : question));
+					return;
+				}
+				if (code === "user_daily_limit_reached") {
+					setBanner(
+						message ||
+							"唔…喵～，今天的次数已经榨不出来了喵～，明天再来找喵喵吧",
+					);
+					setBannerLink(false);
+					removeAssistant(assistantId);
+					setInput((prev) => (prev ? prev : question));
+					questionByAssistantRef.current.delete(assistantId);
 					return;
 				}
 				if (
@@ -982,13 +995,13 @@ export function ChatSurface({
 					return;
 				}
 				if (res.status === 409 || code === "busy") {
-					setBanner("上一个回答还在生成");
+					setBanner("唔…上一个回答喵喵还在努力写呢，等一下下喵～");
 					removeAssistant(assistantId);
 					setInput((prev) => (prev ? prev : question));
 					return;
 				}
 				if (code === "conversation_not_found") {
-					setBanner("会话不存在，已回到新对话");
+					setBanner("找不到这个会话了喵，已经帮你回到新对话啦～");
 					setActiveId(null);
 					setItems([]);
 					setHistory([]);
@@ -999,7 +1012,7 @@ export function ChatSurface({
 					setHistory([]);
 					const error: ChatErrorInfo = {
 						code,
-						message: "对话上下文过长，请重试",
+						message: "这轮聊得太长啦，喵喵小脑袋装不下，再试一次吧喵～",
 						retryable: true,
 						requestId: payload.requestId,
 					};
@@ -1046,7 +1059,7 @@ export function ChatSurface({
 						status: "error",
 						error: {
 							code: "upstream_unavailable",
-							message: "回答中断了，请重试",
+							message: "呜呜，回答说到一半断掉了，再试一次吧喵～",
 							retryable: true,
 						},
 					}));
@@ -1091,7 +1104,7 @@ export function ChatSurface({
 						status: "error",
 						error: {
 							code: "upstream_unavailable",
-							message: "回答中断了，请重试",
+							message: "呜呜，回答说到一半断掉了，再试一次吧喵～",
 							retryable: true,
 						},
 					}));
@@ -1106,7 +1119,7 @@ export function ChatSurface({
 					status: "error",
 					error: {
 						code: "network_error",
-						message: "网络不太好，请检查连接后重试",
+						message: "网络好像不太好喵，检查一下连接再试试吧～",
 						retryable: true,
 					},
 				}));
@@ -1291,7 +1304,7 @@ export function ChatSurface({
 					}
 				} catch {
 					setConversations(previousList);
-					setBanner("重命名失败，请重试");
+					setBanner("重命名失败了喵，再试一次吧～");
 				}
 			} else {
 				const state = guestStateRef.current;
@@ -1330,7 +1343,7 @@ export function ChatSurface({
 				await chatDeleteConversation({ data: { id: conv.id } });
 			} catch {
 				setConversations(previousList);
-				setBanner("删除失败，请重试");
+				setBanner("删除失败了喵，再试一次吧～");
 			}
 		} else {
 			const state = guestStateRef.current;

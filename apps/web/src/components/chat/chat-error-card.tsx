@@ -1,30 +1,32 @@
+import { Button, buttonVariants } from "@web/components/ui/button";
 import { Link } from "@web/lib/nav";
+import { cn } from "@web/lib/utils";
 import { AlertCircle, RotateCcw, Search } from "lucide-react";
 import { useEffect, useRef } from "react";
-import { Button, buttonVariants } from "@web/components/ui/button";
-import { cn } from "@web/lib/utils";
 import type { ChatErrorInfo } from "./chat-types";
 
 export function chatErrorText(code: string, fallback: string): string {
 	switch (code) {
+		case "user_daily_limit_reached":
+			return "唔…喵～，今天的次数已经榨不出来了喵～，明天再来找喵喵吧";
 		case "user_rate_limited":
-			return "问得太快了，请稍后再试";
+			return "问得太快啦喵～，让喵喵喘口气再试吧";
 		case "busy":
-			return "上一个回答还在生成";
+			return "唔…上一个回答喵喵还在努力写呢，等一下下喵～";
 		case "rate_limited":
-			return "现在问的人有点多，稍等一下再试";
+			return "现在来 rua 喵喵的人太多啦，稍等一下再试喵～";
 		case "chat_disabled":
-			return "AI 问答暂未开放";
+			return "喵喵正在午睡中，AI 问答暂未开放喵～";
 		case "upstream_timeout":
-			return "回答超时了，请重试";
+			return "呜呜，喵喵想太久超时了，再点一次重试吧喵～";
 		case "upstream_unavailable":
-			return "AI 服务暂时不可用，可以先用普通搜索";
+			return "喵呜…AI 大脑暂时掉线了，先用普通搜索找找看吧喵～";
 		case "context_too_long":
-			return "这轮对话太长了，已开启新对话";
+			return "这轮聊得太长啦，喵喵小脑袋装不下，已帮你开启新对话喵～";
 		case "internal_error":
-			return "出了点问题，请稍后再试";
+			return "呜呜，喵喵好像不小心绊了一跤，稍后再试吧喵～";
 		default:
-			return fallback || "出了点问题，请稍后再试";
+			return fallback || "呜呜，喵喵好像不小心绊了一跤，稍后再试吧喵～";
 	}
 }
 

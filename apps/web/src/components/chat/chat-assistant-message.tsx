@@ -79,7 +79,9 @@ export function ChatAssistantMessage({ item, question, onRetry }: Props) {
 				/>
 
 				{item.status === "submitting" && item.text === "" ? (
-					<p className="text-sm text-muted-foreground">正在思考与规划检索…</p>
+					<p className="text-sm text-muted-foreground">
+						喵喵正在动小脑瓜思考和翻资料喵…
+					</p>
 				) : null}
 
 				{intro ? <ChatMarkdown>{intro}</ChatMarkdown> : null}
@@ -93,12 +95,14 @@ export function ChatAssistantMessage({ item, question, onRetry }: Props) {
 				) : null}
 
 				{item.status === "stopped" ? (
-					<p className="mt-1 text-xs text-muted-foreground">已停止生成</p>
+					<p className="mt-1 text-xs text-muted-foreground">
+						好哒，喵喵已经停下啦～
+					</p>
 				) : null}
 
 				{item.status === "no_results" ? (
 					<p className="text-sm text-muted-foreground">
-						没有找到相关游戏，换一种说法试试，或使用普通搜索。
+						呜呜，站内游戏库里没翻到相关游戏喵…换种说法再问问喵喵，或者试试普通搜索吧～
 					</p>
 				) : null}
 

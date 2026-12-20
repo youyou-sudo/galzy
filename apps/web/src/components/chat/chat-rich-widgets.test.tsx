@@ -60,7 +60,7 @@ describe("ChatAssistantMessage 富交互卡片与步骤折叠栏", () => {
 			/>,
 		);
 
-		const stepBtn = screen.getByRole("button", { name: /共运行 1 步/ });
+		const stepBtn = screen.getByRole("button", { name: /喵喵一共查了 1 步/ });
 		expect(stepBtn).toBeTruthy();
 		fireEvent.click(stepBtn);
 		expect(screen.getByText("查询热门标签（周榜）")).toBeTruthy();

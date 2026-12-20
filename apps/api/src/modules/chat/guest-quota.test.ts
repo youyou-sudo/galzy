@@ -17,6 +17,7 @@ import {
   handleChatStream,
   type StreamRequestContext,
 } from './service'
+import { secondsUntilNextShanghaiMidnight, startOfShanghaiDay } from './usage'
 
 const realFetch = globalThis.fetch
 
@@ -113,15 +114,52 @@ describe('会话标题工具（N4）', () => {
   })
 })
 
-describe('配置默认值（规格 v2：每分钟 50）', () => {
-  test('默认 CHAT_RATE_LIMIT_PER_MIN=50、CHAT_GUEST_IP_PER_MIN=50、日限 0、游客配额 20', () => {
+describe('配置默认值（每分钟 50、注册用户每日 150 次成功请求）', () => {
+  test('默认 CHAT_RATE_LIMIT_PER_MIN=50、CHAT_RATE_LIMIT_PER_DAY=150、CHAT_GUEST_IP_PER_MIN=50、游客配额 20', () => {
     const cfg = getChatConfig({})
     expect(cfg.rateLimitPerMin).toBe(50)
-    expect(cfg.rateLimitPerDay).toBe(0)
+    expect(cfg.rateLimitPerDay).toBe(150)
     expect(cfg.guestIpPerMin).toBe(50)
     expect(cfg.guestIpDailyLimit).toBe(60)
     expect(cfg.guestQuotaLimit).toBe(20)
     expect(cfg.guestEnabled).toBe(true)
+  })
+
+  test('Asia/Shanghai 日界计算与注册用户每日 150 次成功请求限额', async () => {
+    // 2026-01-02 01:00:00+08:00 === 2026-01-01 17:00:00Z
+    const now = Date.UTC(2026, 0, 1, 17, 0, 0)
+    expect(startOfShanghaiDay(now).toISOString()).toBe(
+      '2026-01-01T16:00:00.000Z',
+    )
+    expect(secondsUntilNextShanghaiMidnight(now)).toBe(23 * 3600)
+
+    const cfg = getChatConfig({
+      CHAT_ENABLED: 'true',
+      CHAT_API_BASE: 'https://llm.test/v1',
+      CHAT_API_KEY: 'sk-test',
+    })
+    const blocked = await handleChatStream({
+      principal: { kind: 'user', userId: 'u-daily-cap' },
+      requestId: 'req-cap-150',
+      conversationId: 'conv_12345678',
+      body: {
+        conversationId: 'conv_12345678',
+        history: [{ role: 'user', content: '你好' }],
+      },
+      cfg,
+      checkConversationOwnership: async () => true,
+      countUserDailySuccess: async () => 150,
+    })
+    expect(blocked.status).toBe(429)
+    const payload = (await blocked.json()) as {
+      code: string
+      limit: number
+      used: number
+    }
+    expect(payload.code).toBe('user_daily_limit_reached')
+    expect(payload.limit).toBe(150)
+    expect(payload.used).toBe(150)
+    expect(Number(blocked.headers.get('retry-after'))).toBeGreaterThan(0)
   })
 
   test('默认 IP 每分钟 50：第 50 次放行、第 51 次拒绝（G6）', async () => {

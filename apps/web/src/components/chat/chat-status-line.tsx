@@ -26,7 +26,9 @@ export function ChatStatusLine({ lines, active }: Props) {
 	if (lines.length === 0) return null;
 
 	const last = lines[lines.length - 1];
-	const activeLabel = last ? stepText(last, lines.length - 1) : "正在检索…";
+	const activeLabel = last
+		? stepText(last, lines.length - 1)
+		: "喵喵正在翻找资料喵…";
 
 	return (
 		<div className="mb-2.5 pb-2.5 w-full border-b border-border/50">
@@ -41,14 +43,14 @@ export function ChatStatusLine({ lines, active }: Props) {
 						<Loader2Icon className="size-3.5 animate-spin shrink-0" />
 						<span className="truncate max-w-[70vw] sm:max-w-xl">
 							{lines.length > 1
-								? `正在并行运行 ${lines.length} 步（${activeLabel}）`
+								? `喵喵正在同时翻 ${lines.length} 份资料（${activeLabel}）`
 								: activeLabel}
 						</span>
 					</>
 				) : (
 					<>
 						<CheckIcon className="size-3.5 shrink-0 text-muted-foreground" />
-						<span>共运行 {lines.length} 步</span>
+						<span>喵喵一共查了 {lines.length} 步</span>
 					</>
 				)}
 				<ChevronDownIcon

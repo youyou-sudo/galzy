@@ -1,4 +1,7 @@
-import { Suggestion, Suggestions } from "@web/components/ai-elements/suggestion";
+import {
+	Suggestion,
+	Suggestions,
+} from "@web/components/ai-elements/suggestion";
 import { Sparkles } from "lucide-react";
 
 export const CHAT_SAMPLE_QUESTIONS = [
@@ -19,9 +22,9 @@ export function ChatEmpty({ onPick, disabled }: Props) {
 			<div className="flex justify-center items-center mb-4 size-12 text-primary bg-primary/10 rounded-2xl">
 				<Sparkles className="size-6" />
 			</div>
-			<h2 className="text-xl font-semibold">问问 GalZY</h2>
+			<h2 className="text-xl font-semibold">问问 GalZY 喵～</h2>
 			<p className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground">
-				用自然语言找游戏、问设定、要推荐。回答基于站内游戏库检索，引用的条目可点开查看。
+				找游戏、问设定、要推荐都可以直接问喵喵～回答会从站内游戏库帮你翻出来，引用的条目都能点开看喵！
 			</p>
 			<Suggestions className="flex-wrap justify-center gap-2 mt-6 w-full whitespace-normal">
 				{CHAT_SAMPLE_QUESTIONS.map((question) => (

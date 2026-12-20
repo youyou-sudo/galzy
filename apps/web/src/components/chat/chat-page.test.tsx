@@ -6,9 +6,17 @@ import {
 	screen,
 	waitFor,
 } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { ChatPage } from "./chat-page";
+import {
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	vi,
+} from "vitest";
 import { resetGuestStorageProbeForTests } from "./chat-history-store";
+import { ChatPage } from "./chat-page";
 
 const { toastMock } = vi.hoisted(() => ({ toastMock: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toastMock }));
@@ -25,7 +33,14 @@ vi.mock("@web/lib/use-auth-session", () => ({
 }));
 
 vi.mock("@web/lib/nav", () => ({
-	Link: ({ to, children, ...props }: { to: string; children?: React.ReactNode }) => (
+	Link: ({
+		to,
+		children,
+		...props
+	}: {
+		to: string;
+		children?: React.ReactNode;
+	}) => (
 		<a href={to} {...props}>
 			{children}
 		</a>
@@ -78,10 +93,12 @@ function sseResponse(chunks: string[]): Response {
 	});
 }
 
-function mockFetch(opts: {
-	quota?: { limit: number; used: number; remaining: number } | null;
-	stream?: () => Response;
-} = {}) {
+function mockFetch(
+	opts: {
+		quota?: { limit: number; used: number; remaining: number } | null;
+		stream?: () => Response;
+	} = {},
+) {
 	const calls: Array<{ url: string; init?: RequestInit }> = [];
 	globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
 		calls.push({ url, init });
@@ -116,7 +133,7 @@ describe("ChatPage 游客路径", () => {
 		expect(screen.getByLabelText("输入问题")).toBeTruthy();
 		expect(screen.queryByRole("link", { name: /登录后提问/ })).toBeNull();
 		await waitFor(() =>
-			expect(screen.getByText("游客剩余 20/20 次")).toBeTruthy(),
+			expect(screen.getByText("游客还能问喵喵 20/20 次喵～")).toBeTruthy(),
 		);
 	});
 
@@ -127,7 +144,7 @@ describe("ChatPage 游客路径", () => {
 		expect(screen.queryByText(/回答由 AI 生成/)).toBeNull();
 		expect(container.querySelector("h1")).toBeNull();
 		await waitFor(() =>
-			expect(screen.getByText("游客剩余 20/20 次")).toBeTruthy(),
+			expect(screen.getByText("游客还能问喵喵 20/20 次喵～")).toBeTruthy(),
 		);
 	});
 
@@ -163,19 +180,23 @@ describe("ChatPage 游客路径", () => {
 		mockFetch({ quota: { limit: 20, used: 1, remaining: 19 } });
 		render(<ChatPage />);
 		await waitFor(() => expect(screen.getByText("推荐一部")).toBeTruthy());
-		expect(screen.getAllByText(/有没有类似《CLANNAD》/).length).toBeGreaterThan(0);
+		expect(screen.getAllByText(/有没有类似《CLANNAD》/).length).toBeGreaterThan(
+			0,
+		);
 	});
 
 	it("剩余次数为 0 时输入区替换为登录 / 注册提示", async () => {
 		mockFetch({ quota: { limit: 20, used: 20, remaining: 0 } });
 		render(<ChatPage />);
 		await waitFor(() =>
-			expect(screen.getByText("游客提问次数已用完")).toBeTruthy(),
+			expect(screen.getByText("唔…喵～，榨不出来了喵～")).toBeTruthy(),
 		);
 		const link = screen.getByRole("link", { name: /登录 \/ 注册/ });
 		expect(link.getAttribute("href")).toBe("/auth/login?return_to=/chat");
 		expect(screen.queryByLabelText("输入问题")).toBeNull();
-		expect(screen.getByText(/已聊过的内容仍保存在这台设备上/)).toBeTruthy();
+		expect(
+			screen.getByText(/聊过的内容还好好保存在这台设备上喵～/),
+		).toBeTruthy();
 	});
 
 	it("第 21 次被服务端拒绝（429 guest_limit_reached）后切到到限 UI", async () => {
@@ -201,7 +222,7 @@ describe("ChatPage 游客路径", () => {
 			key: "Enter",
 		});
 		await waitFor(() =>
-			expect(screen.getByText("游客提问次数已用完")).toBeTruthy(),
+			expect(screen.getByText("唔…喵～，榨不出来了喵～")).toBeTruthy(),
 		);
 		expect(screen.getByRole("link", { name: /登录 \/ 注册/ })).toBeTruthy();
 	});
@@ -219,7 +240,7 @@ describe("ChatPage 游客路径", () => {
 			const { unmount } = render(<ChatPage />);
 			await waitFor(() =>
 				expect(toastMock).toHaveBeenCalledWith(
-					"当前浏览器无法保存本地会话，刷新后会话会丢失",
+					"当前浏览器存不住本地会话，刷新后聊天记录会不见的喵～",
 				),
 			);
 			expect(screen.getByLabelText("输入问题")).toBeTruthy();
@@ -228,9 +249,7 @@ describe("ChatPage 游客路径", () => {
 					name: /有没有类似《CLANNAD》的校园日常向纯爱游戏？/,
 				}),
 			);
-			await waitFor(() =>
-				expect(screen.getByText("推荐一部")).toBeTruthy(),
-			);
+			await waitFor(() => expect(screen.getByText("推荐一部")).toBeTruthy());
 			expect(toastMock).toHaveBeenCalledTimes(1);
 			unmount();
 		} finally {
@@ -255,7 +274,10 @@ describe("ChatPage 游客路径", () => {
 			activeId: null,
 			conversations: [other],
 		};
-		window.localStorage.setItem("galzy.chat.guest.v1", JSON.stringify(existing));
+		window.localStorage.setItem(
+			"galzy.chat.guest.v1",
+			JSON.stringify(existing),
+		);
 		fireEvent.change(screen.getByLabelText("输入问题"), {
 			target: { value: "本标签的问题" },
 		});

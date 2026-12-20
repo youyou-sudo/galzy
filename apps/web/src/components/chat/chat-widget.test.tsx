@@ -6,6 +6,7 @@ import {
 	screen,
 	waitFor,
 } from "@testing-library/react";
+import { replycardActions } from "@web/stores/reply-edit-input";
 import {
 	afterEach,
 	beforeAll,
@@ -120,7 +121,7 @@ beforeAll(() => {
 		disconnect() {}
 	} as unknown as typeof ResizeObserver;
 	window.matchMedia = vi.fn((query: string) => ({
-		matches: query.includes("max-width: 639px") && media.narrow,
+		matches: query.includes("max-width: 767px") && media.narrow,
 		media: query,
 		onchange: null,
 		addListener: () => {},
@@ -138,6 +139,7 @@ beforeEach(() => {
 	nav.navigate.mockReset();
 	auth.session = null;
 	media.narrow = false;
+	replycardActions.setMobileDockHeight(0);
 	bff.list.mockReset().mockResolvedValue({ items: [], nextCursor: null });
 });
 
@@ -181,12 +183,12 @@ function seedGuestConversation(id: string, title: string, answer: string) {
 describe("ChatWidget 显示范围", () => {
 	it("公开页显示触发按钮；/chat、/admin、/auth/login 等不渲染", () => {
 		const { rerender } = render(<ChatWidget />);
-		expect(screen.getByRole("button", { name: "AI 客服" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "AI 问答" })).toBeTruthy();
 
 		for (const path of ["/games/123", "/topics/abc", "/tags/vndb"]) {
 			nav.path = path;
 			rerender(<ChatWidget />);
-			expect(screen.getByRole("button", { name: "AI 客服" })).toBeTruthy();
+			expect(screen.getByRole("button", { name: "AI 问答" })).toBeTruthy();
 		}
 
 		for (const path of [
@@ -200,7 +202,7 @@ describe("ChatWidget 显示范围", () => {
 		]) {
 			nav.path = path;
 			rerender(<ChatWidget />);
-			expect(screen.queryByRole("button", { name: "AI 客服" })).toBeNull();
+			expect(screen.queryByRole("button", { name: "AI 问答" })).toBeNull();
 			expect(screen.queryByRole("dialog")).toBeNull();
 		}
 	});
@@ -210,12 +212,12 @@ describe("ChatWidget 显示范围", () => {
 		render(<ChatWidget />);
 		expect(screen.queryByRole("dialog")).toBeNull();
 
-		fireEvent.click(screen.getByRole("button", { name: "AI 客服" }));
+		fireEvent.click(screen.getByRole("button", { name: "AI 问答" }));
 		const dialog = await waitFor(() =>
-			screen.getByRole("dialog", { name: "AI 客服" }),
+			screen.getByRole("dialog", { name: "AI 问答" }),
 		);
 		expect(dialog.getAttribute("role")).toBe("dialog");
-		expect(screen.queryByRole("button", { name: "AI 客服" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "AI 问答" })).toBeNull();
 		expect(screen.getByRole("button", { name: "关闭" })).toBeTruthy();
 		expect(screen.getByRole("button", { name: "全屏" })).toBeTruthy();
 		expect(screen.queryByRole("button", { name: "打开会话列表" })).toBeNull();
@@ -228,16 +230,16 @@ describe("ChatWidget 关闭与焦点", () => {
 	it("X 关闭后再开保留输入草稿", async () => {
 		mockFetchStream();
 		render(<ChatWidget />);
-		fireEvent.click(screen.getByRole("button", { name: "AI 客服" }));
+		fireEvent.click(screen.getByRole("button", { name: "AI 问答" }));
 		await waitFor(() => screen.getByRole("dialog"));
 		fireEvent.change(screen.getByLabelText("输入问题"), {
 			target: { value: "还没发出去的草稿" },
 		});
 		fireEvent.click(screen.getByRole("button", { name: "关闭" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-		expect(screen.getByRole("button", { name: "AI 客服" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "AI 问答" })).toBeTruthy();
 
-		fireEvent.click(screen.getByRole("button", { name: "AI 客服" }));
+		fireEvent.click(screen.getByRole("button", { name: "AI 问答" }));
 		await waitFor(() =>
 			expect(
 				(screen.getByLabelText("输入问题") as HTMLTextAreaElement).value,
@@ -248,7 +250,7 @@ describe("ChatWidget 关闭与焦点", () => {
 	it("Esc 关闭并把焦点还给触发按钮", async () => {
 		mockFetchStream();
 		render(<ChatWidget />);
-		fireEvent.click(screen.getByRole("button", { name: "AI 客服" }));
+		fireEvent.click(screen.getByRole("button", { name: "AI 问答" }));
 		await waitFor(() => screen.getByRole("dialog"));
 		const input = screen.getByLabelText("输入问题");
 		input.focus();
@@ -256,21 +258,23 @@ describe("ChatWidget 关闭与焦点", () => {
 
 		fireEvent.keyDown(input, { key: "Escape" });
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-		const trigger = screen.getByRole("button", { name: "AI 客服" });
+		const trigger = screen.getByRole("button", { name: "AI 问答" });
 		await waitFor(() => expect(document.activeElement).toBe(trigger));
 	});
 
-	it("窄屏打开后焦点优先落在关闭按钮", async () => {
+	it("移动端点击直接跳 /chat 且不弹悬浮窗；评论页时按钮位于底部评论栏上方", async () => {
 		mockFetchStream();
 		media.narrow = true;
+		replycardActions.setMobileDockHeight(64);
 		render(<ChatWidget />);
-		fireEvent.click(screen.getByRole("button", { name: "AI 客服" }));
-		await waitFor(() => screen.getByRole("dialog"));
-		await waitFor(() =>
-			expect(document.activeElement).toBe(
-				screen.getByRole("button", { name: "关闭" }),
-			),
-		);
+		const trigger = screen.getByRole("button", { name: "AI 问答" });
+		expect(trigger.textContent).toBe("AI");
+		expect(trigger.getAttribute("data-above-comment-dock")).toBe("true");
+		expect(trigger.style.bottom).toContain("76px");
+
+		fireEvent.click(trigger);
+		expect(nav.navigate).toHaveBeenCalledWith({ to: "/chat" });
+		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 });
 
@@ -279,7 +283,7 @@ describe("ChatWidget 会话衔接与全屏", () => {
 		mockFetchStream();
 		seedGuestConversation("conv-x", "已有会话", "回答X");
 		render(<ChatWidget />);
-		fireEvent.click(screen.getByRole("button", { name: "AI 客服" }));
+		fireEvent.click(screen.getByRole("button", { name: "AI 问答" }));
 		await waitFor(() => expect(screen.getByText("已有会话")).toBeTruthy());
 		await waitFor(() => expect(screen.getByText("回答X")).toBeTruthy());
 
@@ -293,7 +297,7 @@ describe("ChatWidget 会话衔接与全屏", () => {
 	it("没有当前会话时全屏跳 /chat 不带 c", async () => {
 		mockFetchStream();
 		render(<ChatWidget />);
-		fireEvent.click(screen.getByRole("button", { name: "AI 客服" }));
+		fireEvent.click(screen.getByRole("button", { name: "AI 问答" }));
 		await waitFor(() => screen.getByRole("dialog"));
 		fireEvent.click(screen.getByRole("button", { name: "全屏" }));
 		expect(nav.navigate).toHaveBeenCalledWith({ to: "/chat" });
@@ -302,17 +306,17 @@ describe("ChatWidget 会话衔接与全屏", () => {
 	it("游客在面板完成一轮：localStorage 写入会话且 /chat 同源可读", async () => {
 		const calls = mockFetchStream();
 		render(<ChatWidget />);
-		fireEvent.click(screen.getByRole("button", { name: "AI 客服" }));
+		fireEvent.click(screen.getByRole("button", { name: "AI 问答" }));
 		await waitFor(() => screen.getByRole("dialog"));
 		await waitFor(() =>
-			expect(screen.getByText("游客剩余 20/20 次")).toBeTruthy(),
+			expect(screen.getByText("游客还能问喵喵 20/20 次喵～")).toBeTruthy(),
 		);
 		const input = screen.getByLabelText("输入问题");
 		fireEvent.change(input, { target: { value: "悬浮面板提问" } });
 		fireEvent.keyDown(input, { key: "Enter" });
 		await waitFor(() => expect(screen.getByText("新回答")).toBeTruthy());
 		await waitFor(() =>
-			expect(screen.getByText("游客剩余 19/20 次")).toBeTruthy(),
+			expect(screen.getByText("游客还能问喵喵 19/20 次喵～")).toBeTruthy(),
 		);
 		expect(calls.some((c) => c.url === "/api/chat/stream")).toBe(true);
 
@@ -339,7 +343,7 @@ describe("ChatWidget 会话衔接与全屏", () => {
 		bff.create.mockReset().mockResolvedValue(created);
 
 		render(<ChatWidget />);
-		fireEvent.click(screen.getByRole("button", { name: "AI 客服" }));
+		fireEvent.click(screen.getByRole("button", { name: "AI 问答" }));
 		await waitFor(() => screen.getByRole("dialog"));
 		const input = screen.getByLabelText("输入问题");
 		fireEvent.change(input, { target: { value: "登录用户提问" } });
@@ -394,14 +398,14 @@ describe("ChatWidget 会话衔接与全屏", () => {
 		}) as unknown as typeof fetch;
 
 		render(<ChatWidget />);
-		fireEvent.click(screen.getByRole("button", { name: "AI 客服" }));
+		fireEvent.click(screen.getByRole("button", { name: "AI 问答" }));
 		await waitFor(() => screen.getByRole("dialog"));
 		const input = screen.getByLabelText("输入问题");
 		fireEvent.change(input, { target: { value: "会失败的提问" } });
 		fireEvent.keyDown(input, { key: "Enter" });
 		await waitFor(() =>
 			expect(screen.getByRole("alert").textContent).toContain(
-				"出了点问题，请稍后再试",
+				"呜呜，喵喵好像不小心绊了一跤，稍后再试吧喵～",
 			),
 		);
 		fireEvent.click(screen.getByRole("button", { name: "重试" }));
@@ -438,7 +442,7 @@ describe("ChatWidget 会话衔接与全屏", () => {
 		}) as unknown as typeof fetch;
 
 		render(<ChatWidget />);
-		fireEvent.click(screen.getByRole("button", { name: "AI 客服" }));
+		fireEvent.click(screen.getByRole("button", { name: "AI 问答" }));
 		await waitFor(() => screen.getByRole("dialog"));
 		const input = screen.getByLabelText("输入问题");
 		fireEvent.change(input, { target: { value: "生成中的提问" } });

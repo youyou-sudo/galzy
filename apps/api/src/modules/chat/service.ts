@@ -27,7 +27,11 @@ import {
   type IncomingToolCall,
   type ToolExecutionOutcome,
 } from './tool-defs'
-import type { ChatUsageFinishReason, ChatUsageRecord } from './usage'
+import {
+  type ChatUsageFinishReason,
+  type ChatUsageRecord,
+  secondsUntilNextShanghaiMidnight,
+} from './usage'
 
 export type ChatSourceItem = {
   id: string
@@ -196,7 +200,7 @@ export function getChatConfig(
     maxRetries: Math.max(0, numEnv(env.CHAT_MAX_RETRIES, 1)),
     retryBaseMs: Math.max(0, numEnv(env.CHAT_RETRY_BASE_MS, 1000)),
     rateLimitPerMin: Math.max(1, numEnv(env.CHAT_RATE_LIMIT_PER_MIN, 50)),
-    rateLimitPerDay: Math.max(0, numEnv(env.CHAT_RATE_LIMIT_PER_DAY, 0)),
+    rateLimitPerDay: Math.max(0, numEnv(env.CHAT_RATE_LIMIT_PER_DAY, 150)),
     sourceLimit: Math.max(1, numEnv(env.CHAT_SOURCE_LIMIT, 24)),
     maxToolRounds: Math.max(1, numEnv(env.CHAT_MAX_TOOL_ROUNDS, 3)),
     guestEnabled: env.CHAT_GUEST_ENABLED !== 'false',
@@ -438,7 +442,7 @@ export function mapUpstreamHttpError(
     return {
       httpStatus: 429,
       code: 'rate_limited',
-      message: '现在问的人有点多，稍等一下再试',
+      message: '现在来 rua 喵喵的人太多啦，稍等一下再试喵～',
       retryable: true,
       retryAfter: 5,
     }
@@ -447,7 +451,7 @@ export function mapUpstreamHttpError(
     return {
       httpStatus: 503,
       code: 'chat_disabled',
-      message: 'AI 问答暂未开放',
+      message: '喵喵正在午睡中，AI 问答暂未开放喵～',
       retryable: false,
     }
   }
@@ -460,7 +464,7 @@ export function mapUpstreamHttpError(
       return {
         httpStatus: 400,
         code: 'context_too_long',
-        message: '对话上下文较长，请重试以自动压缩',
+        message: '这轮聊得太长啦，再试一次喵喵帮你整理压缩一下喵～',
         retryable: true,
         contextTooLong: true,
       }
@@ -468,7 +472,7 @@ export function mapUpstreamHttpError(
     return {
       httpStatus: 502,
       code: 'upstream_unavailable',
-      message: 'AI 服务暂时不可用，可以先用普通搜索',
+      message: '喵呜…AI 大脑暂时掉线了，先用普通搜索找找看吧喵～',
       retryable: true,
     }
   }
@@ -476,7 +480,7 @@ export function mapUpstreamHttpError(
     return {
       httpStatus: 500,
       code: 'internal_error',
-      message: '出了点问题，请稍后再试',
+      message: '呜呜，喵喵好像不小心绊了一跤，稍后再试吧喵～',
       retryable: false,
       logError: true,
     }
@@ -499,7 +503,7 @@ export function mapUpstreamEventError(
     return {
       httpStatus: 429,
       code: 'rate_limited',
-      message: '现在问的人有点多，稍等一下再试',
+      message: '现在来 rua 喵喵的人太多啦，稍等一下再试喵～',
       retryable: true,
       retryAfter: 5,
     }
@@ -508,7 +512,7 @@ export function mapUpstreamEventError(
     return {
       httpStatus: 503,
       code: 'chat_disabled',
-      message: 'AI 问答暂未开放',
+      message: '喵喵正在午睡中，AI 问答暂未开放喵～',
       retryable: false,
     }
   }
@@ -516,7 +520,7 @@ export function mapUpstreamEventError(
     return {
       httpStatus: 400,
       code: 'context_too_long',
-      message: '对话上下文较长，请重试以自动压缩',
+      message: '这轮聊得太长啦，再试一次喵喵帮你整理压缩一下喵～',
       retryable: true,
       contextTooLong: true,
     }
@@ -525,7 +529,7 @@ export function mapUpstreamEventError(
     return {
       httpStatus: 504,
       code: 'upstream_timeout',
-      message: '回答超时了，请重试',
+      message: '呜呜，喵喵想太久超时了，再点一次重试吧喵～',
       retryable: true,
     }
   }
@@ -568,7 +572,7 @@ export function buildSseHeaders(): Record<string, string> {
 
 export async function checkRateLimit(
   userId: string,
-  cfg: Pick<ChatConfig, 'rateLimitPerMin' | 'rateLimitPerDay'>,
+  cfg: Pick<ChatConfig, 'rateLimitPerMin'>,
   now: number = Date.now(),
 ): Promise<number | null> {
   if (!isRedisEnabled) return null
@@ -578,14 +582,6 @@ export async function checkRateLimit(
   if (minCount > cfg.rateLimitPerMin) {
     const elapsedSec = Math.floor((now % 60_000) / 1000)
     return Math.max(1, 60 - elapsedSec)
-  }
-  if (cfg.rateLimitPerDay <= 0) return null
-  const day = new Date(now).toISOString().slice(0, 10)
-  const dayKey = `chat:rl:day:${userId}:${day}`
-  const dayCount = await incrKv(dayKey, 86_400)
-  if (dayCount > cfg.rateLimitPerDay) {
-    const nextMidnight = Math.floor(now / 86_400_000) * 86_400_000 + 86_400_000
-    return Math.max(1, Math.ceil((nextMidnight - now) / 1000))
   }
   return null
 }
@@ -767,7 +763,7 @@ export async function fetchLlmStreamFirstLine(options: {
         error: {
           httpStatus: 502,
           code: 'upstream_unavailable',
-          message: 'AI 服务暂时不可用，可以先用普通搜索',
+          message: '喵呜…AI 大脑暂时掉线了，先用普通搜索找找看吧喵～',
           retryable: true,
         },
       }
@@ -789,7 +785,7 @@ export async function fetchLlmStreamFirstLine(options: {
           error: {
             httpStatus: 502,
             code: 'upstream_unavailable',
-            message: 'AI 服务暂时不可用，可以先用普通搜索',
+            message: '喵呜…AI 大脑暂时掉线了，先用普通搜索找找看吧喵～',
             retryable: true,
           },
         }
@@ -1027,6 +1023,8 @@ export type StreamRequestContext = {
   cfg: ChatConfig
   checkConversationOwnership?: () => Promise<boolean>
   guestQuota?: GuestQuotaPort
+  /** 登录用户今日已成功请求次数查询（仅在配置了 rateLimitPerDay > 0 时校验）。 */
+  countUserDailySuccess?: (userId: string) => Promise<number>
   persistTurn?: (payload: PersistTurnPayload) => Promise<void>
   recordUsage?: (payload: ChatUsageRecord) => Promise<void>
   /** 可选：单测注入自定义工具执行器与摘要器 */
@@ -1095,7 +1093,12 @@ export async function handleChatStream(
   const userId = principal.kind === 'user' ? principal.userId : undefined
 
   if (!cfg.enabled || !cfg.apiBase || !cfg.apiKey) {
-    return chatErrorResponse(503, 'chat_disabled', 'AI 问答暂未开放', requestId)
+    return chatErrorResponse(
+      503,
+      'chat_disabled',
+      '喵喵正在午睡中，AI 问答暂未开放喵～',
+      requestId,
+    )
   }
 
   const parsed = parseChatRequest(ctx.body)
@@ -1134,17 +1137,44 @@ export async function handleChatStream(
     }
   }
 
-  // 限流
+  // 限流与配额
   if (principal.kind === 'user') {
     const retryAfter = await checkRateLimit(principal.userId, cfg)
     if (retryAfter !== null) {
       return chatErrorResponse(
         429,
         'user_rate_limited',
-        `问得太快了，请 ${retryAfter} 秒后再试`,
+        `问得太快啦喵～，喵喵喘不过气了，请 ${retryAfter} 秒后再试喵～`,
         requestId,
         { 'retry-after': String(retryAfter) },
       )
+    }
+    if (cfg.rateLimitPerDay > 0 && ctx.countUserDailySuccess) {
+      let dailyUsed = 0
+      try {
+        dailyUsed = await ctx.countUserDailySuccess(principal.userId)
+      } catch (error) {
+        console.error(
+          JSON.stringify({
+            tag: 'chat',
+            requestId,
+            userId: principal.userId,
+            warn: 'user_daily_quota_check_failed',
+            message: error instanceof Error ? error.message : String(error),
+          }),
+        )
+      }
+      if (dailyUsed >= cfg.rateLimitPerDay) {
+        const retryAfterDay = secondsUntilNextShanghaiMidnight()
+        return chatErrorResponse(
+          429,
+          'user_daily_limit_reached',
+          `唔…喵～，今天的次数已经榨不出来了喵～（已达每日 ${cfg.rateLimitPerDay} 次上限，明天再来找喵喵吧）`,
+          requestId,
+          { 'retry-after': String(retryAfterDay) },
+          { limit: cfg.rateLimitPerDay, used: dailyUsed },
+        )
+      }
     }
   } else {
     try {
@@ -1153,7 +1183,7 @@ export async function handleChatStream(
         return chatErrorResponse(
           429,
           'guest_ip_rate_limited',
-          '今天提问次数较多，登录后可继续',
+          '唔…喵～，今天问得太频繁，喵喵快榨干啦，登录后再来继续吧～',
           requestId,
           { 'retry-after': String(rate.retryAfter) },
         )
@@ -1175,7 +1205,7 @@ export async function handleChatStream(
       return chatErrorResponse(
         503,
         'guest_quota_unavailable',
-        '游客提问暂时不可用，登录后可继续',
+        '喵呜…游客通道暂时打盹了，登录后就能继续问喵喵哦～',
         requestId,
       )
     }
@@ -1211,7 +1241,12 @@ export async function handleChatStream(
     )
   }
   if (!acquired) {
-    return chatErrorResponse(409, 'busy', '上一个回答还在生成', requestId)
+    return chatErrorResponse(
+      409,
+      'busy',
+      '唔…上一个回答喵喵还在努力写呢，等一下下喵～',
+      requestId,
+    )
   }
 
   let released = false
@@ -1264,7 +1299,7 @@ export async function handleChatStream(
       return chatErrorResponse(
         429,
         'guest_limit_reached',
-        '游客提问次数已用完，登录或注册后可以继续',
+        '唔…喵～，游客次数已经榨不出来了喵～登录或注册后再来找喵喵吧',
         requestId,
         {},
         { limit: cfg.guestQuotaLimit, used: cfg.guestQuotaLimit },
@@ -1820,7 +1855,7 @@ function buildAgentStreamResponse(input: {
               {
                 type: 'error',
                 code: 'upstream_timeout',
-                message: '回答超时了，已停止生成',
+                message: '呜呜，喵喵想太久超时了，先停下来啦～',
                 retryable: true,
                 requestId,
               },

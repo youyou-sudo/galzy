@@ -1,11 +1,11 @@
-import { Link } from "@web/lib/nav";
-import { cn } from "@web/lib/utils";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
 	DropdownMenuTrigger,
 } from "@web/components/ui/dropdown-menu";
+import { Link } from "@web/lib/nav";
+import { cn } from "@web/lib/utils";
 import { MoreHorizontalIcon, PlusIcon } from "lucide-react";
 import { relativeTime } from "./chat-history-store";
 
@@ -60,22 +60,16 @@ export function ChatConversationList({
 					新对话
 				</button>
 			</div>
-			<nav
-				aria-label="会话列表"
-				className="flex-1 min-h-0 overflow-y-auto p-2"
-			>
+			<nav aria-label="会话列表" className="flex-1 min-h-0 overflow-y-auto p-2">
 				{loading ? (
 					<div className="flex flex-col gap-2 p-1" aria-hidden="true">
 						{[0, 1, 2].map((i) => (
-							<div
-								key={i}
-								className="h-11 rounded-lg bg-muted animate-pulse"
-							/>
+							<div key={i} className="h-11 rounded-lg bg-muted animate-pulse" />
 						))}
 					</div>
 				) : error ? (
 					<div className="flex flex-col gap-2 items-center py-6 text-xs text-muted-foreground">
-						<span>会话列表加载失败</span>
+						<span>会话列表没加载出来喵…</span>
 						<button
 							type="button"
 							onClick={onRetry}
@@ -86,7 +80,7 @@ export function ChatConversationList({
 					</div>
 				) : conversations.length === 0 ? (
 					<div className="py-10 text-center text-xs text-muted-foreground">
-						还没有会话
+						还没有和喵喵聊过天呢～
 					</div>
 				) : (
 					<ul className="flex flex-col gap-0.5">
@@ -103,7 +97,8 @@ export function ChatConversationList({
 										}}
 										className={cn(
 											"flex flex-col gap-0.5 px-3 py-2 pr-9 w-full min-h-11 rounded-lg text-left transition-colors hover:bg-muted",
-											active && "bg-muted relative pl-3.5 before:absolute before:left-0 before:top-2 before:bottom-2 before:w-0.5 before:rounded before:bg-primary",
+											active &&
+												"bg-muted relative pl-3.5 before:absolute before:left-0 before:top-2 before:bottom-2 before:w-0.5 before:rounded before:bg-primary",
 										)}
 									>
 										<span className="text-sm truncate">{conv.title}</span>
@@ -145,7 +140,7 @@ export function ChatConversationList({
 			</nav>
 			{guest ? (
 				<div className="flex gap-1 items-center px-3 py-2.5 text-[11px] border-t border-border text-muted-foreground">
-					<span>游客会话只保存在这台设备上</span>
+					<span>游客记录只保存在这台设备上喵～</span>
 					<Link to="/auth/login?return_to=/chat" className="underline">
 						登录
 					</Link>

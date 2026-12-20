@@ -1,16 +1,18 @@
+import { useSelector } from "@tanstack/react-store";
 import { useNavigate, usePathname } from "@web/lib/nav";
 import { cn } from "@web/lib/utils";
-import { MessageCircleIcon } from "lucide-react";
+import { replyCardStore } from "@web/stores/reply-edit-input";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChatSurface } from "./chat-surface";
 
 export const CHAT_WIDGET_PANEL_ID = "chat-widget-panel";
 
-const NARROW_MEDIA = "(max-width: 639px)";
+/** 与评论栏 DESKTOP_MEDIA (`min-width: 768px`) 保持一致。 */
+const MOBILE_MEDIA = "(max-width: 767px)";
 
 /**
- * 悬浮客服入口的显示范围（chat-page-spec §13.3.1）：
+ * 悬浮 AI 问答入口的显示范围（chat-page-spec §13.3.1）：
  * `/chat`（含子路径）、后台、登录 / 注册 / 找回密码等账号流程页不显示。
  */
 export function isChatWidgetHidden(pathname: string): boolean {
@@ -24,24 +26,49 @@ export function isChatWidgetHidden(pathname: string): boolean {
 	return false;
 }
 
-function isNarrowViewport(): boolean {
+function isMobileViewport(): boolean {
 	if (typeof window === "undefined") return false;
 	if (typeof window.matchMedia !== "function") return false;
-	return window.matchMedia(NARROW_MEDIA).matches;
+	return window.matchMedia(MOBILE_MEDIA).matches;
+}
+
+function useIsMobile(): boolean {
+	const [isMobile, setIsMobile] = useState(isMobileViewport);
+
+	useEffect(() => {
+		if (
+			typeof window === "undefined" ||
+			typeof window.matchMedia !== "function"
+		) {
+			return;
+		}
+		const mql = window.matchMedia(MOBILE_MEDIA);
+		setIsMobile(mql.matches);
+		const onChange = (event: MediaQueryListEvent) => {
+			setIsMobile(event.matches);
+		};
+		mql.addEventListener("change", onChange);
+		return () => mql.removeEventListener("change", onChange);
+	}, []);
+
+	return isMobile;
 }
 
 /**
- * 右下角悬浮客服入口（chat-page-spec §13.3）。
+ * 右下角 AI 问答悬浮入口（chat-page-spec §13.3）。
  *
- * - 公开页显示固定按钮，点击展开小聊天框；每次页面加载默认关闭，不持久化打开状态。
- * - 首次打开后保持 ChatSurface 挂载（面板用 `hidden` 收起来），关闭再开保留对话与输入草稿。
- * - 与 `/chat` 共用 `ChatSurface` 的会话 / 流式 / 错误 / 配额逻辑，不复制第二份实现。
- * - 全屏按钮带当前会话 id 跳 `/chat?c=<id>`；跳转前若仍在生成，先走停止路径。
+ * - 电脑端（>= 768px）：点击展开右下角悬浮聊天窗，关闭再开保留对话与输入草稿；全屏带当前会话 id 跳 `/chat?c=<id>`。
+ * - 移动端（< 768px）：点击直接跳转到 `/chat` 页面；若处于评论页且底部评论栏可见，图标自动定位在评论窗口上方，不与评论栏同行。
  */
 export function ChatWidget() {
 	const pathname = usePathname();
 	const navigate = useNavigate();
 	const hidden = isChatWidgetHidden(pathname);
+	const isMobile = useIsMobile();
+	const mobileDockHeight = useSelector(
+		replyCardStore,
+		(s) => s.mobileDockHeight,
+	);
 
 	const [open, setOpen] = useState(false);
 	// 首次打开后保持挂载：关闭面板不丢会话与输入草稿（面板本身 hidden）
@@ -50,10 +77,14 @@ export function ChatWidget() {
 	const panelRef = useRef<HTMLDivElement | null>(null);
 	const returnFocusRef = useRef(false);
 
-	const openPanel = useCallback(() => {
+	const handleTriggerClick = useCallback(() => {
+		if (isMobile || isMobileViewport()) {
+			void navigate({ to: "/chat" });
+			return;
+		}
 		setMounted(true);
 		setOpen(true);
-	}, []);
+	}, [isMobile, navigate]);
 
 	const closePanel = useCallback(() => {
 		returnFocusRef.current = true;
@@ -72,8 +103,14 @@ export function ChatWidget() {
 		[navigate],
 	);
 
-	// 打开后把焦点移进面板（桌面优先输入框，窄屏优先关闭按钮）；
-	// 关闭后把焦点还给触发按钮。
+	// 视口缩到移动端时自动收起桌面悬浮面板
+	useEffect(() => {
+		if (isMobile && open) {
+			setOpen(false);
+		}
+	}, [isMobile, open]);
+
+	// 打开后把焦点移进面板输入框；关闭后把焦点还给触发按钮。
 	useEffect(() => {
 		if (!open) {
 			if (returnFocusRef.current) {
@@ -84,16 +121,12 @@ export function ChatWidget() {
 		}
 		const panel = panelRef.current;
 		if (!panel) return;
-		const preferred = isNarrowViewport()
-			? panel.querySelector<HTMLElement>("[data-chat-widget-close]")
-			: panel.querySelector<HTMLElement>(
-					"[data-chat-composer] textarea:not(:disabled)",
-				);
-		const fallback =
-			panel.querySelector<HTMLElement>("[data-chat-widget-close]") ??
-			panel.querySelector<HTMLElement>(
-				"[data-chat-composer] textarea:not(:disabled)",
-			);
+		const preferred = panel.querySelector<HTMLElement>(
+			"[data-chat-composer] textarea:not(:disabled)",
+		);
+		const fallback = panel.querySelector<HTMLElement>(
+			"[data-chat-widget-close]",
+		);
 		(preferred ?? fallback)?.focus();
 	}, [open]);
 
@@ -109,16 +142,6 @@ export function ChatWidget() {
 		return () => window.removeEventListener("keydown", onKeyDown);
 	}, [open, closePanel]);
 
-	// 窄屏打开时锁背景滚动。
-	useEffect(() => {
-		if (!open || !isNarrowViewport()) return;
-		const previous = document.body.style.overflow;
-		document.body.style.overflow = "hidden";
-		return () => {
-			document.body.style.overflow = previous;
-		};
-	}, [open]);
-
 	const onPanelKeyDownCapture = (event: ReactKeyboardEvent<HTMLDivElement>) => {
 		if (event.key !== "Escape") return;
 		event.preventDefault();
@@ -128,34 +151,51 @@ export function ChatWidget() {
 
 	if (hidden) return null;
 
+	const aboveCommentDock = isMobile && mobileDockHeight > 0;
+	const triggerStyle = aboveCommentDock
+		? {
+				bottom: `calc(1rem + env(safe-area-inset-bottom) + ${mobileDockHeight + 12}px)`,
+			}
+		: undefined;
+
 	return (
 		<>
 			{!open ? (
 				<button
 					ref={triggerRef}
 					type="button"
-					aria-label="AI 客服"
-					aria-expanded={false}
-					aria-controls={CHAT_WIDGET_PANEL_ID}
-					onClick={openPanel}
-					className="inline-flex fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-40 justify-center items-center rounded-full shadow-lg transition-transform duration-150 size-12 bg-primary text-primary-foreground ring-1 ring-border/60 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+					aria-label="AI 问答"
+					aria-expanded={isMobile ? undefined : false}
+					aria-controls={isMobile ? undefined : CHAT_WIDGET_PANEL_ID}
+					data-above-comment-dock={aboveCommentDock ? "true" : undefined}
+					style={triggerStyle}
+					onClick={handleTriggerClick}
+					className={cn(
+						"inline-flex fixed z-40 justify-center items-center rounded-full shadow-sm backdrop-blur-md transition-[bottom,transform,background-color,color] duration-200 size-10 bg-popover/80 text-foreground/90 ring-1 ring-border/70 hover:bg-popover/95 hover:text-foreground hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+						aboveCommentDock
+							? "right-3"
+							: "right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))]",
+					)}
 				>
-					<MessageCircleIcon className="size-5" aria-hidden="true" />
+					<span
+						aria-hidden="true"
+						className="text-[13px] font-bold tracking-tight leading-none select-none"
+					>
+						AI
+					</span>
 				</button>
 			) : null}
 
-			{mounted ? (
+			{!isMobile && mounted ? (
 				<div
 					ref={panelRef}
 					id={CHAT_WIDGET_PANEL_ID}
 					role="dialog"
-					aria-label="AI 客服"
+					aria-label="AI 问答"
 					hidden={!open}
 					onKeyDownCapture={onPanelKeyDownCapture}
 					className={cn(
-						"fixed z-40 flex-col overflow-hidden bg-background text-foreground shadow-2xl ring-1 ring-border/60",
-						"max-sm:inset-x-0 max-sm:bottom-0 max-sm:h-[calc(100dvh-16px)] max-sm:rounded-t-2xl",
-						"sm:right-4 sm:bottom-[calc(1rem+env(safe-area-inset-bottom))] sm:w-[400px] sm:h-[600px] sm:max-h-[calc(100dvh-32px)] sm:max-w-[calc(100vw-32px)] sm:rounded-2xl",
+						"fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-40 flex-col overflow-hidden w-[400px] h-[600px] max-h-[calc(100dvh-32px)] max-w-[calc(100vw-32px)] rounded-2xl bg-background text-foreground shadow-2xl ring-1 ring-border/60",
 						open ? "flex" : "hidden",
 					)}
 				>

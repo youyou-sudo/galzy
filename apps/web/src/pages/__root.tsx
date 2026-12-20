@@ -1,5 +1,6 @@
 import { defineRootRoute, HeadContent, Scripts } from "@teyik0/furin";
 import { TopAdSlot } from "@web/components/adverts/top-ad-slot";
+import { ChatWidget } from "@web/components/chat/chat-widget";
 import Errors from "@web/components/error";
 import RootError from "@web/components/root-error";
 import RootNotFound from "@web/components/root-not-found";
@@ -23,7 +24,7 @@ import { useSeedQueries } from "@web/lib/query-seed";
 import { isSpaDataRequest } from "@web/lib/spa-request";
 import { type UmamiScript, umamiScript } from "@web/lib/umami";
 import { getSession } from "@web/server/auth/auth.functions";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Toaster } from "sonner";
 import Footer from "../components/Footer";
 import Header from "../components/Header";
@@ -204,6 +205,81 @@ function AppChrome({
 	const isChatPage = pathname === "/chat" || pathname.startsWith("/chat/");
 	// `/chat` 不展示顶部横幅（D6：Chat 页顶部不要 AI 广告），也不展示页脚，整屏固定高度仅内部消息列表滚动。
 	const hideTopAd = isTopAdSlotHiddenPath(pathname);
+	const mainRef = useRef<HTMLElement | null>(null);
+
+	// 移动端 `/chat` 软键盘收起兜底：锁定根滚动并监听 visualViewport / focusout，
+	// 防止输入法顶起视口后收起时输入框悬空下不来。
+	useEffect(() => {
+		if (!isChatPage || isAdmin) return;
+		const main = mainRef.current;
+		if (!main) return;
+
+		const html = document.documentElement;
+		const body = document.body;
+		const prevHtmlOverflow = html.style.overflow;
+		const prevBodyOverflow = body.style.overflow;
+		const prevBodyOverscroll = body.style.overscrollBehavior;
+		html.style.overflow = "hidden";
+		body.style.overflow = "hidden";
+		body.style.overscrollBehavior = "none";
+
+		const resetTimers = new Set<ReturnType<typeof setTimeout>>();
+
+		const syncViewport = () => {
+			if (window.scrollY !== 0 || window.scrollX !== 0) {
+				window.scrollTo(0, 0);
+			}
+			const vv = window.visualViewport;
+			if (!vv) return;
+			const layoutHeight = Math.max(window.innerHeight, html.clientHeight);
+			const keyboardOpen =
+				vv.height > 0 && (vv.height < layoutHeight - 80 || vv.offsetTop > 1);
+			if (keyboardOpen) {
+				main.style.top = `${Math.max(0, Math.round(vv.offsetTop))}px`;
+				main.style.bottom = "auto";
+				main.style.height = `${Math.round(vv.height)}px`;
+			} else {
+				main.style.top = "";
+				main.style.bottom = "";
+				main.style.height = "";
+			}
+		};
+
+		const scheduleSync = () => {
+			syncViewport();
+			for (const delay of [80, 250]) {
+				const timer = setTimeout(() => {
+					resetTimers.delete(timer);
+					syncViewport();
+				}, delay);
+				resetTimers.add(timer);
+			}
+		};
+
+		syncViewport();
+		const vv = window.visualViewport;
+		vv?.addEventListener("resize", syncViewport);
+		vv?.addEventListener("scroll", syncViewport);
+		window.addEventListener("resize", syncViewport);
+		window.addEventListener("orientationchange", scheduleSync);
+		window.addEventListener("focusout", scheduleSync);
+
+		return () => {
+			for (const timer of resetTimers) clearTimeout(timer);
+			resetTimers.clear();
+			vv?.removeEventListener("resize", syncViewport);
+			vv?.removeEventListener("scroll", syncViewport);
+			window.removeEventListener("resize", syncViewport);
+			window.removeEventListener("orientationchange", scheduleSync);
+			window.removeEventListener("focusout", scheduleSync);
+			main.style.top = "";
+			main.style.bottom = "";
+			main.style.height = "";
+			html.style.overflow = prevHtmlOverflow;
+			body.style.overflow = prevBodyOverflow;
+			body.style.overscrollBehavior = prevBodyOverscroll;
+		};
+	}, [isChatPage, isAdmin]);
 
 	if (isAdmin) return <>{children}</>;
 
@@ -218,11 +294,12 @@ function AppChrome({
 			<DeferredBackground />
 			<Header />
 			<main
+				ref={mainRef}
 				id="main-content"
 				tabIndex={-1}
 				className={
 					isChatPage
-						? "flex overflow-hidden flex-col px-4 pt-[var(--app-header-height)] mx-auto w-full max-w-7xl h-dvh max-h-dvh outline-none sm:px-6"
+						? "fixed inset-0 flex overflow-hidden flex-col px-4 pt-[var(--app-header-height)] mx-auto w-full max-w-7xl outline-none sm:px-6"
 						: "flex-1 px-4 pt-[var(--app-header-height)] mx-auto w-full max-w-7xl outline-none sm:px-6"
 				}
 			>
@@ -232,6 +309,7 @@ function AppChrome({
 				{children}
 			</main>
 			{isChatPage ? null : <Footer />}
+			{isChatPage ? null : <ChatWidget />}
 		</>
 	);
 }

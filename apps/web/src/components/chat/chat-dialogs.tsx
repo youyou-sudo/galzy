@@ -1,3 +1,4 @@
+import { ConfirmDialog } from "@web/components/admin/confirm-dialog";
 import { Button } from "@web/components/ui/button";
 import {
 	Dialog,
@@ -7,7 +8,6 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@web/components/ui/dialog";
-import { ConfirmDialog } from "@web/components/admin/confirm-dialog";
 import { useEffect, useState } from "react";
 import type { ConversationMeta } from "./chat-sidebar";
 
@@ -51,7 +51,7 @@ export function ChatRenameDialog({
 			<DialogContent className="max-w-md">
 				<DialogHeader>
 					<DialogTitle>重命名会话</DialogTitle>
-					<DialogDescription>最多 60 个字。</DialogDescription>
+					<DialogDescription>最多 60 个字喵～</DialogDescription>
 				</DialogHeader>
 				<input
 					type="text"
@@ -67,7 +67,7 @@ export function ChatRenameDialog({
 					className="px-3 py-2 w-full text-sm rounded-lg border border-border bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 				/>
 				{tooLong ? (
-					<p className="text-xs text-destructive">最多 60 个字</p>
+					<p className="text-xs text-destructive">太长啦，最多 60 个字喵～</p>
 				) : null}
 				<DialogFooter>
 					<Button
@@ -78,7 +78,11 @@ export function ChatRenameDialog({
 					>
 						取消
 					</Button>
-					<Button type="button" onClick={() => void submit()} disabled={!canSave}>
+					<Button
+						type="button"
+						onClick={() => void submit()}
+						disabled={!canSave}
+					>
 						保存
 					</Button>
 				</DialogFooter>
@@ -108,8 +112,8 @@ export function ChatDeleteDialog({
 			title="删除会话"
 			desc={
 				streaming
-					? "当前回答还在生成，切换会停止生成。删除后消息不可恢复。"
-					: "删除后消息不可恢复。"
+					? "喵喵还在努力写回答呢，删掉就会中断，而且删完就找不回来了喵…"
+					: "删掉之后聊天记录就找不回来了喵…"
 			}
 			confirmText="删除"
 			destructive

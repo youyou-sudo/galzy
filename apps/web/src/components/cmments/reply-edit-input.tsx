@@ -342,6 +342,31 @@ const ReplyEidtInputInner = ({
 	const navigate = useNavigate();
 	const pathname = usePathname();
 
+	// 移动端评论栏可见时向共享 store 上报高度，供右下角 AI 入口定位在评论框上方避免同行重叠。
+	useEffect(() => {
+		if (isInlineReply || isDesktop || isPending) {
+			if (!isInlineReply) replycardActions.setMobileDockHeight(0);
+			return;
+		}
+		const el = composerRef.current;
+		const measure = () => {
+			const h = el?.offsetHeight ?? 0;
+			replycardActions.setMobileDockHeight(h > 0 ? h : 56);
+		};
+		measure();
+		if (el && typeof ResizeObserver === "function") {
+			const observer = new ResizeObserver(measure);
+			observer.observe(el);
+			return () => {
+				observer.disconnect();
+				replycardActions.setMobileDockHeight(0);
+			};
+		}
+		return () => {
+			replycardActions.setMobileDockHeight(0);
+		};
+	}, [isInlineReply, isDesktop, isPending, session]);
+
 	// 登录态加载中先不占位，避免底部悬浮层或顶部卡片闪动。
 	if (isPending) return null;
 
@@ -358,7 +383,10 @@ const ReplyEidtInputInner = ({
 	if (!session) {
 		if (isInlineReply) return null;
 		return (
-			<div className={isDesktop ? "mb-5" : mobileDockWrapperClass}>
+			<div
+				ref={composerRef}
+				className={isDesktop ? "mb-5" : mobileDockWrapperClass}
+			>
 				<div
 					className={cn(
 						"pointer-events-auto flex items-center gap-3 transition-shadow",

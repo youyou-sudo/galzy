@@ -86,7 +86,9 @@ export function ChatComposer({
 				className="pt-3 pb-[calc(0.5rem+env(safe-area-inset-bottom))] shrink-0 bg-background/95 backdrop-blur border-t border-border"
 			>
 				<div className="flex flex-col gap-2 items-center">
-					<p className="text-sm text-muted-foreground">登录后即可提问</p>
+					<p className="text-sm text-muted-foreground">
+						登录后就能来找喵喵提问啦～
+					</p>
 					<Link
 						to={CHAT_LOGIN_URL}
 						className={cn(buttonVariants({ size: "lg" }))}
@@ -106,9 +108,9 @@ export function ChatComposer({
 				className="pt-3 pb-[calc(0.5rem+env(safe-area-inset-bottom))] shrink-0 bg-background/95 backdrop-blur border-t border-border"
 			>
 				<div className="flex flex-col gap-2 items-center text-center">
-					<p className="text-sm font-medium">游客提问次数已用完</p>
+					<p className="text-sm font-medium">唔…喵～，榨不出来了喵～</p>
 					<p className="text-xs text-muted-foreground">
-						登录或注册后可以继续提问
+						游客提问次数已用完，登录或注册后就可以继续问喵喵啦～
 					</p>
 					<Link
 						to={CHAT_LOGIN_URL}
@@ -118,7 +120,7 @@ export function ChatComposer({
 						登录 / 注册
 					</Link>
 					<p className="text-[11px] text-muted-foreground">
-						已聊过的内容仍保存在这台设备上
+						聊过的内容还好好保存在这台设备上喵～
 					</p>
 				</div>
 			</div>
@@ -158,7 +160,7 @@ export function ChatComposer({
 					value={value}
 					onChange={(event) => onChange(event.target.value)}
 					onKeyDown={onKeyDown}
-					placeholder="问点什么，比如：有没有时间循环题材的纯爱游戏？"
+					placeholder="想问什么就告诉喵喵吧～比如：有没有时间循环题材的纯爱游戏？"
 					disabled={isGenerating || conversationLoading}
 					aria-label="输入问题"
 					className="max-h-36 min-h-10 text-sm"
@@ -167,10 +169,10 @@ export function ChatComposer({
 					<div className="flex justify-between w-full text-xs text-muted-foreground">
 						<span aria-live="polite">
 							{!authenticated && guestQuota
-								? `游客剩余 ${guestQuota.remaining}/${guestQuota.limit} 次`
+								? `游客还能问喵喵 ${guestQuota.remaining}/${guestQuota.limit} 次喵～`
 								: ""}
 						</span>
-						{cooldown > 0 ? <span>请 {cooldown} 秒后再试</span> : null}
+						{cooldown > 0 ? <span>让喵喵歇 {cooldown} 秒再试喵～</span> : null}
 					</div>
 					<PromptInputSubmit
 						status={isGenerating ? "streaming" : "ready"}

@@ -304,7 +304,7 @@ describe("ChatPage 登录用户路径", () => {
 		await waitFor(() => expect(screen.getByText("删除")).toBeTruthy());
 		fireEvent.click(screen.getByText("删除"));
 		await waitFor(() =>
-			expect(screen.getByText("删除后消息不可恢复。")).toBeTruthy(),
+			expect(screen.getByText("删掉之后聊天记录就找不回来了喵…")).toBeTruthy(),
 		);
 		const buttons = screen.getAllByRole("button", { name: "删除" });
 		fireEvent.click(buttons[buttons.length - 1]);

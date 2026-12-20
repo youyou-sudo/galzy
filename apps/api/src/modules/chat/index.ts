@@ -42,7 +42,7 @@ import {
   getUsageSeries,
   getUsageUsers,
 } from './stats'
-import { recordChatUsage } from './usage'
+import { countUserDailySuccessfulUsage, recordChatUsage } from './usage'
 
 let requestCounter = 0
 
@@ -200,7 +200,7 @@ export const chat = new Elysia({ prefix: '/chat' })
       return chatErrorResponse(
         503,
         'chat_disabled',
-        'AI 问答暂未开放',
+        '喵喵正在午睡中，AI 问答暂未开放喵～',
         requestId,
       )
     }
@@ -210,7 +210,7 @@ export const chat = new Elysia({ prefix: '/chat' })
       return chatErrorResponse(
         401,
         'unauthenticated',
-        '请先登录后再提问',
+        '请先登录再来找喵喵提问吧～',
         requestId,
       )
     }
@@ -223,7 +223,7 @@ export const chat = new Elysia({ prefix: '/chat' })
       return chatErrorResponse(
         413,
         'payload_too_large',
-        '请求内容过长',
+        '内容太长啦，喵喵一口吞不下喵～',
         requestId,
       )
     }
@@ -258,6 +258,10 @@ export const chat = new Elysia({ prefix: '/chat' })
                 refundGuestQuota(principal.browserId, principal.ipHash),
             }
           : undefined,
+      countUserDailySuccess:
+        principal.kind === 'user'
+          ? (uid) => countUserDailySuccessfulUsage(uid)
+          : undefined,
       persistTurn:
         principal.kind === 'user'
           ? (payload) =>
@@ -286,10 +290,34 @@ export const chat = new Elysia({ prefix: '/chat' })
       return chatErrorResponse(401, 'unauthenticated', '请先登录', requestId)
     }
     if (identity.kind === 'user') {
-      return Response.json(
-        { limit: 0, used: 0, remaining: null, unlimited: true },
-        { headers: { 'cache-control': 'no-store' } },
-      )
+      const limit = cfg.rateLimitPerDay
+      if (limit <= 0) {
+        return Response.json(
+          { limit: 0, used: 0, remaining: null, unlimited: true },
+          { headers: { 'cache-control': 'no-store' } },
+        )
+      }
+      try {
+        const used = await countUserDailySuccessfulUsage(identity.userId)
+        return Response.json(
+          {
+            limit,
+            used,
+            remaining: Math.max(limit - used, 0),
+            unlimited: false,
+          },
+          { headers: { 'cache-control': 'no-store' } },
+        )
+      } catch (error) {
+        logRouteError(requestId, error, {
+          userId: identity.userId,
+          errorCode: 'user_quota_read_failed',
+        })
+        return Response.json(
+          { limit, used: 0, remaining: limit, unlimited: false },
+          { headers: { 'cache-control': 'no-store' } },
+        )
+      }
     }
     try {
       const used = await readGuestQuotaUsed(
@@ -310,7 +338,7 @@ export const chat = new Elysia({ prefix: '/chat' })
       return chatErrorResponse(
         503,
         'guest_quota_unavailable',
-        '游客提问暂时不可用，登录后可继续',
+        '喵呜…游客通道暂时打盹了，登录后就能继续问喵喵哦～',
         requestId,
       )
     }
@@ -353,7 +381,7 @@ export const chat = new Elysia({ prefix: '/chat' })
       return chatErrorResponse(
         500,
         'internal_error',
-        '出了点问题，请稍后再试',
+        '呜呜，喵喵好像不小心绊了一跤，稍后再试吧喵～',
         requestId,
       )
     }
@@ -401,7 +429,7 @@ export const chat = new Elysia({ prefix: '/chat' })
         return chatErrorResponse(
           409,
           'conversation_limit_reached',
-          '会话数量已达上限，请删除旧会话',
+          '会话塞满啦喵，先删掉几条旧会话再来聊吧～',
           requestId,
         )
       }
@@ -413,7 +441,7 @@ export const chat = new Elysia({ prefix: '/chat' })
       return chatErrorResponse(
         500,
         'internal_error',
-        '出了点问题，请稍后再试',
+        '呜呜，喵喵好像不小心绊了一跤，稍后再试吧喵～',
         requestId,
       )
     }
@@ -446,7 +474,7 @@ export const chat = new Elysia({ prefix: '/chat' })
         return chatErrorResponse(
           404,
           'conversation_not_found',
-          '会话不存在',
+          '找不到这个会话了喵～',
           requestId,
         )
       }
@@ -457,7 +485,7 @@ export const chat = new Elysia({ prefix: '/chat' })
       return chatErrorResponse(
         500,
         'internal_error',
-        '出了点问题，请稍后再试',
+        '呜呜，喵喵好像不小心绊了一跤，稍后再试吧喵～',
         requestId,
       )
     }
@@ -492,7 +520,7 @@ export const chat = new Elysia({ prefix: '/chat' })
         return chatErrorResponse(
           404,
           'conversation_not_found',
-          '会话不存在',
+          '找不到这个会话了喵～',
           requestId,
         )
       }
@@ -502,7 +530,7 @@ export const chat = new Elysia({ prefix: '/chat' })
       return chatErrorResponse(
         500,
         'internal_error',
-        '出了点问题，请稍后再试',
+        '呜呜，喵喵好像不小心绊了一跤，稍后再试吧喵～',
         requestId,
       )
     }
@@ -519,7 +547,7 @@ export const chat = new Elysia({ prefix: '/chat' })
         return chatErrorResponse(
           404,
           'conversation_not_found',
-          '会话不存在',
+          '找不到这个会话了喵～',
           requestId,
         )
       }
@@ -530,7 +558,7 @@ export const chat = new Elysia({ prefix: '/chat' })
       return chatErrorResponse(
         500,
         'internal_error',
-        '出了点问题，请稍后再试',
+        '呜呜，喵喵好像不小心绊了一跤，稍后再试吧喵～',
         requestId,
       )
     }
@@ -554,7 +582,7 @@ export const chat = new Elysia({ prefix: '/chat' })
         return chatErrorResponse(
           500,
           'internal_error',
-          '出了点问题，请稍后再试',
+          '呜呜，喵喵好像不小心绊了一跤，稍后再试吧喵～',
           requestId,
         )
       }
@@ -580,7 +608,7 @@ export const chat = new Elysia({ prefix: '/chat' })
         return chatErrorResponse(
           500,
           'internal_error',
-          '出了点问题，请稍后再试',
+          '呜呜，喵喵好像不小心绊了一跤，稍后再试吧喵～',
           requestId,
         )
       }
