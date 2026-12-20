@@ -20,7 +20,6 @@ import { redirectToLogin } from "./chat-auth";
 import { ChatComposer, type GuestQuotaInfo } from "./chat-composer";
 import { ChatDeleteDialog, ChatRenameDialog } from "./chat-dialogs";
 import { ChatEmpty } from "./chat-empty";
-import { ChatHeader } from "./chat-header";
 import {
 	ACTIVE_PREF_KEY,
 	emptyGuestState,
@@ -1369,7 +1368,6 @@ export function ChatSurface({
 								<PlusIcon className="size-4" />
 							</button>
 						</div>
-						<ChatHeader />
 					</>
 				)}
 				<Conversation

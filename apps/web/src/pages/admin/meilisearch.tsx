@@ -2,6 +2,7 @@ import { defineRoute } from "@teyik0/furin";
 import { AdminPageHeader } from "@web/components/admin/admin-page-header";
 import { EmbeddersTab } from "@web/components/admin/meilisearch/embedders-tab";
 import { IndexesTab } from "@web/components/admin/meilisearch/indexes-tab";
+import { ModelConfigTab } from "@web/components/admin/meilisearch/model-config-tab";
 import { OverviewTab } from "@web/components/admin/meilisearch/overview-tab";
 import { PropertiesTab } from "@web/components/admin/meilisearch/properties-tab";
 import { SearchableTab } from "@web/components/admin/meilisearch/searchable-tab";
@@ -27,6 +28,7 @@ import {
 	ListIcon,
 	SearchIcon,
 	ServerIcon,
+	SparklesIcon,
 } from "lucide-react";
 import { useState } from "react";
 import * as z from "zod/mini";
@@ -43,6 +45,7 @@ import * as z from "zod/mini";
 const MEILI_TABS = [
 	"overview",
 	"embedders",
+	"model",
 	"searchable",
 	"properties",
 	"indexes",
@@ -136,6 +139,10 @@ function MeilisearchPage({ initialQuery }: { initialQuery: MeiliSearch }) {
 							<BracesIcon className="size-4" />
 							Embedders
 						</TabsTrigger>
+						<TabsTrigger value="model">
+							<SparklesIcon className="size-4" />
+							模型配置
+						</TabsTrigger>
 						<TabsTrigger value="searchable">
 							<SearchIcon className="size-4" />
 							搜索属性
@@ -156,6 +163,9 @@ function MeilisearchPage({ initialQuery }: { initialQuery: MeiliSearch }) {
 				</TabsContent>
 				<TabsContent value="embedders" keepMounted className="mt-4">
 					{visitedTabs.has("embedders") && <EmbeddersTab />}
+				</TabsContent>
+				<TabsContent value="model" keepMounted className="mt-4">
+					{visitedTabs.has("model") && <ModelConfigTab />}
 				</TabsContent>
 				<TabsContent value="searchable" keepMounted className="mt-4">
 					{visitedTabs.has("searchable") && (

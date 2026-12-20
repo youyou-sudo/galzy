@@ -35,6 +35,29 @@ export interface EmbeddersResponse {
 	[embedderName: string]: EmbedderConfig | undefined;
 }
 
+// ─── 大模型模型配置 ────────────────────────────────────────
+
+/** 同步/比对结果（失败时 DB 值仍保留，页面展示 issues 原因）。 */
+export interface ChatAiSettingsSync {
+	ok: boolean;
+	/** 逐条可定位的原因（如「Meilisearch 不可达：…」「workspace.baseUrl 与保存值不一致」） */
+	issues: string[];
+}
+
+/** GET /chat/settings 的视图：永不包含明文 apiKey，只回 hasApiKey。 */
+export interface ChatAiSettingsData {
+	enabled: boolean;
+	apiBase: string;
+	chatModel: string;
+	embeddingModel: string;
+	hasApiKey: boolean;
+	/** false = 当前显示的是环境变量回落值（DB 尚无配置行） */
+	configured: boolean;
+	updatedAt: string | null;
+	/** GET 与 PUT 均返回：与 Meilisearch 当前配置的比对结果 */
+	sync?: ChatAiSettingsSync;
+}
+
 // ─── Index Rebuild Progress ──────────────────────────────────
 
 export interface MeiliLogEntry {

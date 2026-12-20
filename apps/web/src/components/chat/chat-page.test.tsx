@@ -120,6 +120,17 @@ describe("ChatPage 游客路径", () => {
 		);
 	});
 
+	it("顶部不再渲染 AI 提示块（ChatHeader 整块已删除，D5）", async () => {
+		mockFetch({ quota: { limit: 20, used: 0, remaining: 20 } });
+		const { container } = render(<ChatPage />);
+		expect(screen.queryByText(/回答基于全库条目检索生成/)).toBeNull();
+		expect(screen.queryByText(/回答由 AI 生成/)).toBeNull();
+		expect(container.querySelector("h1")).toBeNull();
+		await waitFor(() =>
+			expect(screen.getByText("游客剩余 20/20 次")).toBeTruthy(),
+		);
+	});
+
 	it("点击示例问题发送流式请求，done 后本地保存会话并在重挂载后恢复", async () => {
 		const calls = mockFetch({ quota: { limit: 20, used: 0, remaining: 20 } });
 		const { unmount } = render(<ChatPage />);
