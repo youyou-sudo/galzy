@@ -221,7 +221,7 @@ function UsersTable({ onCreate }: { onCreate: () => void }) {
 	const [banTarget, setBanTarget] = useState<AdminUser | null>(null);
 	const [deleteTarget, setDeleteTarget] = useState<AdminUser | null>(null);
 
-	// 支持从 Chat 统计排行行链接跳转（/admin/users?searchField=email&searchValue=…）
+	// 支持从问答统计排行行链接跳转（/admin/users?searchField=email&searchValue=…）
 	useEffect(() => {
 		if (typeof window === "undefined") return;
 		const params = new URLSearchParams(window.location.search);

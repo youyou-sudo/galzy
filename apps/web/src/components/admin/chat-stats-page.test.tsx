@@ -61,7 +61,7 @@ const usersData = {
 			promptTokens: 15000,
 			completionTokens: 2000,
 			totalTokens: 17000,
-			lastUsedAt: new Date("2026-12-20T07:12:00.000Z") as unknown as string,
+			lastUsedAt: "2026-12-20T20:00:00.000Z",
 		},
 		{
 			userId: null,
@@ -71,7 +71,7 @@ const usersData = {
 			promptTokens: 3000,
 			completionTokens: 1000,
 			totalTokens: 4000,
-			lastUsedAt: new Date("2026-12-20T06:40:00.000Z") as unknown as string,
+			lastUsedAt: "2026-12-20T06:40:00.000Z",
 		},
 	],
 };
@@ -97,7 +97,12 @@ describe("ChatStatsPage", () => {
 
 	it("渲染汇总、分桶与用户排行，游客行不可点开", async () => {
 		renderPage();
+		expect(screen.getAllByText("问答统计").length).toBeGreaterThan(0);
+		expect(screen.getAllByText("系统").length).toBeGreaterThan(0);
 		expect(await screen.findAllByText("夜雨声烦")).toBeTruthy();
+		expect(screen.getAllByText("2026/12/21 04:00:00").length).toBeGreaterThan(
+			0,
+		);
 		expect(screen.getAllByText("游客/已删除").length).toBeGreaterThan(0);
 		expect(screen.getAllByText(/21,000/).length).toBeGreaterThan(0);
 		const userLink = screen.getAllByText("夜雨声烦")[0]!.closest("a");

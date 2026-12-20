@@ -102,7 +102,10 @@ function errorMessageOf(error: unknown): string {
 function formatAbsoluteTime(iso: string): string {
 	const date = new Date(iso);
 	if (Number.isNaN(date.getTime())) return "-";
-	return date.toLocaleString("zh-CN", { hour12: false });
+	return date.toLocaleString("zh-CN", {
+		hour12: false,
+		timeZone: CHAT_STATS_TIMEZONE,
+	});
 }
 
 export default function ChatStatsPage({
@@ -166,8 +169,8 @@ export default function ChatStatsPage({
 		<div className="flex flex-col gap-6">
 			<AdminPageHeader
 				icon={ChartColumnIcon}
-				eyebrow="概览"
-				title="Chat 统计"
+				eyebrow="系统"
+				title="问答统计"
 				description="按时间段查看 Chat 请求量与 token 用量，以及用户用量排行"
 				actions={
 					<Button
