@@ -37,6 +37,7 @@
 | 1.8 | 大模型 API 配置入 DB：单行表 `galrc_ai_chat_settings`（enabled / apiBase / apiKey / chatModel / embeddingModel），运行期 DB 优先、DB 空回落 env；配置入口并入 `/admin/meilisearch` 的新 tab「模型配置」，保存后推送 Meilisearch。 | 已确认（任务 #30 D2=A、D3=A，§13.2） |
 | 1.9 | 右下角悬浮客服入口：公开页固定按钮，`/chat`、`/admin`、`/login` 不显示；与 `/chat` 共用会话状态与游客 20 次配额；原「工具」下拉第一项 `/chat` 入口保留并存。 | 已确认（任务 #30 D4=A，§13.3） |
 | 1.10 | 整块移除 `/chat` 顶部 `ChatHeader`（标题「AI 问答」、R18 提示、AI 免责文案），标题由面包屑「AI 问答」承担；R18 与 AI 免责文案不迁移到别处。 | 已确认（任务 #30 D5，§13.4） |
+| 1.11 | 站点顶部横幅广告位 `home_top` 不在 `/chat` 展示（其余页面与顶栏导航广告位 `header_nav` 不变）；`/chat` 根容器高度公式随之只扣顶栏 + 面包屑区（`4rem`）。 | 已确认（任务 #31 D6，§5.4、§13.4.3） |
 
 待确认决策（每项都给出推荐，用户可改）：
 
@@ -48,6 +49,8 @@
 | D4 | R18 过滤 | 本期不过滤 + 页面说明；先做健康模式的第二个 workspace | 本期不过滤（页面说明由任务 #30 D5 移除） | §8.3 |
 
 任务 #30（2026-12-20）用户拍板：**D1=A** 新建 `galrc_chat_usage` 并覆盖游客（§13.1）；**D2=A** DB 存 baseUrl / apiKey / chatModel / embeddingModel，其余非 API 参数留 env、DB 空回落 env（§13.2）；**D3=A** 配置并入 `/admin/meilisearch` 新 tab「模型配置」（§13.2.4），统计另开 `/admin/chat-stats`（§13.1.4）；**D4=A** 悬浮入口与原工具下拉入口并存（§13.3）；**D5** 整块移除 ChatHeader，不保留 R18 与 AI 免责提示（§13.4）。
+
+任务 #31（2026-12-20）用户澄清「Chat 页顶部不要 AI 广告」指的是站点顶部横幅广告位 `home_top`（当时在投素材 DZMM AI 女友）：**D6** —— `/chat` 跳过横幅位的取数与渲染（只跳过横幅位，其余页面与顶栏导航推广位 `header_nav`「AI女友」不变），见 §5.4、§13.4.3。ChatHeader 仍按 D5 整块移除。
 
 ---
 
@@ -525,12 +528,15 @@ pages/chat/index.tsx                 route + head + 面包屑
 
 v5 已删除 `chat-header.tsx`（§13.4）；页面标题由 `pages/chat/index.tsx` 的面包屑「AI 问答」承担。悬浮客服入口组件在 `apps/web/src/components/chat/chat-widget.tsx`，挂在根布局 `pages/__root.tsx` 的 `AppChrome`（§13.3），不属于 `/chat` 页面树。
 
+`/chat` 不展示顶部横幅广告位 `home_top`（任务 #31 D6，§13.4.3）：根布局 `loadTopAdSlot` 跳过取数、`AppChrome` 在 `/chat` 不渲染 `<TopAdSlot />`。据此 `chat-page.tsx` 根容器高度公式为 `h-[calc(100dvh-var(--app-header-height)-4rem)]`（`4rem` = 页面 `py-4` 2rem + 面包屑 1rem + `mb-4` 1rem，不再为横幅高度留位）。
+
 | 断点 | 布局 |
 |---|---|
 | 桌面（≥ md） | 左侧 260px 会话栏 + 右侧内容列 `max-w-3xl`；输入区 sticky 在列底部；来源卡片 2 列网格 |
 | 移动（< md） | 全宽 `px-4`；会话栏收进 `Sheet` 抽屉，顶栏一条 `chat-mobile-bar`；输入区 `sticky bottom-0` 加 `env(safe-area-inset-bottom)` 内边距；来源卡片横向滚动（`snap-x`，每张约 62vw）；消息区底部预留输入区高度，最后一条不被遮住 |
 | 输入区 | 1–4 行自适应，超过 4 行内部滚动；生成中保持可见但禁用 |
 | 顶栏 | 沿用站点 Header（固定，根布局已有 `pt-14` 让位） |
+| 顶部横幅 | 不展示：`home_top` 广告位在 `/chat` 跳过取数与渲染（任务 #31 D6，`isTopAdSlotHiddenPath`）；因此高度公式只扣顶栏 + 面包屑区（`4rem`） |
 
 复用：`Link`（`@web/lib/nav`）、shadcn `Button` / `Textarea`、`sonner` toast（复制成功）、`@unpic/react` 的 `Image`（封面，失败时显示占位块）、`components/shared/breadcrumb`。
 
@@ -1233,6 +1239,13 @@ v5 增补（§13.2.3）：后台「模型配置」保存时由 API 直接推送�
 - 不新增替代的标题块或说明条；不改 `chat-empty.tsx` 的标题与副标题（保留既有「问问 GalZY」与检索说明）。
 - 不改变接口、数据与错误码。
 
+#### 13.4.3 `/chat` 顶部横幅广告位（任务 #31 D6）
+
+- 用户 2026-12-20 澄清「Chat 页顶部不要 AI 广告」指的是站点顶部横幅广告位 `home_top`（当时在投素材「DZMM AI 女友 · 顶部横幅」）：`/chat` 不展示该横幅位；**其余页面照常展示**，顶栏导航广告位 `header_nav`（「AI女友」）不变。
+- 实现：`apps/web/src/lib/adverts.ts` 新增 `isTopAdSlotHiddenPath(pathname)`（归一化尾斜杠后只命中 `/chat`）；`lib/adverts-data.ts` 的 `loadTopAdSlot` 命中时直接返回 `null`（SSR 不取数、不 seed）；`pages/__root.tsx` 的 `AppChrome` 在隐藏路径不渲染 `<TopAdSlot />`（站内切页进 `/chat` 不命中别页缓存的横幅）。`loadNavAdSlot` 未改。
+- 高度：`chat-page.tsx` 根容器 `h-[calc(100dvh-var(--app-header-height)-9.5rem)]` → `...-4rem)`（原来 9.5rem 里含横幅 97px 的预留；横幅在 `/chat` 不再渲染后去掉，首屏正好填满：桌面 1280×800 下 `pageWrapper` 底 = 视口底 800，移动 390×844 下 844）。
+- 验收：`/chat` DOM 无 `aside[aria-label="广告"]` 与 `data-ad-slot="home_top"`，SSR HTML 无 `dzmm`（改前为 12 次）；首页 `/` 仍渲染 `home_top` 横幅；`/chat` 的顶栏「AI女友」入口仍在。
+
 ### 13.5 假设（v5 增量）
 
 | 编号 | 假设 | 依据 | 验证方法 | 不成立时 |
@@ -1290,3 +1303,4 @@ v5 增补（§13.2.3）：后台「模型配置」保存时由 API 直接推送�
 | 2026-12-19 | v3 | 按 `chat-history-spec.md` §13 的已确认决策定稿：`CHAT_RATE_LIMIT_PER_MIN` 与 `CHAT_GUEST_IP_PER_MIN` 默认值由 10 上调为 50（§4.5、§7.1）；游客身份维持 (浏览器 ID, IP) 组合键、不引入浏览器指纹（§4.5 游客段）；登录后本地游客会话不显示但保留、退出登录后可见（§5.3、§8.1） |
 | 2026-12-20 | v4 | 按 `chat-history-spec.md` v3（§4.6、§12 G7）同步 §4.5 游客失败策略段：Redis 已启用但故障时，登录用户请求返回 409 `busy`（既有 `acquireChatLock` 行为，本特性不改），游客仍为 503 `guest_quota_unavailable` |
 | 2026-12-20 | v5 | 按任务 #30 用户拍板 D1–D5 写入 R1–R4 增量（§13）：R1 `galrc_chat_usage` 与 `/admin/chat-stats`（§13.1）；R2 `galrc_ai_chat_settings`、`/admin/meilisearch` 新 tab「模型配置」与 Meilisearch 推送（§13.2）；R3 右下角悬浮客服入口、`/chat?c=<id>` 与原工具入口并存（§13.3）；R4 移除 ChatHeader 且不迁移 R18/AI 免责文案（§13.4）；同步修订状态行与 §1、§3.6、§5.1、§5.2、§5.4、§6.7、§7.1、§7.2、§7.3、§7.4、§8.1、§8.3、§10、§11（V7–V10），占位域名统一 `https://<your-newapi-host>/v1`、测试密钥 `your-newapi-api-key` |
+| 2026-12-20 | v6 | 任务 #31 D6：`/chat` 不展示顶部横幅广告位 `home_top`（只跳过横幅位，其余页面与 `header_nav` 不变），`chat-page.tsx` 根容器高度公式 `9.5rem → 4rem`；新增 §1.11、§5.4「顶部横幅」行与说明、§13.4.3 |

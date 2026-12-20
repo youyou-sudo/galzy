@@ -1,5 +1,6 @@
 import {
 	type AdSlotPayload,
+	isTopAdSlotHiddenPath,
 	TOP_AD_SLOT_KEY,
 	TOP_NAV_SLOT_KEY,
 } from "@web/lib/adverts";
@@ -58,6 +59,10 @@ export function loadTopAdSlot(
 	request?: Request,
 	pathname?: string,
 ): Promise<AdSlotPayload | null> {
+	// `/chat` 不展示顶部横幅（D6：Chat 页顶部不要 AI 广告）——直接跳过取数
+	if (isTopAdSlotHiddenPath(pathname ?? requestPathname(request))) {
+		return Promise.resolve(null);
+	}
 	return loadAdSlot(TOP_AD_SLOT_KEY, request, pathname);
 }
 

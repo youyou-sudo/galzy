@@ -11,6 +11,7 @@ import QueryProvider from "@web/integrations/tanstack-query/furin-provider";
 import {
 	type AdSlotPayload,
 	adSlotQueryKey,
+	isTopAdSlotHiddenPath,
 	TOP_AD_SLOT_KEY,
 	TOP_NAV_SLOT_KEY,
 } from "@web/lib/adverts";
@@ -200,6 +201,9 @@ function AppChrome({
 
 	const pathname = usePathname();
 	const isAdmin = pathname === "/admin" || pathname.startsWith("/admin/");
+	// `/chat` 不展示顶部横幅（D6：Chat 页顶部不要 AI 广告）；loader 也已跳过取数，
+	// 这里再拦一道，站内切页进 `/chat` 时不会命中其他页缓存的横幅素材。
+	const hideTopAd = isTopAdSlotHiddenPath(pathname);
 
 	if (isAdmin) return <>{children}</>;
 
@@ -218,9 +222,9 @@ function AppChrome({
 				tabIndex={-1}
 				className="flex-1 px-4 pt-[var(--app-header-height)] mx-auto w-full max-w-7xl outline-none sm:px-6"
 			>
-				{/* 顶部横幅全站常显：条目页的五个非下载页签也照常出这条横幅，
+				{/* 顶部横幅全站常显（`/chat` 除外，见 isTopAdSlotHiddenPath）：条目页的五个非下载页签也照常出这条横幅，
 				    只有页内广告（tips.tsx 的 Glgczujm）限定在下载页签。 */}
-				<TopAdSlot />
+				{hideTopAd ? null : <TopAdSlot />}
 				{children}
 			</main>
 			<Footer />

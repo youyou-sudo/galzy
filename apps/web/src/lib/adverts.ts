@@ -95,6 +95,19 @@ export interface AdSlotPayload {
 export const TOP_AD_SLOT_KEY = "home_top";
 
 /**
+ * 顶部横幅（`home_top`）不展示的页面：`/chat`。
+ *
+ * 用户明确要求「Chat 页顶部不要 AI 广告」（横幅位当前在投素材是 DZMM AI 女友），
+ * 只跳过横幅位，顶栏导航广告位（`header_nav`）与其余页面不受影响。
+ * 根布局的广告取数（`lib/adverts-data.ts`）与渲染（`pages/__root.tsx`）共用这条规则，
+ * 避免两边判断漂移：首屏文档请求跳过取数，站内切页进 `/chat` 时也不渲染。
+ */
+export function isTopAdSlotHiddenPath(pathname: string): boolean {
+	const normalized = pathname.replace(/\/+$/, "") || "/";
+	return normalized === "/chat";
+}
+
+/**
  * 顶栏导航广告位的 key：顶栏最后一格推广入口（纯文字素材，只下发 name + href）。
  * 它复用普通导航条目的排版与状态，只是带 sponsored 标记——所以推广位也归后台
  * 「广告位」管，改链接不用发版，且链接带 rel="sponsored nofollow" 不进 SEO 链路。
