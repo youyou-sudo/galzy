@@ -1,5 +1,6 @@
 export * from './alist'
 export * from './auth'
+export * from './chat'
 export * from './content'
 export * from './kungal'
 export * from './moderation'

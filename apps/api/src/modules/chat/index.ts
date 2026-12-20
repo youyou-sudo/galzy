@@ -1,6 +1,36 @@
 import { auth } from '@api/modules/auth/service'
 import { Elysia } from 'elysia'
-import { chatErrorResponse, getChatConfig, handleChatStream } from './service'
+import {
+  cleanTitleInput,
+  conversationExists,
+  countConversations,
+  countGraphemes,
+  createConversation,
+  decodeCursor,
+  deleteConversation,
+  getConversationWithMessages,
+  listConversations,
+  persistChatTurn,
+  renameConversation,
+} from './conversations'
+import {
+  hasBetterAuthCookie,
+  hashGuestIp,
+  resolveBrowserId,
+  shortKey,
+} from './guest'
+import {
+  consumeGuestQuota,
+  readGuestQuotaUsed,
+  refundGuestQuota,
+} from './guest-quota'
+import {
+  type ChatConfig,
+  type ChatPrincipal,
+  chatErrorResponse,
+  getChatConfig,
+  handleChatStream,
+} from './service'
 
 let requestCounter = 0
 
@@ -11,14 +41,132 @@ function nextRequestId(): string {
     : `chat-${Date.now()}-${requestCounter}`
 }
 
-export const chat = new Elysia({ prefix: '/chat' }).post(
-  '/stream',
-  async ({ body, request, set }) => {
-    const requestId = nextRequestId()
-    // 不直接抛 auth 宏的纯文本 401：契约要求所有错误体为
-    // { code, message, requestId } JSON（§4.1），所以这里手动校验会话。
+function requestIdOf(request: Request): string {
+  return request.headers.get('x-request-id')?.trim() || nextRequestId()
+}
+
+const MAX_BODY_BYTES = 64 * 1024
+
+function bodyBytes(body: unknown): number {
+  try {
+    return new TextEncoder().encode(JSON.stringify(body ?? null)).length
+  } catch {
+    return 0
+  }
+}
+
+/** 与 views 模块同口径：优先 x-client-ip，其次 socket 地址，都没有为 "unknown"。 */
+function resolveClientIp(
+  request: Request,
+  server:
+    | { requestIP?: (req: Request) => { address: string } | null }
+    | null
+    | undefined,
+): string {
+  const headerIp = request.headers.get('x-client-ip')?.trim().slice(0, 64)
+  if (headerIp) return headerIp
+  try {
+    if (server && typeof server.requestIP === 'function') {
+      const info = server.requestIP(request)
+      if (info?.address) return info.address.slice(0, 64)
+    }
+  } catch {
+    /* 拿不到 IP */
+  }
+  return 'unknown'
+}
+
+type ResolvedIdentity =
+  | { kind: 'user'; userId: string }
+  | { kind: 'guest'; principal: Extract<ChatPrincipal, { kind: 'guest' }> }
+  | { kind: 'unauthenticated' }
+
+async function resolveIdentity(
+  request: Request,
+  server:
+    | { requestIP?: (req: Request) => { address: string } | null }
+    | null
+    | undefined,
+  cfg: ChatConfig,
+): Promise<ResolvedIdentity> {
+  const cookie = request.headers.get('cookie')
+  if (hasBetterAuthCookie(cookie)) {
+    try {
+      const session = await auth.api.getSession({ headers: request.headers })
+      if (session?.user?.id) return { kind: 'user', userId: session.user.id }
+    } catch {
+      /* 会话解析失败按失效处理 */
+    }
+    return { kind: 'unauthenticated' }
+  }
+  if (!cfg.guestEnabled) return { kind: 'unauthenticated' }
+  const browserId = resolveBrowserId(cookie)
+  let ip = resolveClientIp(request, server)
+  if (ip === 'unknown') {
+    console.warn(JSON.stringify({ tag: 'chat', warn: 'client_ip_missing' }))
+    ip = 'unknown'
+  }
+  const ipHash = hashGuestIp(ip, cfg.guestHashSalt)
+  return {
+    kind: 'guest',
+    principal: {
+      kind: 'guest',
+      browserId,
+      ipHash,
+      guestKey: shortKey(browserId),
+      ipKey: shortKey(ipHash),
+    },
+  }
+}
+
+async function getSessionUserId(request: Request): Promise<string | null> {
+  if (!hasBetterAuthCookie(request.headers.get('cookie'))) return null
+  try {
     const session = await auth.api.getSession({ headers: request.headers })
-    if (!session?.user?.id) {
+    return session?.user?.id ?? null
+  } catch {
+    return null
+  }
+}
+
+function isJsonContentType(request: Request): boolean {
+  const contentType = request.headers.get('content-type')
+  if (!contentType) return true
+  return contentType.toLowerCase().includes('application/json')
+}
+
+function logRouteError(
+  requestId: string,
+  error: unknown,
+  extra: Record<string, unknown> = {},
+): void {
+  console.error(
+    JSON.stringify({
+      tag: 'chat',
+      requestId,
+      error: 'internal_error',
+      message: error instanceof Error ? error.message : String(error),
+      ...extra,
+    }),
+  )
+}
+
+export const chat = new Elysia({ prefix: '/chat' })
+  .post('/stream', async ({ body, request, server, set }) => {
+    const requestId = requestIdOf(request)
+    const cfg = getChatConfig()
+
+    if (!cfg.enabled || !cfg.host || !cfg.chatKey) {
+      return chatErrorResponse(
+        503,
+        'chat_disabled',
+        'AI 问答暂未开放',
+        requestId,
+      )
+    }
+
+    const identity = await resolveIdentity(request, server, cfg)
+    if (identity.kind === 'unauthenticated') {
       return chatErrorResponse(
         401,
         'unauthenticated',
@@ -26,23 +174,322 @@ export const chat = new Elysia({ prefix: '/chat' }).post(
         requestId,
       )
     }
-    const cfg = getChatConfig()
+
+    const contentLength = Number(request.headers.get('content-length') ?? '')
+    if (
+      (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) ||
+      bodyBytes(body) > MAX_BODY_BYTES
+    ) {
+      return chatErrorResponse(
+        413,
+        'payload_too_large',
+        '请求内容过长',
+        requestId,
+      )
+    }
+
+    const conversationId =
+      typeof (body as { conversationId?: unknown })?.conversationId === 'string'
+        ? String((body as { conversationId: string }).conversationId)
+        : ''
+
+    const principal: ChatPrincipal =
+      identity.kind === 'user'
+        ? { kind: 'user', userId: identity.userId }
+        : identity.principal
+
     const response = await handleChatStream({
-      userId: session.user.id,
+      principal,
       requestId,
-      conversationId:
-        typeof (body as { conversationId?: unknown })?.conversationId ===
-        'string'
-          ? String((body as { conversationId: string }).conversationId)
-          : '',
+      conversationId,
       body,
       requestSignal: request.signal,
       cfg,
+      checkConversationOwnership:
+        principal.kind === 'user'
+          ? () => conversationExists(principal.userId, conversationId)
+          : undefined,
+      guestQuota:
+        principal.kind === 'guest'
+          ? {
+              consume: (limit) =>
+                consumeGuestQuota(principal.browserId, principal.ipHash, limit),
+              refund: () =>
+                refundGuestQuota(principal.browserId, principal.ipHash),
+            }
+          : undefined,
+      persistTurn:
+        principal.kind === 'user'
+          ? (payload) =>
+              persistChatTurn({
+                userId: principal.userId,
+                conversationId: payload.conversationId,
+                requestId: payload.requestId,
+                userMessage: payload.userMessage,
+                appended: payload.appended,
+                assistant: payload.assistant,
+              })
+          : undefined,
     })
     // 让反代/中间层不要缓冲 SSE（Elysia Response 直接返回响应头）
     if (response.headers.get('content-type')?.includes('text/event-stream')) {
       set.headers['cache-control'] = 'no-store'
     }
     return response
-  },
-)
+  })
+  .get('/quota', async ({ request, server, set }) => {
+    const requestId = requestIdOf(request)
+    const cfg = getChatConfig()
+    const identity = await resolveIdentity(request, server, cfg)
+    set.headers['cache-control'] = 'no-store'
+    if (identity.kind === 'unauthenticated') {
+      return chatErrorResponse(401, 'unauthenticated', '请先登录', requestId)
+    }
+    if (identity.kind === 'user') {
+      return Response.json(
+        { limit: 0, used: 0, remaining: null, unlimited: true },
+        { headers: { 'cache-control': 'no-store' } },
+      )
+    }
+    try {
+      const used = await readGuestQuotaUsed(
+        identity.principal.browserId,
+        identity.principal.ipHash,
+      )
+      const limit = cfg.guestQuotaLimit
+      return Response.json(
+        { limit, used, remaining: Math.max(limit - used, 0) },
+        { headers: { 'cache-control': 'no-store' } },
+      )
+    } catch (error) {
+      logRouteError(requestId, error, {
+        guestKey: identity.principal.guestKey,
+        ipKey: identity.principal.ipKey,
+        errorCode: 'guest_quota_unavailable',
+      })
+      return chatErrorResponse(
+        503,
+        'guest_quota_unavailable',
+        '游客提问暂时不可用，登录后可继续',
+        requestId,
+      )
+    }
+  })
+  .get('/conversations', async ({ request, query, set }) => {
+    const requestId = nextRequestId()
+    const userId = await getSessionUserId(request)
+    if (!userId) {
+      return chatErrorResponse(401, 'unauthenticated', '请先登录', requestId)
+    }
+    const q = (query ?? {}) as Record<string, string | undefined>
+    let limit = 20
+    if (q.limit !== undefined && q.limit !== '') {
+      if (!/^\d+$/.test(String(q.limit))) {
+        return chatErrorResponse(400, 'bad_request', 'limit 不合法', requestId)
+      }
+      limit = Number(q.limit)
+      if (limit < 1 || limit > 50) {
+        return chatErrorResponse(
+          400,
+          'bad_request',
+          'limit 必须在 1–50 之间',
+          requestId,
+        )
+      }
+    }
+    let cursor: string | null = null
+    if (q.cursor !== undefined && q.cursor !== '') {
+      if (!decodeCursor(String(q.cursor))) {
+        return chatErrorResponse(400, 'bad_request', 'cursor 不合法', requestId)
+      }
+      cursor = String(q.cursor)
+    }
+    try {
+      const result = await listConversations(userId, limit, cursor)
+      set.headers['cache-control'] = 'no-store'
+      return Response.json(result)
+    } catch (error) {
+      logRouteError(requestId, error, { userId })
+      return chatErrorResponse(
+        500,
+        'internal_error',
+        '出了点问题，请稍后再试',
+        requestId,
+      )
+    }
+  })
+  .post('/conversations', async ({ request, body, set }) => {
+    const requestId = nextRequestId()
+    const userId = await getSessionUserId(request)
+    if (!userId) {
+      return chatErrorResponse(401, 'unauthenticated', '请先登录', requestId)
+    }
+    if (!isJsonContentType(request)) {
+      return chatErrorResponse(400, 'bad_request', '请求格式不正确', requestId)
+    }
+    const cfg = getChatConfig()
+    const raw =
+      body && typeof body === 'object' ? (body as Record<string, unknown>) : {}
+    let title = '新对话'
+    if (raw.title !== undefined && raw.title !== null) {
+      if (typeof raw.title !== 'string') {
+        return chatErrorResponse(
+          400,
+          'bad_request',
+          '标题格式不正确',
+          requestId,
+        )
+      }
+      const cleaned = cleanTitleInput(raw.title)
+      if (cleaned !== '') {
+        if (countGraphemes(cleaned) > 60) {
+          return chatErrorResponse(
+            400,
+            'bad_request',
+            '标题最多 60 个字',
+            requestId,
+          )
+        }
+        title = cleaned
+      }
+    }
+    try {
+      const count = await countConversations(userId)
+      if (count >= cfg.maxConversationsPerUser) {
+        return chatErrorResponse(
+          409,
+          'conversation_limit_reached',
+          '会话数量已达上限，请删除旧会话',
+          requestId,
+        )
+      }
+      const row = await createConversation(userId, title)
+      set.headers['cache-control'] = 'no-store'
+      return Response.json(row, { status: 201 })
+    } catch (error) {
+      logRouteError(requestId, error, { userId })
+      return chatErrorResponse(
+        500,
+        'internal_error',
+        '出了点问题，请稍后再试',
+        requestId,
+      )
+    }
+  })
+  .get('/conversations/:id', async ({ request, params, query, set }) => {
+    const requestId = nextRequestId()
+    const userId = await getSessionUserId(request)
+    if (!userId) {
+      return chatErrorResponse(401, 'unauthenticated', '请先登录', requestId)
+    }
+    const q = (query ?? {}) as Record<string, string | undefined>
+    let limit = 200
+    if (q.limit !== undefined && q.limit !== '') {
+      if (!/^\d+$/.test(String(q.limit))) {
+        return chatErrorResponse(400, 'bad_request', 'limit 不合法', requestId)
+      }
+      limit = Number(q.limit)
+      if (limit < 1 || limit > 500) {
+        return chatErrorResponse(
+          400,
+          'bad_request',
+          'limit 必须在 1–500 之间',
+          requestId,
+        )
+      }
+    }
+    try {
+      const result = await getConversationWithMessages(userId, params.id, limit)
+      if (!result) {
+        return chatErrorResponse(
+          404,
+          'conversation_not_found',
+          '会话不存在',
+          requestId,
+        )
+      }
+      set.headers['cache-control'] = 'no-store'
+      return Response.json(result)
+    } catch (error) {
+      logRouteError(requestId, error, { userId })
+      return chatErrorResponse(
+        500,
+        'internal_error',
+        '出了点问题，请稍后再试',
+        requestId,
+      )
+    }
+  })
+  .patch('/conversations/:id', async ({ request, params, body }) => {
+    const requestId = nextRequestId()
+    const userId = await getSessionUserId(request)
+    if (!userId) {
+      return chatErrorResponse(401, 'unauthenticated', '请先登录', requestId)
+    }
+    if (!isJsonContentType(request)) {
+      return chatErrorResponse(400, 'bad_request', '请求格式不正确', requestId)
+    }
+    const raw =
+      body && typeof body === 'object' ? (body as Record<string, unknown>) : {}
+    if (typeof raw.title !== 'string') {
+      return chatErrorResponse(400, 'bad_request', '缺少标题', requestId)
+    }
+    const cleaned = cleanTitleInput(raw.title)
+    const length = countGraphemes(cleaned)
+    if (length < 1 || length > 60) {
+      return chatErrorResponse(
+        400,
+        'bad_request',
+        '标题需为 1–60 个字',
+        requestId,
+      )
+    }
+    try {
+      const row = await renameConversation(userId, params.id, cleaned)
+      if (!row) {
+        return chatErrorResponse(
+          404,
+          'conversation_not_found',
+          '会话不存在',
+          requestId,
+        )
+      }
+      return Response.json(row)
+    } catch (error) {
+      logRouteError(requestId, error, { userId })
+      return chatErrorResponse(
+        500,
+        'internal_error',
+        '出了点问题，请稍后再试',
+        requestId,
+      )
+    }
+  })
+  .delete('/conversations/:id', async ({ request, params, set }) => {
+    const requestId = nextRequestId()
+    const userId = await getSessionUserId(request)
+    if (!userId) {
+      return chatErrorResponse(401, 'unauthenticated', '请先登录', requestId)
+    }
+    try {
+      const ok = await deleteConversation(userId, params.id)
+      if (!ok) {
+        return chatErrorResponse(
+          404,
+          'conversation_not_found',
+          '会话不存在',
+          requestId,
+        )
+      }
+      set.headers['cache-control'] = 'no-store'
+      return new Response(null, { status: 204 })
+    } catch (error) {
+      logRouteError(requestId, error, { userId })
+      return chatErrorResponse(
+        500,
+        'internal_error',
+        '出了点问题，请稍后再试',
+        requestId,
+      )
+    }
+  })

@@ -32,6 +32,7 @@ export type ChatEvent =
 			nextHistory: ChatMessage[];
 			usage?: { promptTokens: number; completionTokens: number };
 			elapsedMs: number;
+			guestQuota?: { limit: number; used: number; remaining: number };
 	  }
 	| ChatErrorInfo & { type: "error" };
 

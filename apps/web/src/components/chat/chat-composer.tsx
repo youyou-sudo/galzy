@@ -13,6 +13,12 @@ import { CHAT_LOGIN_URL } from "./chat-auth";
 
 const MAX_CHARS = 2000;
 
+export type GuestQuotaInfo = {
+	limit: number;
+	used: number;
+	remaining: number;
+};
+
 function isCoarsePointer(): boolean {
 	if (typeof window === "undefined" || !window.matchMedia) return false;
 	return window.matchMedia("(pointer: coarse)").matches;
@@ -27,12 +33,17 @@ type Props = {
 	authenticated: boolean;
 	cooldown: number;
 	banner: string | null;
+	guestQuota?: GuestQuotaInfo | null;
+	guestLimitReached?: boolean;
+	guestDisabled?: boolean;
+	bannerLink?: boolean;
+	conversationLoading?: boolean;
 };
 
 /**
  * 输入区：AI Elements PromptInput（只取文本输入部分：PromptInput / PromptInputTextarea /
  * PromptInputFooter / PromptInputSubmit，不装附件、截图、语音、模型选择器、工具菜单）。
- * 保留登录门、冷却倒计时、2000 字上限与上方 banner。
+ * 游客可直接提问并显示剩余次数；到限或游客功能关闭时替换为登录提示（规格 §5.3 / §6.3）。
  */
 export function ChatComposer({
 	value,
@@ -43,11 +54,18 @@ export function ChatComposer({
 	authenticated,
 	cooldown,
 	banner,
+	guestQuota = null,
+	guestLimitReached = false,
+	guestDisabled = false,
+	bannerLink = false,
+	conversationLoading = false,
 }: Props) {
 	const tooLong = value.length > MAX_CHARS;
+	const guestBlocked = !authenticated && (guestDisabled || guestLimitReached);
 	const canSend =
-		authenticated &&
+		!guestBlocked &&
 		!isGenerating &&
+		!conversationLoading &&
 		cooldown <= 0 &&
 		value.trim().length > 0 &&
 		!tooLong;
@@ -70,7 +88,7 @@ export function ChatComposer({
 		// 桌面端 Enter 由 PromptInputTextarea 内部 requestSubmit 触发表单提交
 	};
 
-	if (!authenticated) {
+	if (!authenticated && guestDisabled) {
 		return (
 			<div
 				data-chat-composer
@@ -90,6 +108,32 @@ export function ChatComposer({
 		);
 	}
 
+	if (!authenticated && guestLimitReached) {
+		return (
+			<div
+				data-chat-composer
+				className="sticky bottom-0 z-10 shrink-0 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] bg-background/95 backdrop-blur border-t border-border"
+			>
+				<div className="flex flex-col gap-2 items-center text-center">
+					<p className="text-sm font-medium">游客提问次数已用完</p>
+					<p className="text-xs text-muted-foreground">
+						登录或注册后可以继续提问
+					</p>
+					<Link
+						to={CHAT_LOGIN_URL}
+						className={cn(buttonVariants({ size: "lg" }))}
+					>
+						<LogIn />
+						登录 / 注册
+					</Link>
+					<p className="text-[11px] text-muted-foreground">
+						已聊过的内容仍保存在这台设备上
+					</p>
+				</div>
+			</div>
+		);
+	}
+
 	return (
 		<div
 			data-chat-composer
@@ -101,6 +145,17 @@ export function ChatComposer({
 					role="status"
 				>
 					{banner}
+					{bannerLink ? (
+						<>
+							{" "}
+							<Link
+								to={CHAT_LOGIN_URL}
+								className="underline text-foreground"
+							>
+								去登录
+							</Link>
+						</>
+					) : null}
 				</p>
 			) : null}
 			<PromptInput
@@ -116,13 +171,21 @@ export function ChatComposer({
 					onChange={(event) => onChange(event.target.value)}
 					onKeyDown={onKeyDown}
 					placeholder="问点什么，比如：有没有时间循环题材的纯爱游戏？"
-					disabled={isGenerating}
+					disabled={isGenerating || conversationLoading}
 					aria-label="输入问题"
 					className="max-h-32 min-h-10 text-sm"
 				/>
 				<PromptInputFooter>
 					<div className="flex justify-between w-full text-xs text-muted-foreground">
-						<span>{tooLong ? "最多 2000 字" : ""}</span>
+						<span aria-live="polite">
+							{tooLong ? (
+								"最多 2000 字"
+							) : !authenticated && guestQuota ? (
+								`游客剩余 ${guestQuota.remaining}/${guestQuota.limit} 次`
+							) : (
+								""
+							)}
+						</span>
 						{cooldown > 0 ? <span>请 {cooldown} 秒后再试</span> : null}
 					</div>
 					<PromptInputSubmit
