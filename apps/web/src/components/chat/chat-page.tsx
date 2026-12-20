@@ -20,7 +20,6 @@ import { redirectToLogin } from "./chat-auth";
 import { ChatComposer, type GuestQuotaInfo } from "./chat-composer";
 import { ChatDeleteDialog, ChatRenameDialog } from "./chat-dialogs";
 import { ChatEmpty } from "./chat-empty";
-import { ChatHeader } from "./chat-header";
 import {
 	ACTIVE_PREF_KEY,
 	emptyGuestState,
@@ -1213,8 +1212,10 @@ export function ChatPage() {
 		onDelete: (conv: ConversationMeta) => setDeleteTarget(conv),
 	};
 
+	// 高度只扣顶栏 + 面包屑区（页面 py-4 共 2rem + 面包屑 1rem + mb-4 1rem = 4rem）：
+	// /chat 不展示顶部横幅广告（isTopAdSlotHiddenPath），无需再为它留高度。
 	return (
-		<div className="flex gap-4 mx-auto w-full max-w-5xl h-[calc(100dvh-var(--app-header-height)-9.5rem)] min-h-[20rem]">
+		<div className="flex gap-4 mx-auto w-full max-w-5xl h-[calc(100dvh-var(--app-header-height)-4rem)] min-h-[20rem]">
 			<aside className="hidden md:flex md:flex-col md:w-[260px] shrink-0 border-r border-border pr-2">
 				<ChatConversationList {...listProps} />
 			</aside>
@@ -1255,7 +1256,6 @@ export function ChatPage() {
 						<PlusIcon className="size-4" />
 					</button>
 				</div>
-				<ChatHeader />
 				<Conversation data-chat-conversation className="relative flex-1 min-h-0">
 					<ConversationContent className="flex flex-col gap-5 px-1 pb-4">
 						{conversationLoading ? (
