@@ -14,12 +14,7 @@ import { AD_SLOT_QUERY_ROOT, adSlotQueryKey } from "@web/lib/adverts";
 
 /** 单个筛选值：数组用于多选筛选（status/queue/type），整体参与 queryKey。 */
 export type ListFilterValue =
-	| string
-	| number
-	| boolean
-	| null
-	| undefined
-	| readonly (string | number)[];
+	string | number | boolean | null | undefined | readonly (string | number)[];
 
 export type ListFilters = Record<string, ListFilterValue>;
 
@@ -98,6 +93,8 @@ export const adminKeys = {
 	meiliSearchable: (type: string) =>
 		[...root, "meili", "searchable", type] as const,
 	meiliEmbedders: () => [...root, "meili", "embedders"] as const,
+	/** Chat / Meilisearch 大模型配置（单例） */
+	meiliChatSettings: () => [...root, "meili", "chat-settings"] as const,
 } as const;
 
 /** 站点公开侧、需要被后台变更连带刷新的缓存键（不放在 admin 命名空间下）。 */

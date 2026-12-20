@@ -137,6 +137,36 @@ export const updateSearchableAttributes = defineBff(
 );
 
 /**
+ * Chat / Meilisearch 大模型配置：GET 永不回显明文 apiKey（只回 hasApiKey），
+ * PUT 里不传 apiKey 表示保留，空串表示清空，非空表示覆盖。
+ */
+const CHAT_AI_SETTINGS_INPUT = z.object({
+	enabled: z.optional(z.boolean()),
+	apiBase: z.optional(z.string().check(z.maxLength(500))),
+	apiKey: z.optional(z.string().check(z.maxLength(500))),
+	chatModel: z.optional(z.string().check(z.maxLength(128))),
+	embeddingModel: z.optional(z.string().check(z.maxLength(128))),
+});
+
+export const getChatAiSettings = defineBffNoInput(async () => {
+	const { data, error } = await api.chat.settings.get(cookiePass());
+	elysiaErrorF(error);
+	return data;
+});
+
+export const updateChatAiSettings = defineBff(
+	CHAT_AI_SETTINGS_INPUT,
+	async ({ data }) => {
+		const { data: res, error } = await api.chat.settings.put(
+			data,
+			cookiePass(),
+		);
+		elysiaErrorF(error);
+		return res;
+	},
+);
+
+/**
  * 触发游戏索引重建
  */
 export const triggerGameIndexRebuild = defineBffNoInput(async () => {
