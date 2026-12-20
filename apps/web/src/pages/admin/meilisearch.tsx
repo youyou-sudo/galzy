@@ -2,7 +2,6 @@ import { defineRoute } from "@teyik0/furin";
 import { AdminPageHeader } from "@web/components/admin/admin-page-header";
 import { EmbeddersTab } from "@web/components/admin/meilisearch/embedders-tab";
 import { IndexesTab } from "@web/components/admin/meilisearch/indexes-tab";
-import { ModelConfigTab } from "@web/components/admin/meilisearch/model-config-tab";
 import { OverviewTab } from "@web/components/admin/meilisearch/overview-tab";
 import { PropertiesTab } from "@web/components/admin/meilisearch/properties-tab";
 import { SearchableTab } from "@web/components/admin/meilisearch/searchable-tab";
@@ -28,24 +27,13 @@ import {
 	ListIcon,
 	SearchIcon,
 	ServerIcon,
-	SparklesIcon,
 } from "lucide-react";
 import { useState } from "react";
 import * as z from "zod/mini";
 
-/**
- * Meilisearch 管理（等价旧 `routes/admin/_authL/meilisearch.tsx`）。
- *
- * indexType / tab 放进 URL（旧 validateSearch 的 zod schema 原样搬进 config.query），
- * 但**不用 furin 导航**更新它们：切 Tab 只是换一块已挂载的面板，
- * 走 `useShallowSearch` 的 history.replaceState 即可（URL 可分享/刷新还原，
- * 又不会重新请求页面、重挂载组件）。见 `@web/lib/admin/use-shallow-search`。
- */
-
 const MEILI_TABS = [
 	"overview",
 	"embedders",
-	"model",
 	"searchable",
 	"properties",
 	"indexes",
@@ -63,7 +51,6 @@ const meiliSearchSchema = z.object({
 
 type MeiliSearch = z.infer<typeof meiliSearchSchema>;
 
-/** 与 schema 默认值一致：浅层 URL 序列化时把默认值从地址栏剥掉。 */
 const MEILI_SEARCH_DEFAULTS: MeiliSearch = {
 	indexType: "game",
 	tab: "overview",
@@ -77,15 +64,12 @@ export const route = defineRoute("/admin/meilisearch")
 	.page(({ query }) => <MeilisearchPage initialQuery={query} />);
 
 function MeilisearchPage({ initialQuery }: { initialQuery: MeiliSearch }) {
-	// URL 只作初始值：之后 Tab / 索引切换走浅层更新，不触发 furin 页面导航
 	const [query, patchSearch] = useShallowSearch<MeiliSearch>(
 		initialQuery,
 		MEILI_SEARCH_DEFAULTS,
 	);
 	const { indexType, tab } = query;
 
-	// 只挂载访问过的标签页：切回来时组件不卸载，查询缓存与滚动位置都还在，
-	// 不会每次都闪一次骨架。
 	const [visitedTabs, setVisitedTabs] = useState<Set<MeiliTab>>(
 		() => new Set<MeiliTab>([tab]),
 	);
@@ -108,7 +92,7 @@ function MeilisearchPage({ initialQuery }: { initialQuery: MeiliSearch }) {
 				icon={DatabaseIcon}
 				eyebrow="系统"
 				title="Meilisearch 管理"
-				description="管理 Meilisearch 搜索引擎的配置与索引"
+				description="管理 Meilisearch 搜索引擎的索引、属性与 Embedders（AI 问答对话模型请在「AI 问答配置」中独立设置）"
 				actions={
 					<Select
 						value={indexType}
@@ -139,10 +123,6 @@ function MeilisearchPage({ initialQuery }: { initialQuery: MeiliSearch }) {
 							<BracesIcon className="size-4" />
 							Embedders
 						</TabsTrigger>
-						<TabsTrigger value="model">
-							<SparklesIcon className="size-4" />
-							模型配置
-						</TabsTrigger>
 						<TabsTrigger value="searchable">
 							<SearchIcon className="size-4" />
 							搜索属性
@@ -163,9 +143,6 @@ function MeilisearchPage({ initialQuery }: { initialQuery: MeiliSearch }) {
 				</TabsContent>
 				<TabsContent value="embedders" keepMounted className="mt-4">
 					{visitedTabs.has("embedders") && <EmbeddersTab />}
-				</TabsContent>
-				<TabsContent value="model" keepMounted className="mt-4">
-					{visitedTabs.has("model") && <ModelConfigTab />}
 				</TabsContent>
 				<TabsContent value="searchable" keepMounted className="mt-4">
 					{visitedTabs.has("searchable") && (

@@ -1,11 +1,17 @@
 import { and, desc, eq, lt, or, sql } from 'drizzle-orm'
 import { db } from '../../db/client'
 import { chatConversations, chatMessages } from '../../db/schema/chat'
-import { type ChatSourceItem, logChat } from './service'
+import {
+  type ChatSourceItem,
+  type ChatTagRankingWidget,
+  logChat,
+} from './service'
+import type { ChatToolStep } from './tools'
 
 export const DEFAULT_CONVERSATION_TITLE = '新对话'
 const AUTO_TITLE_GRAPHEMES = 30
 const CONTROL_CHARS_RE = /\p{Cc}/gu
+const CONVERSATION_ID_RE = /^[A-Za-z0-9_-]{8,64}$/
 
 export function graphemes(text: string): string[] {
   try {
@@ -26,7 +32,6 @@ export function countGraphemes(text: string): number {
 export function autoTitle(question: string): string {
   const parts = graphemes(question.trim())
   if (parts.length <= AUTO_TITLE_GRAPHEMES) return parts.join('')
-  // 规格 §2.6：前 30 个字形，截断时末尾加「…」——总长不超过 30 个字形
   return parts.slice(0, AUTO_TITLE_GRAPHEMES - 1).join('') + '…'
 }
 
@@ -126,13 +131,29 @@ export async function countConversations(userId: string): Promise<number> {
 export async function createConversation(
   userId: string,
   title: string,
+  clientProvidedId?: string,
 ): Promise<ConversationDto> {
-  const id = crypto.randomUUID()
+  const id =
+    clientProvidedId && CONVERSATION_ID_RE.test(clientProvidedId)
+      ? clientProvidedId
+      : crypto.randomUUID()
+  const existing = await findConversation(userId, id)
+  if (existing) return existing
+
   const rows = await db
     .insert(chatConversations)
     .values({ id, userId, title })
+    .onConflictDoNothing()
     .returning()
-  return toConversationDto(rows[0])
+  if (rows[0]) return toConversationDto(rows[0])
+
+  // 若与其他用户的 ID 罕见冲突，退回服务端重新生成 UUID
+  const fallbackId = crypto.randomUUID()
+  const fallbackRows = await db
+    .insert(chatConversations)
+    .values({ id: fallbackId, userId, title })
+    .returning()
+  return toConversationDto(fallbackRows[0])
 }
 
 export async function findConversation(
@@ -172,6 +193,8 @@ export type MessageDto = {
   finishReason: string | null
   usage: { promptTokens: number; completionTokens: number } | null
   sources: ChatSourceItem[] | null
+  steps?: ChatToolStep[] | null
+  tagRanking?: ChatTagRankingWidget | null
   toolCalls: unknown
   toolCallId: string | null
   tool_call_id: string | null
@@ -180,7 +203,6 @@ export type MessageDto = {
 
 const SOURCE_URL_RE = /^\/[A-Za-z0-9_-]+$/
 
-/** 读回时按 7 字段白名单再过滤一次（规格 §7.3）。 */
 export function sanitizeSources(raw: unknown): ChatSourceItem[] | null {
   if (!Array.isArray(raw)) return null
   const out: ChatSourceItem[] = []
@@ -212,15 +234,34 @@ export function sanitizeSources(raw: unknown): ChatSourceItem[] | null {
       rating: typeof src.rating === 'number' ? src.rating : null,
       releasedFirst:
         typeof src.releasedFirst === 'string' ? src.releasedFirst : null,
+      ...(typeof src.updatedAt === 'string'
+        ? { updatedAt: src.updatedAt }
+        : {}),
       url,
     })
   }
   return out.length > 0 ? out : null
 }
 
+type StoredAssistantMeta = {
+  _assistantMeta: true
+  steps?: ChatToolStep[] | null
+  tagRanking?: ChatTagRankingWidget | null
+}
+
+function isStoredAssistantMeta(raw: unknown): raw is StoredAssistantMeta {
+  return (
+    !!raw &&
+    typeof raw === 'object' &&
+    !Array.isArray(raw) &&
+    (raw as Record<string, unknown>)._assistantMeta === true
+  )
+}
+
 function toMessageDto(row: typeof chatMessages.$inferSelect): MessageDto {
   const role =
     row.role === 'assistant' || row.role === 'tool' ? row.role : 'user'
+  const meta = isStoredAssistantMeta(row.toolCalls) ? row.toolCalls : null
   return {
     id: row.id,
     seq: row.seq,
@@ -230,7 +271,9 @@ function toMessageDto(row: typeof chatMessages.$inferSelect): MessageDto {
     finishReason: row.finishReason,
     usage: (row.usage as MessageDto['usage']) ?? null,
     sources: sanitizeSources(row.sources),
-    toolCalls: row.toolCalls ?? null,
+    ...(meta?.steps ? { steps: meta.steps } : {}),
+    ...(meta?.tagRanking ? { tagRanking: meta.tagRanking } : {}),
+    toolCalls: meta ? null : (row.toolCalls ?? null),
     toolCallId: row.toolCallId ?? null,
     tool_call_id: row.toolCallId ?? null,
     createdAt: toIso(row.createdAt),
@@ -310,15 +353,11 @@ export type PersistTurnInput = {
     finishReason: 'stop' | 'length' | 'aborted'
     usage: { promptTokens: number; completionTokens: number } | null
     sources: ChatSourceItem[] | null
+    steps?: ChatToolStep[] | null
+    tagRanking?: ChatTagRankingWidget | null
   } | null
 }
 
-/**
- * 一轮结束时落库（规格 §2.6）：
- * 事务内 FOR UPDATE 会话行 → 取 max(seq) → 写 user（重试同文去重）/
- * 内部工具消息/assistant → 更新 updatedAt 与自动标题。
- * 会话已被删除则跳过并记 persist_skipped（规格 P9）。
- */
 export async function persistChatTurn(input: PersistTurnInput): Promise<void> {
   await db.transaction(async (tx) => {
     const lockRows = (await tx.execute(
@@ -385,8 +424,20 @@ export async function persistChatTurn(input: PersistTurnInput): Promise<void> {
     }
 
     if (input.assistant) {
-      const { content, sources } = input.assistant
-      if (content.trim() !== '' || (sources && sources.length > 0)) {
+      const { content, sources, steps, tagRanking } = input.assistant
+      if (
+        content.trim() !== '' ||
+        (sources && sources.length > 0) ||
+        tagRanking
+      ) {
+        const hasMeta = (steps && steps.length > 0) || !!tagRanking
+        const metaPayload: StoredAssistantMeta | null = hasMeta
+          ? {
+              _assistantMeta: true,
+              ...(steps && steps.length > 0 ? { steps } : {}),
+              ...(tagRanking ? { tagRanking } : {}),
+            }
+          : null
         toInsert.push({
           role: 'assistant',
           content,
@@ -394,6 +445,7 @@ export async function persistChatTurn(input: PersistTurnInput): Promise<void> {
           finishReason: input.assistant.finishReason,
           usage: input.assistant.usage ?? null,
           sources: sources && sources.length > 0 ? sources : null,
+          toolCalls: metaPayload,
         })
       }
     }

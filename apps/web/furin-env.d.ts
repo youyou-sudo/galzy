@@ -82,6 +82,12 @@ declare module "@teyik0/furin/routes" {
       parent: typeof import("./src/pages/admin/route").route;
       pathParams: {};
     };
+    "/admin/chat-settings": {
+      kind: "page";
+      pattern: "/admin/chat-settings";
+      parent: typeof import("./src/pages/admin/route").route;
+      pathParams: {};
+    };
     "/admin/chat-stats": {
       kind: "page";
       pattern: "/admin/chat-stats";
@@ -313,6 +319,7 @@ declare module "@teyik0/furin/routes" {
     "/:id/walkthrough/:walkthroughId": typeof import("./src/pages/$id/walkthrough/$walkthroughId").route;
     "/admin": typeof import("./src/pages/admin/index").route;
     "/admin/adverts": typeof import("./src/pages/admin/adverts").route;
+    "/admin/chat-settings": typeof import("./src/pages/admin/chat-settings").route;
     "/admin/chat-stats": typeof import("./src/pages/admin/chat-stats").route;
     "/admin/collections": typeof import("./src/pages/admin/collections").route;
     "/admin/comments": typeof import("./src/pages/admin/comments").route;

@@ -4,14 +4,12 @@ import {
 	PromptInputSubmit,
 	PromptInputTextarea,
 } from "@web/components/ai-elements/prompt-input";
-import { Link } from "@web/lib/nav";
 import { buttonVariants } from "@web/components/ui/button";
+import { Link } from "@web/lib/nav";
 import { cn } from "@web/lib/utils";
 import { LogIn } from "lucide-react";
 import type { KeyboardEvent } from "react";
 import { CHAT_LOGIN_URL } from "./chat-auth";
-
-const MAX_CHARS = 2000;
 
 export type GuestQuotaInfo = {
 	limit: number;
@@ -41,9 +39,7 @@ type Props = {
 };
 
 /**
- * 输入区：AI Elements PromptInput（只取文本输入部分：PromptInput / PromptInputTextarea /
- * PromptInputFooter / PromptInputSubmit，不装附件、截图、语音、模型选择器、工具菜单）。
- * 游客可直接提问并显示剩余次数；到限或游客功能关闭时替换为登录提示（规格 §5.3 / §6.3）。
+ * 输入区：放开原先 2000 字长度限制（超长对话由后端在 300K tokens 时自动压缩上下文）。
  */
 export function ChatComposer({
 	value,
@@ -60,15 +56,13 @@ export function ChatComposer({
 	bannerLink = false,
 	conversationLoading = false,
 }: Props) {
-	const tooLong = value.length > MAX_CHARS;
 	const guestBlocked = !authenticated && (guestDisabled || guestLimitReached);
 	const canSend =
 		!guestBlocked &&
 		!isGenerating &&
 		!conversationLoading &&
 		cooldown <= 0 &&
-		value.trim().length > 0 &&
-		!tooLong;
+		value.trim().length > 0;
 
 	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
 		if (event.key === "Escape" && isGenerating) {
@@ -79,20 +73,17 @@ export function ChatComposer({
 		if (event.key !== "Enter" || event.shiftKey) return;
 		if (event.nativeEvent.isComposing) return;
 		if (isCoarsePointer()) {
-			// 移动端 Enter 换行（PromptInputTextarea 内部默认 Enter 提交，
-			// 这里先 preventDefault 让它跳过内部提交并手动插入换行）。
 			event.preventDefault();
 			onChange(`${value}\n`);
 			return;
 		}
-		// 桌面端 Enter 由 PromptInputTextarea 内部 requestSubmit 触发表单提交
 	};
 
 	if (!authenticated && guestDisabled) {
 		return (
 			<div
 				data-chat-composer
-				className="sticky bottom-0 z-10 shrink-0 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] bg-background/95 backdrop-blur border-t border-border"
+				className="pt-3 pb-[calc(0.5rem+env(safe-area-inset-bottom))] shrink-0 bg-background/95 backdrop-blur border-t border-border"
 			>
 				<div className="flex flex-col gap-2 items-center">
 					<p className="text-sm text-muted-foreground">登录后即可提问</p>
@@ -112,7 +103,7 @@ export function ChatComposer({
 		return (
 			<div
 				data-chat-composer
-				className="sticky bottom-0 z-10 shrink-0 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] bg-background/95 backdrop-blur border-t border-border"
+				className="pt-3 pb-[calc(0.5rem+env(safe-area-inset-bottom))] shrink-0 bg-background/95 backdrop-blur border-t border-border"
 			>
 				<div className="flex flex-col gap-2 items-center text-center">
 					<p className="text-sm font-medium">游客提问次数已用完</p>
@@ -137,7 +128,7 @@ export function ChatComposer({
 	return (
 		<div
 			data-chat-composer
-			className="sticky bottom-0 z-10 shrink-0 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] bg-background/95 backdrop-blur border-t border-border"
+			className="pt-3 pb-[calc(0.5rem+env(safe-area-inset-bottom))] shrink-0 bg-background/95 backdrop-blur border-t border-border/60"
 		>
 			{banner ? (
 				<p
@@ -148,10 +139,7 @@ export function ChatComposer({
 					{bannerLink ? (
 						<>
 							{" "}
-							<Link
-								to={CHAT_LOGIN_URL}
-								className="underline text-foreground"
-							>
+							<Link to={CHAT_LOGIN_URL} className="underline text-foreground">
 								去登录
 							</Link>
 						</>
@@ -173,18 +161,14 @@ export function ChatComposer({
 					placeholder="问点什么，比如：有没有时间循环题材的纯爱游戏？"
 					disabled={isGenerating || conversationLoading}
 					aria-label="输入问题"
-					className="max-h-32 min-h-10 text-sm"
+					className="max-h-36 min-h-10 text-sm"
 				/>
 				<PromptInputFooter>
 					<div className="flex justify-between w-full text-xs text-muted-foreground">
 						<span aria-live="polite">
-							{tooLong ? (
-								"最多 2000 字"
-							) : !authenticated && guestQuota ? (
-								`游客剩余 ${guestQuota.remaining}/${guestQuota.limit} 次`
-							) : (
-								""
-							)}
+							{!authenticated && guestQuota
+								? `游客剩余 ${guestQuota.remaining}/${guestQuota.limit} 次`
+								: ""}
 						</span>
 						{cooldown > 0 ? <span>请 {cooldown} 秒后再试</span> : null}
 					</div>

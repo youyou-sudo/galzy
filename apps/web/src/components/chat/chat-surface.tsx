@@ -45,6 +45,8 @@ import type {
 	ChatEvent,
 	ChatMessage,
 	ChatSourceItem,
+	ChatTagRankingWidget,
+	ChatToolStep,
 	DisplayItem,
 } from "./chat-types";
 
@@ -94,6 +96,8 @@ function messageFromApi(
 			model: m.model,
 			finishReason: m.finishReason,
 			sources: m.sources,
+			steps: m.steps,
+			tagRanking: m.tagRanking,
 			toolCalls: m.toolCalls,
 			toolCallId,
 		},
@@ -103,20 +107,32 @@ function messageFromApi(
 
 function messagesToDisplay(messages: StoredMessage[]): DisplayItem[] {
 	const out: DisplayItem[] = [];
+	let pendingToolSteps: ChatToolStep[] = [];
 	for (const m of sortMessages(messages)) {
 		if (m.role === "user") {
+			pendingToolSteps = [];
 			out.push({ id: m.id, role: "user", content: m.content });
+		} else if (m.role === "tool") {
+			pendingToolSteps.push({
+				id: m.toolCallId ?? m.id,
+				label: "已执行站内检索",
+			});
 		} else if (
 			m.role === "assistant" &&
-			(m.content.trim() !== "" || (m.sources && m.sources.length > 0))
+			(m.content.trim() !== "" ||
+				(m.sources && m.sources.length > 0) ||
+				!!m.tagRanking)
 		) {
+			const steps = m.steps && m.steps.length > 0 ? m.steps : pendingToolSteps;
+			pendingToolSteps = [];
 			out.push({
 				id: m.id,
 				role: "assistant",
 				status: m.finishReason === "aborted" ? "stopped" : "done",
 				text: m.content,
-				statusLines: [],
+				statusLines: steps,
 				sources: m.sources ?? [],
+				tagRanking: m.tagRanking ?? null,
 			});
 		}
 	}
@@ -188,10 +204,12 @@ export function ChatSurface({
 	const activeAssistantRef = useRef<string | null>(null);
 	const streamTextRef = useRef("");
 	const streamSourcesRef = useRef<ChatSourceItem[]>([]);
+	const streamStepsRef = useRef<ChatToolStep[]>([]);
+	const streamTagRankingRef = useRef<ChatTagRankingWidget | null>(null);
 	const streamConvIdRef = useRef<string | null>(null);
 	const pendingStorageRefreshRef = useRef(false);
-	// `/chat?c=<id>`：仅在页面变体初始化时读一次，之后不再读地址栏
 	const initialConversationIdRef = useRef<string | null | undefined>(undefined);
+
 	const resolveInitialConversationId = useCallback((): string | null => {
 		if (initialConversationIdRef.current !== undefined) {
 			return initialConversationIdRef.current;
@@ -228,8 +246,6 @@ export function ChatSurface({
 	const commitGuest = useCallback(
 		(next: GuestStoreState, opts?: { authoritative?: boolean }) => {
 			let merged = next;
-			// 多标签页：写入前与存储中的最新状态合并，避免过期内存状态覆盖另一标签页
-			// 新建的会话（删除等显式操作传 authoritative 直接覆盖）。
 			if (!opts?.authoritative) {
 				try {
 					const latest = readGuestState().state;
@@ -298,6 +314,8 @@ export function ChatSurface({
 			assistant: {
 				content: string;
 				sources: ChatSourceItem[] | null;
+				steps?: ChatToolStep[] | null;
+				tagRanking?: ChatTagRankingWidget | null;
 				finishReason: string;
 			} | null,
 		) => {
@@ -320,7 +338,8 @@ export function ChatSurface({
 			if (
 				assistant &&
 				(assistant.content.trim() !== "" ||
-					(assistant.sources && assistant.sources.length > 0))
+					(assistant.sources && assistant.sources.length > 0) ||
+					!!assistant.tagRanking)
 			) {
 				nextMessages.push({
 					id: newId(),
@@ -333,6 +352,11 @@ export function ChatSurface({
 						assistant.sources && assistant.sources.length > 0
 							? assistant.sources
 							: null,
+					steps:
+						assistant.steps && assistant.steps.length > 0
+							? assistant.steps
+							: null,
+					tagRanking: assistant.tagRanking ?? null,
 				});
 			}
 			const updated: GuestConversation = {
@@ -463,13 +487,12 @@ export function ChatSurface({
 						JSON.stringify({ userId, conversationId: id }),
 					);
 				} catch {
-					/* 偏好写失败不影响使用 */
+					/* ignore */
 				}
 				return true;
 			} catch (error) {
 				if (isNotFoundError(error)) {
 					if (opts?.ignoreNotFound) {
-						// 初始 ?c= 指向不存在/他人的会话：忽略，不改动偏好与已有恢复规则
 						setActiveId(null);
 						return false;
 					}
@@ -522,11 +545,10 @@ export function ChatSurface({
 				if (data.remaining <= 0) setGuestLimitReached(true);
 			}
 		} catch {
-			/* 2026 spec §6.3: 首屏 quota 失败不阻塞提问 */
+			/* ignore */
 		}
 	}, []);
 
-	// 身份确定后加载对应会话（登录用户走 BFF；游客读 localStorage 并取剩余次数）
 	useEffect(() => {
 		if (isPending) return;
 		authenticatedRef.current = authenticated;
@@ -625,7 +647,6 @@ export function ChatSurface({
 		};
 	}, []);
 
-	// 多标签页：另一个标签页写了本地会话；在途流期间延后到本轮结束再刷新（§6.4）
 	const reloadGuestFromStorage = useCallback(() => {
 		const { state } = readGuestState();
 		guestStateRef.current = state;
@@ -656,46 +677,40 @@ export function ChatSurface({
 			const question = rawQuestion.trim();
 			if (!question || isGeneratingRef.current || cooldown > 0) return;
 			if (conversationLoading) return;
-			if (question.length > 2000) return;
 			if (!authenticatedRef.current && (guestDisabled || guestLimitReached)) {
 				return;
 			}
 
 			let convId = activeIdRef.current;
 			if (!convId && opts?.retry) return;
-			if (!convId) {
+
+			const isNewConversation = !convId;
+			const now = new Date().toISOString();
+			const optimisticTitle = titleFromQuestion(question);
+			if (isNewConversation) {
+				convId = newId();
+				// 乐观更新：先在本地会话列表与当前窗口立即建好会话，不等网络返回
+				setActiveId(convId);
 				if (authenticatedRef.current) {
-					try {
-						const created = (await chatCreateConversation({
-							data: {},
-						})) as unknown as ConversationMeta | null;
-						if (!created) throw new Error("create failed");
-						convId = created.id;
-						setConversations((prev) =>
-							sortConversations([
-								{
-									id: created.id,
-									title: created.title,
-									createdAt: created.createdAt,
-									updatedAt: created.updatedAt,
-								},
-								...prev,
-							]),
-						);
-					} catch {
-						setBanner("会话创建失败，请重试");
-						return;
-					}
+					setConversations((prev) =>
+						sortConversations([
+							{
+								id: convId!,
+								title: optimisticTitle,
+								createdAt: now,
+								updatedAt: now,
+							},
+							...prev.filter((c) => c.id !== convId),
+						]),
+					);
 				} else {
-					const now = new Date().toISOString();
 					const created: GuestConversation = {
-						id: newId(),
-						title: titleFromQuestion(question),
+						id: convId,
+						title: optimisticTitle,
 						createdAt: now,
 						updatedAt: now,
 						messages: [],
 					};
-					convId = created.id;
 					const state = guestStateRef.current;
 					commitGuest({
 						...state,
@@ -703,9 +718,9 @@ export function ChatSurface({
 						conversations: sortConversations([created, ...state.conversations]),
 					});
 				}
-				setActiveId(convId);
 			}
 
+			const userMsgId = newId();
 			const assistantId = newId();
 			questionByAssistantRef.current.set(assistantId, question);
 			setInput("");
@@ -713,7 +728,7 @@ export function ChatSurface({
 				...prev,
 				...(opts?.retry
 					? []
-					: [{ id: newId(), role: "user" as const, content: question }]),
+					: [{ id: userMsgId, role: "user" as const, content: question }]),
 				{
 					id: assistantId,
 					role: "assistant",
@@ -721,6 +736,7 @@ export function ChatSurface({
 					text: "",
 					statusLines: [],
 					sources: [],
+					tagRanking: null,
 				},
 			]);
 			const nextHistory: ChatMessage[] =
@@ -733,6 +749,8 @@ export function ChatSurface({
 			deltaBufferRef.current = "";
 			streamTextRef.current = "";
 			streamSourcesRef.current = [];
+			streamStepsRef.current = [];
+			streamTagRankingRef.current = null;
 			streamConvIdRef.current = convId;
 			setBanner(null);
 			setBannerLink(false);
@@ -742,18 +760,75 @@ export function ChatSurface({
 			const controller = new AbortController();
 			abortRef.current = controller;
 
+			// 仅在用户真正发送请求时才去服务端持久化创建会话（乐观更新失败时回滚）
+			if (isNewConversation && authenticatedRef.current) {
+				try {
+					const created = (await chatCreateConversation({
+						data: { id: convId!, title: optimisticTitle },
+					})) as unknown as ConversationMeta | null;
+					if (!created) throw new Error("create failed");
+					const finalId = created.id || convId!;
+					if (finalId !== convId) {
+						const oldId = convId;
+						convId = finalId;
+						streamConvIdRef.current = finalId;
+						setActiveId(finalId);
+						setConversations((prev) =>
+							sortConversations(
+								prev.map((c) =>
+									c.id === oldId
+										? {
+												id: finalId,
+												title: created.title || optimisticTitle,
+												createdAt: created.createdAt || now,
+												updatedAt: created.updatedAt || now,
+											}
+										: c,
+								),
+							),
+						);
+					}
+					try {
+						window.localStorage.setItem(
+							ACTIVE_PREF_KEY,
+							JSON.stringify({ userId, conversationId: convId }),
+						);
+					} catch {
+						/* ignore */
+					}
+				} catch {
+					const failedId = convId;
+					setConversations((prev) => prev.filter((c) => c.id !== failedId));
+					setActiveId(null);
+					setItems((prev) =>
+						prev.filter((i) => i.id !== userMsgId && i.id !== assistantId),
+					);
+					setInput(question);
+					setBanner("会话创建失败，请重试");
+					if (abortRef.current === controller) abortRef.current = null;
+					setIsGenerating(false);
+					isGeneratingRef.current = false;
+					return;
+				}
+			}
+
 			const applyEvent = (event: ChatEvent): boolean => {
 				switch (event.type) {
-					case "status":
+					case "status": {
+						const step: ChatToolStep = {
+							id: event.stepId,
+							label: event.label,
+							query: event.query,
+							index: event.index,
+						};
+						streamStepsRef.current = [...streamStepsRef.current, step];
 						updateAssistant(assistantId, (item) => ({
 							...item,
 							status: "searching",
-							statusLines: [
-								...item.statusLines,
-								{ query: event.query, index: event.index },
-							],
+							statusLines: [...item.statusLines, step],
 						}));
 						return false;
+					}
 					case "sources":
 						streamSourcesRef.current = mergeSources(
 							streamSourcesRef.current,
@@ -764,6 +839,13 @@ export function ChatSurface({
 							sources: mergeSources(item.sources, event.items),
 						}));
 						return false;
+					case "widget":
+						streamTagRankingRef.current = event.widget;
+						updateAssistant(assistantId, (item) => ({
+							...item,
+							tagRanking: event.widget,
+						}));
+						return false;
 					case "delta":
 						deltaBufferRef.current += event.text;
 						streamTextRef.current += event.text;
@@ -771,7 +853,7 @@ export function ChatSurface({
 							deltaTimerRef.current = setTimeout(() => {
 								deltaTimerRef.current = null;
 								flushDelta(assistantId);
-							}, 50);
+							}, 40);
 						}
 						updateAssistant(assistantId, (item) =>
 							item.status === "streaming"
@@ -782,10 +864,22 @@ export function ChatSurface({
 					case "done": {
 						flushDelta(assistantId);
 						setHistory(event.nextHistory);
+						if (event.steps && event.steps.length > 0) {
+							streamStepsRef.current = event.steps;
+						}
 						updateAssistant(assistantId, (item) => {
 							const empty =
-								item.text.trim() === "" && item.sources.length === 0;
-							return { ...item, status: empty ? "no_results" : "done" };
+								item.text.trim() === "" &&
+								item.sources.length === 0 &&
+								!item.tagRanking;
+							return {
+								...item,
+								status: empty ? "no_results" : "done",
+								statusLines:
+									event.steps && event.steps.length > 0
+										? event.steps
+										: item.statusLines,
+							};
 						});
 						if (event.guestQuota) {
 							setGuestQuota(event.guestQuota);
@@ -797,6 +891,8 @@ export function ChatSurface({
 							appendGuestTurn(convId!, question, {
 								content: streamTextRef.current,
 								sources: streamSourcesRef.current,
+								steps: streamStepsRef.current,
+								tagRanking: streamTagRankingRef.current,
 								finishReason: event.reason,
 							});
 						} else {
@@ -903,8 +999,8 @@ export function ChatSurface({
 					setHistory([]);
 					const error: ChatErrorInfo = {
 						code,
-						message: "这轮对话太长了，已开启新对话",
-						retryable: false,
+						message: "对话上下文过长，请重试",
+						retryable: true,
 						requestId: payload.requestId,
 					};
 					updateAssistant(assistantId, (item) => ({
@@ -979,7 +1075,7 @@ export function ChatSurface({
 										break;
 									}
 								} catch {
-									/* 忽略无法解析的行 */
+									/* ignore */
 								}
 							}
 						}
@@ -989,7 +1085,6 @@ export function ChatSurface({
 				if (finished) {
 					await reader.cancel().catch(() => {});
 				} else if (!controller.signal.aborted) {
-					// 流断开但没有 done/error
 					flushDelta(assistantId);
 					updateAssistant(assistantId, (item) => ({
 						...item,
@@ -1040,6 +1135,7 @@ export function ChatSurface({
 			removeAssistant,
 			setActiveId,
 			updateAssistant,
+			userId,
 		],
 	);
 
@@ -1071,10 +1167,14 @@ export function ChatSurface({
 				appendGuestTurn(
 					convId,
 					lastQuestionRef.current,
-					text.trim() !== "" || streamSourcesRef.current.length > 0
+					text.trim() !== "" ||
+						streamSourcesRef.current.length > 0 ||
+						streamTagRankingRef.current !== null
 						? {
 								content: text,
 								sources: streamSourcesRef.current,
+								steps: streamStepsRef.current,
+								tagRanking: streamTagRankingRef.current,
 								finishReason: "aborted",
 							}
 						: null,
@@ -1124,52 +1224,52 @@ export function ChatSurface({
 		[openConversation],
 	);
 
-	const startNew = useCallback(async () => {
+	/**
+	 * 点击「新对话」：立即在本地打开空白新对话窗口（零网络请求、不在服务端创建空会话）；
+	 * 只有在用户输入消息并点击发送时，才在 send() 内进行乐观更新与服务端创建保存。
+	 */
+	const startNew = useCallback(() => {
 		setSidebarOpen(false);
 		if (isGeneratingRef.current) {
 			setStreamConfirm({ type: "new" });
 			return;
 		}
+		setActiveId(null);
+		setItems([]);
+		setHistory([]);
+		setBanner(null);
+		setBannerLink(false);
+		questionByAssistantRef.current = new Map();
 		if (!authenticatedRef.current) {
-			setActiveId(null);
-			setItems([]);
-			setHistory([]);
 			const state = guestStateRef.current;
 			guestStateRef.current = { ...state, activeId: null };
 			writeGuestState(guestStateRef.current);
-			return;
-		}
-		// 登录用户：当前会话已是空会话时不重复创建（§6.2）
-		if (activeIdRef.current && items.length === 0) {
-			return;
-		}
-		try {
-			const created = (await chatCreateConversation({
-				data: {},
-			})) as unknown as ConversationMeta | null;
-			if (!created) throw new Error("create failed");
-			setConversations((prev) => sortConversations([created, ...prev]));
-			setActiveId(created.id);
-			setItems([]);
-			setHistory([]);
+		} else {
 			try {
-				window.localStorage.setItem(
-					ACTIVE_PREF_KEY,
-					JSON.stringify({ userId, conversationId: created.id }),
-				);
+				window.localStorage.removeItem(ACTIVE_PREF_KEY);
 			} catch {
-				/* 偏好写失败不影响使用 */
+				/* ignore */
 			}
-		} catch {
-			setBanner("会话创建失败，请重试");
 		}
-	}, [items.length, setActiveId, userId]);
+	}, [setActiveId]);
 
 	const handleRename = useCallback(
 		async (title: string) => {
 			const conv = renameTarget;
 			if (!conv) return;
+			setRenameTarget(null);
 			if (authenticatedRef.current) {
+				const previousList = conversations;
+				const optimisticUpdatedAt = new Date().toISOString();
+				setConversations((prev) =>
+					sortConversations(
+						prev.map((c) =>
+							c.id === conv.id
+								? { ...c, title, updatedAt: optimisticUpdatedAt }
+								: c,
+						),
+					),
+				);
 				try {
 					const updated = (await chatRenameConversation({
 						data: { id: conv.id, title },
@@ -1190,6 +1290,7 @@ export function ChatSurface({
 						);
 					}
 				} catch {
+					setConversations(previousList);
 					setBanner("重命名失败，请重试");
 				}
 			} else {
@@ -1204,9 +1305,8 @@ export function ChatSurface({
 					),
 				});
 			}
-			setRenameTarget(null);
 		},
-		[commitGuest, renameTarget],
+		[commitGuest, conversations, renameTarget],
 	);
 
 	const handleDelete = useCallback(async () => {
@@ -1215,14 +1315,23 @@ export function ChatSurface({
 		if (conv.id === activeIdRef.current && isGeneratingRef.current) {
 			stop();
 		}
+		const wasActive = activeIdRef.current === conv.id;
+		setDeleteTarget(null);
+
 		if (authenticatedRef.current) {
+			const previousList = conversations;
+			setConversations((prev) => prev.filter((c) => c.id !== conv.id));
+			if (wasActive) {
+				setActiveId(null);
+				setItems([]);
+				setHistory([]);
+			}
 			try {
 				await chatDeleteConversation({ data: { id: conv.id } });
 			} catch {
+				setConversations(previousList);
 				setBanner("删除失败，请重试");
-				return;
 			}
-			setConversations((prev) => prev.filter((c) => c.id !== conv.id));
 		} else {
 			const state = guestStateRef.current;
 			const remaining = state.conversations.filter((c) => c.id !== conv.id);
@@ -1235,14 +1344,13 @@ export function ChatSurface({
 				},
 				{ authoritative: true },
 			);
+			if (wasActive) {
+				setActiveId(null);
+				setItems([]);
+				setHistory([]);
+			}
 		}
-		if (activeIdRef.current === conv.id) {
-			setActiveId(null);
-			setItems([]);
-			setHistory([]);
-		}
-		setDeleteTarget(null);
-	}, [commitGuest, deleteTarget, setActiveId, stop]);
+	}, [commitGuest, conversations, deleteTarget, setActiveId, stop]);
 
 	const onPick = useCallback(
 		(question: string) => {
@@ -1278,7 +1386,6 @@ export function ChatSurface({
 	};
 
 	const handleMaximize = useCallback(() => {
-		// 仍在生成：先按停止路径结束本轮（游客同步写 localStorage），再跳转全屏
 		if (isGeneratingRef.current) stop();
 		onMaximize?.(activeIdRef.current);
 	}, [onMaximize, stop]);
@@ -1290,12 +1397,12 @@ export function ChatSurface({
 			className={
 				isWidget
 					? "flex flex-col flex-1 min-h-0 min-w-0"
-					: "flex gap-4 mx-auto w-full max-w-5xl h-[calc(100dvh-var(--app-header-height)-9.5rem)] min-h-[20rem]"
+					: "flex flex-1 gap-5 w-full min-h-0 min-w-0"
 			}
 		>
 			{!isWidget ? (
 				<>
-					<aside className="hidden md:flex md:flex-col md:w-[260px] shrink-0 border-r border-border pr-2">
+					<aside className="hidden pr-3 border-r md:flex md:flex-col md:w-[260px] shrink-0 border-border/60">
 						<ChatConversationList {...listProps} />
 					</aside>
 
@@ -1315,15 +1422,9 @@ export function ChatSurface({
 				</>
 			) : null}
 
-			<div
-				className={
-					isWidget
-						? "flex flex-col flex-1 min-h-0 min-w-0"
-						: "flex flex-col flex-1 min-w-0 max-w-3xl"
-				}
-			>
+			<div className="flex flex-col flex-1 min-w-0 min-h-0">
 				{isWidget ? (
-					<div className="flex items-center gap-2 shrink-0 px-2 py-2 border-b border-border">
+					<div className="flex gap-2 items-center px-2 py-2 border-b shrink-0 border-border">
 						<button
 							type="button"
 							aria-label="关闭"
@@ -1346,30 +1447,29 @@ export function ChatSurface({
 						</button>
 					</div>
 				) : (
-					<>
-						<div className="flex md:hidden gap-2 items-center mb-2">
-							<button
-								type="button"
-								aria-label="打开会话列表"
-								onClick={() => setSidebarOpen(true)}
-								className="inline-flex justify-center items-center rounded-lg border border-border size-9"
-							>
-								<MenuIcon className="size-4" />
-							</button>
-							<span className="flex-1 text-sm font-medium truncate">
-								{activeConversation?.title ?? "新对话"}
-							</span>
-							<button
-								type="button"
-								aria-label="新对话"
-								onClick={startNew}
-								className="inline-flex justify-center items-center rounded-lg border border-border size-9"
-							>
-								<PlusIcon className="size-4" />
-							</button>
-						</div>
-					</>
+					<div className="flex gap-2 items-center mb-2 shrink-0 md:hidden">
+						<button
+							type="button"
+							aria-label="打开会话列表"
+							onClick={() => setSidebarOpen(true)}
+							className="inline-flex justify-center items-center rounded-lg border border-border size-9"
+						>
+							<MenuIcon className="size-4" />
+						</button>
+						<span className="flex-1 text-sm font-medium truncate">
+							{activeConversation?.title ?? "新对话"}
+						</span>
+						<button
+							type="button"
+							aria-label="新对话"
+							onClick={startNew}
+							className="inline-flex justify-center items-center rounded-lg border border-border size-9"
+						>
+							<PlusIcon className="size-4" />
+						</button>
+					</div>
 				)}
+
 				<Conversation
 					data-chat-conversation
 					className="relative flex-1 min-h-0"
@@ -1383,8 +1483,8 @@ export function ChatSurface({
 					>
 						{conversationLoading ? (
 							<div className="flex flex-col gap-3 py-4" aria-hidden="true">
-								<div className="h-10 w-2/3 rounded-lg bg-muted animate-pulse" />
-								<div className="h-24 w-full rounded-lg bg-muted animate-pulse" />
+								<div className="w-2/3 h-10 rounded-lg animate-pulse bg-muted" />
+								<div className="w-full h-24 rounded-lg animate-pulse bg-muted" />
 							</div>
 						) : items.length === 0 ? (
 							<ChatEmpty
@@ -1413,6 +1513,7 @@ export function ChatSurface({
 						title="回到底部"
 					/>
 				</Conversation>
+
 				<ChatComposer
 					value={input}
 					onChange={setInput}
@@ -1464,7 +1565,7 @@ export function ChatSurface({
 							if (action?.type === "switch" && action.id) {
 								void openConversation(action.id);
 							} else if (action?.type === "new") {
-								void startNew();
+								startNew();
 							}
 						}}
 					/>

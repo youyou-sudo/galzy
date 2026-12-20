@@ -1,33 +1,73 @@
-import { Loader2, Search } from "lucide-react";
+import { cn } from "@web/lib/utils";
+import { CheckIcon, ChevronDownIcon, Loader2Icon } from "lucide-react";
+import { useState } from "react";
+import type { ChatToolStep } from "./chat-types";
 
 type Props = {
-	lines: Array<{ query?: string; index?: string }>;
+	lines: ChatToolStep[];
 	active: boolean;
 };
 
-/** 检索进度提示（§6.1）：进行中显示当前 query，多次检索合并为「已检索 n 次」，结束后收起。 */
+function stepText(step: ChatToolStep, index: number): string {
+	if (step.label?.trim()) return step.label.trim();
+	if (step.query?.trim()) return `检索：${step.query.trim()}`;
+	if (step.tool?.trim()) return `执行 ${step.tool.trim()}`;
+	return `步骤 ${index + 1}`;
+}
+
+/**
+ * 步骤运行状态栏：
+ * - 运行中：旋转指示器 + 当前并行步骤描述；
+ * - 完成后：`✓ 共运行 N 步 ⌄` 可折叠展开步骤明细，下方带细分隔线。
+ */
 export function ChatStatusLine({ lines, active }: Props) {
+	const [open, setOpen] = useState(false);
+
 	if (lines.length === 0) return null;
-	if (!active) {
-		return (
-			<p className="mb-1 text-xs text-muted-foreground">
-				已检索 {lines.length} 次
-			</p>
-		);
-	}
+
 	const last = lines[lines.length - 1];
-	const label =
-		lines.length > 1
-			? `正在检索（第 ${lines.length} 次）${last?.query ? `：${last.query}` : "…"}`
-			: `正在检索${last?.query ? `：${last.query}` : "…"}`;
+	const activeLabel = last ? stepText(last, lines.length - 1) : "正在检索…";
+
 	return (
-		<p className="flex gap-1.5 items-center mb-1 text-xs text-muted-foreground">
-			{active && !lines.length ? (
-				<Loader2 className="size-3 animate-spin" />
-			) : (
-				<Search className="size-3" />
-			)}
-			{label}
-		</p>
+		<div className="mb-2.5 pb-2.5 w-full border-b border-border/50">
+			<button
+				type="button"
+				onClick={() => setOpen((prev) => !prev)}
+				aria-expanded={open}
+				className="inline-flex gap-1.5 items-center py-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+			>
+				{active ? (
+					<>
+						<Loader2Icon className="size-3.5 animate-spin shrink-0" />
+						<span className="truncate max-w-[70vw] sm:max-w-xl">
+							{lines.length > 1
+								? `正在并行运行 ${lines.length} 步（${activeLabel}）`
+								: activeLabel}
+						</span>
+					</>
+				) : (
+					<>
+						<CheckIcon className="size-3.5 shrink-0 text-muted-foreground" />
+						<span>共运行 {lines.length} 步</span>
+					</>
+				)}
+				<ChevronDownIcon
+					className={cn(
+						"size-3.5 shrink-0 transition-transform duration-150",
+						open && "rotate-180",
+					)}
+				/>
+			</button>
+
+			{open ? (
+				<ol className="flex flex-col gap-1 pl-5 mt-2 text-xs list-decimal text-muted-foreground">
+					{lines.map((step, idx) => (
+						<li key={step.id ?? `${idx}-${step.query ?? step.label ?? ""}`}>
+							{stepText(step, idx)}
+						</li>
+					))}
+				</ol>
+			) : null}
+		</div>
 	);
 }

@@ -6,6 +6,8 @@ export type ChatRelayOptions = {
 	apiBase?: string;
 	/** SSE 注释心跳间隔（毫秒）；默认 15s，测试可传小值 */
 	heartbeatMs?: number;
+	/** 可选：覆盖最大请求体字节数（默认 32 MiB，支持长上下文直达后端 300K token 自动压缩） */
+	maxBodyBytes?: number;
 };
 
 const DEFAULT_HEARTBEAT_MS = 15_000;
@@ -13,7 +15,16 @@ const GUEST_ID_COOKIE = "galzy_guest_id";
 const GUEST_ID_RE =
 	/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const BETTER_AUTH_COOKIE_RE = /(?:^|;\s*)(?:__Secure-)?better-auth\./;
-const MAX_BODY_BYTES = 64 * 1024;
+const DEFAULT_MAX_BODY_BYTES = 32 * 1024 * 1024;
+
+function resolveMaxBodyBytes(options: ChatRelayOptions): number {
+	if (typeof options.maxBodyBytes === "number" && options.maxBodyBytes > 0) {
+		return options.maxBodyBytes;
+	}
+	const raw = Number(process.env.CHAT_MAX_BODY_BYTES);
+	if (Number.isFinite(raw) && raw > 0) return raw;
+	return DEFAULT_MAX_BODY_BYTES;
+}
 
 function heartbeatInterval(options: ChatRelayOptions): number {
 	if (typeof options.heartbeatMs === "number" && options.heartbeatMs > 0) {
@@ -25,7 +36,10 @@ function heartbeatInterval(options: ChatRelayOptions): number {
 }
 
 function requestId(): string {
-	if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+	if (
+		typeof crypto !== "undefined" &&
+		typeof crypto.randomUUID === "function"
+	) {
 		return crypto.randomUUID();
 	}
 	return `web-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -33,7 +47,9 @@ function requestId(): string {
 
 function isHttpsRequest(request: Request): boolean {
 	if (request.url.startsWith("https://")) return true;
-	return request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() === "https";
+	return (
+		request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() === "https"
+	);
 }
 
 function parseCookieHeader(cookie: string | null): Map<string, string> {
@@ -49,9 +65,10 @@ function parseCookieHeader(cookie: string | null): Map<string, string> {
 	return out;
 }
 
-function buildGuestCookie(
-	request: Request,
-): { cookieHeader: string | null; setCookie: string | null } {
+function buildGuestCookie(request: Request): {
+	cookieHeader: string | null;
+	setCookie: string | null;
+} {
 	const original = request.headers.get("cookie");
 	// 已登录用户不需要游客追踪标识（规格 §3.2 第 3 条）
 	if (original && BETTER_AUTH_COOKIE_RE.test(original)) {
@@ -186,12 +203,15 @@ export async function relayChatStream(
 	request: Request,
 	options: ChatRelayOptions = {},
 ): Promise<Response> {
-	const apiBase = (options.apiBase ?? process.env.API_HOST ?? "http://localhost:3001")
-		.replace(/\/+$/, "");
+	const apiBase = (
+		options.apiBase ??
+		process.env.API_HOST ??
+		"http://localhost:3001"
+	).replace(/\/+$/, "");
 	const reqId = requestId();
 	const guest = buildGuestCookie(request);
 	const body = await request.text().catch(() => "");
-	if (new TextEncoder().encode(body).length > MAX_BODY_BYTES) {
+	if (new TextEncoder().encode(body).length > resolveMaxBodyBytes(options)) {
 		const headers = new Headers({
 			"content-type": "application/json; charset=utf-8",
 			"cache-control": "no-store",
@@ -261,8 +281,11 @@ export async function relayChatQuota(
 	request: Request,
 	options: ChatRelayOptions = {},
 ): Promise<Response> {
-	const apiBase = (options.apiBase ?? process.env.API_HOST ?? "http://localhost:3001")
-		.replace(/\/+$/, "");
+	const apiBase = (
+		options.apiBase ??
+		process.env.API_HOST ??
+		"http://localhost:3001"
+	).replace(/\/+$/, "");
 	const reqId = requestId();
 	const guest = buildGuestCookie(request);
 	const headers = buildForwardHeaders(request, reqId, guest, false);

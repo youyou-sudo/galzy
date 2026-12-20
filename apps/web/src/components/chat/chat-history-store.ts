@@ -1,4 +1,9 @@
-import type { ChatMessage, ChatSourceItem } from "./chat-types";
+import type {
+	ChatMessage,
+	ChatSourceItem,
+	ChatTagRankingWidget,
+	ChatToolStep,
+} from "./chat-types";
 
 /**
  * 游客本地会话存储（docs/chat-history-spec.md §6.4 / §6.5）。
@@ -20,6 +25,8 @@ export type StoredMessage = {
 	model?: string | null;
 	finishReason?: string | null;
 	sources?: ChatSourceItem[] | null;
+	steps?: ChatToolStep[] | null;
+	tagRanking?: ChatTagRankingWidget | null;
 	toolCalls?: unknown;
 	toolCallId?: string | null;
 };
@@ -68,12 +75,10 @@ export function sanitizeSources(raw: unknown): ChatSourceItem[] | null {
 				? item.coverUrl
 				: null;
 		const titles = Array.isArray(item.titles_obj)
-			? item.titles_obj
-					.filter(isRecord)
-					.map((t) => ({
-						lang: typeof t.lang === "string" ? t.lang : null,
-						title: typeof t.title === "string" ? t.title : null,
-					}))
+			? item.titles_obj.filter(isRecord).map((t) => ({
+					lang: typeof t.lang === "string" ? t.lang : null,
+					title: typeof t.title === "string" ? t.title : null,
+				}))
 			: [];
 		out.push({
 			id: item.id,
@@ -83,13 +88,19 @@ export function sanitizeSources(raw: unknown): ChatSourceItem[] | null {
 			rating: typeof item.rating === "number" ? item.rating : null,
 			releasedFirst:
 				typeof item.releasedFirst === "string" ? item.releasedFirst : null,
+			...(typeof item.updatedAt === "string"
+				? { updatedAt: item.updatedAt }
+				: {}),
 			url,
 		});
 	}
 	return out.length > 0 ? out : null;
 }
 
-export function sanitizeMessage(raw: unknown, fallbackSeq: number): StoredMessage | null {
+export function sanitizeMessage(
+	raw: unknown,
+	fallbackSeq: number,
+): StoredMessage | null {
 	if (!isRecord(raw)) return null;
 	if (typeof raw.id !== "string" || !raw.id) return null;
 	if (raw.role !== "user" && raw.role !== "assistant" && raw.role !== "tool") {
@@ -97,7 +108,8 @@ export function sanitizeMessage(raw: unknown, fallbackSeq: number): StoredMessag
 	}
 	const content = typeof raw.content === "string" ? raw.content : "";
 	const createdAt =
-		typeof raw.createdAt === "string" && !Number.isNaN(Date.parse(raw.createdAt))
+		typeof raw.createdAt === "string" &&
+		!Number.isNaN(Date.parse(raw.createdAt))
 			? raw.createdAt
 			: new Date().toISOString();
 	const seq =
@@ -115,6 +127,16 @@ export function sanitizeMessage(raw: unknown, fallbackSeq: number): StoredMessag
 	if (typeof raw.finishReason === "string") msg.finishReason = raw.finishReason;
 	const sources = sanitizeSources(raw.sources);
 	if (sources) msg.sources = sources;
+	if (Array.isArray(raw.steps) && raw.steps.length > 0) {
+		msg.steps = raw.steps as ChatToolStep[];
+	}
+	if (
+		isRecord(raw.tagRanking) &&
+		raw.tagRanking.kind === "tag_ranking" &&
+		Array.isArray(raw.tagRanking.items)
+	) {
+		msg.tagRanking = raw.tagRanking as unknown as ChatTagRankingWidget;
+	}
 	if (raw.toolCalls !== undefined) msg.toolCalls = raw.toolCalls;
 	if (typeof raw.toolCallId === "string") msg.toolCallId = raw.toolCallId;
 	return msg;
@@ -124,16 +146,16 @@ export function sanitizeConversation(raw: unknown): GuestConversation | null {
 	if (!isRecord(raw)) return null;
 	if (typeof raw.id !== "string" || !raw.id) return null;
 	const title =
-		typeof raw.title === "string" && raw.title.trim()
-			? raw.title
-			: "新对话";
+		typeof raw.title === "string" && raw.title.trim() ? raw.title : "新对话";
 	const now = new Date().toISOString();
 	const createdAt =
-		typeof raw.createdAt === "string" && !Number.isNaN(Date.parse(raw.createdAt))
+		typeof raw.createdAt === "string" &&
+		!Number.isNaN(Date.parse(raw.createdAt))
 			? raw.createdAt
 			: now;
 	const updatedAt =
-		typeof raw.updatedAt === "string" && !Number.isNaN(Date.parse(raw.updatedAt))
+		typeof raw.updatedAt === "string" &&
+		!Number.isNaN(Date.parse(raw.updatedAt))
 			? raw.updatedAt
 			: createdAt;
 	const messages: StoredMessage[] = [];
@@ -316,17 +338,20 @@ export function nextSeq(messages: StoredMessage[]): number {
 	return max + 1;
 }
 
-/** 会话消息 → 请求体 history 的白名单四字段（最近 limit 条）。 */
+/** 会话消息 → 请求体 history 的白名单四字段（默认不截断条数，由服务端 300K token 自动压缩上下文；传入 limit 时按 limit 截取）。 */
 export function toWhiteListHistory(
 	messages: StoredMessage[],
-	limit = 12,
+	limit?: number,
 ): ChatMessage[] {
 	const valid = messages.filter(
 		(m) =>
 			(m.role === "user" || m.role === "assistant" || m.role === "tool") &&
 			typeof m.content === "string",
 	);
-	const slice = valid.slice(Math.max(0, valid.length - limit));
+	const slice =
+		typeof limit === "number" && Number.isFinite(limit) && limit > 0
+			? valid.slice(Math.max(0, valid.length - limit))
+			: valid;
 	const out: ChatMessage[] = [];
 	for (const m of slice) {
 		const msg: ChatMessage = { role: m.role, content: m.content };

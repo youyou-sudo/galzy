@@ -10,6 +10,7 @@ import {
 	PackageIcon,
 	SearchIcon,
 	ShieldAlertIcon,
+	SparklesIcon,
 	UsersIcon,
 } from "lucide-react";
 
@@ -115,6 +116,13 @@ export const adminNav: AdminNavSection[] = [
 				description: "账号、角色、封禁与权限",
 				icon: UsersIcon,
 				keywords: ["users", "账号", "yonghu", "封禁"],
+			},
+			{
+				to: "/admin/chat-settings",
+				label: "AI 问答配置",
+				description: "Chat 对话接口、密钥与模型",
+				icon: SparklesIcon,
+				keywords: ["chat", "ai", "llm", "model", "问答配置", "模型"],
 			},
 			{
 				to: "/admin/chat-stats",

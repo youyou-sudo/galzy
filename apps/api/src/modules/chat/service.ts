@@ -6,16 +6,29 @@ import {
   isRedisEnabled,
   releaseLockKv,
 } from '../../libs/redis/kv'
-import { DEFAULT_CHAT_MODEL } from './ai-settings'
+import { DEFAULT_CHAT_MODEL, normalizeApiKey } from './ai-settings'
+import {
+  compressContextIfNeeded,
+  DEFAULT_CONTEXT_COMPRESS_TOKENS,
+  estimateMessagesTokens,
+  resolveCompletionsEndpoint,
+  type SummarizerFn,
+  summarizeWithLlm,
+} from './context'
 import {
   checkGuestIpRateLimit,
   fullKey,
   GuestQuotaUnavailableError,
-  shortKey,
 } from './guest'
+import {
+  buildChatSystemPrompt,
+  CHAT_AGENT_TOOLS,
+  type ChatToolStep,
+  type IncomingToolCall,
+  type ToolExecutionOutcome,
+} from './tool-defs'
 import type { ChatUsageFinishReason, ChatUsageRecord } from './usage'
 
-/** 与 docs/chat-page-spec.md §4.1/§3.3 对齐的聊天事件与来源类型。 */
 export type ChatSourceItem = {
   id: string
   titles_obj: Array<{ lang?: string | null; title?: string | null }>
@@ -23,7 +36,23 @@ export type ChatSourceItem = {
   coverUrl: string | null
   rating: number | null
   releasedFirst: string | null
+  updatedAt?: string | null
   url: string
+}
+
+export type ChatTagRankingItem = {
+  rank: number
+  id: string
+  name: string
+  views: number
+}
+
+export type ChatTagRankingWidget = {
+  kind: 'tag_ranking'
+  title: string
+  period: 'week' | 'month' | 'all'
+  periodLabel: string
+  items: ChatTagRankingItem[]
 }
 
 export type ChatMessage = {
@@ -34,20 +63,33 @@ export type ChatMessage = {
 }
 
 export type ChatEvent =
-  | { type: 'status'; stage: 'searching'; query?: string; index?: string }
+  | {
+      type: 'status'
+      stage: 'searching' | 'compressing'
+      query?: string
+      index?: string
+      label?: string
+      stepId?: string
+    }
   | {
       type: 'sources'
       callId: string
       query?: string
       items: ChatSourceItem[]
     }
+  | {
+      type: 'widget'
+      widget: ChatTagRankingWidget
+    }
   | { type: 'delta'; text: string }
   | {
       type: 'done'
       reason: 'stop' | 'length'
       nextHistory: Array<Record<string, unknown>>
+      steps?: ChatToolStep[]
       usage?: { promptTokens: number; completionTokens: number }
       elapsedMs: number
+      compressed?: boolean
       guestQuota?: { limit: number; used: number; remaining: number }
     }
   | {
@@ -60,6 +102,11 @@ export type ChatEvent =
 
 export type ChatConfig = {
   enabled: boolean
+  /** OpenAI 兼容对话接口基址（与 Meilisearch Embedders 独立） */
+  apiBase: string
+  /** OpenAI 兼容对话接口密钥 */
+  apiKey: string
+  /** 检索用 Meilisearch 地址与索引名 */
   host: string
   chatKey: string
   indexName: string
@@ -67,9 +114,8 @@ export type ChatConfig = {
   model: string
   temperature: number
   maxTokens: number
-  maxHistoryMessages: number
-  maxHistoryBytes: number
-  maxMessageChars: number
+  /** 达到该 token 阈值（默认 300,000）时自动压缩较早上下文 */
+  contextCompressThresholdTokens: number
   firstByteTimeoutMs: number
   idleTimeoutMs: number
   totalTimeoutMs: number
@@ -78,6 +124,7 @@ export type ChatConfig = {
   rateLimitPerMin: number
   rateLimitPerDay: number
   sourceLimit: number
+  maxToolRounds: number
   guestEnabled: boolean
   guestQuotaLimit: number
   guestIpDailyLimit: number
@@ -86,12 +133,10 @@ export type ChatConfig = {
   maxConversationsPerUser: number
 }
 
-/**
- * DB（galrc_ai_chat_settings）来的运行期覆盖：DB 有值用 DB，DB 空回落 env。
- * 只在每次请求实时读 DB（resolveChatConfig）后传入，不缓存进程启动值。
- */
 export type ChatConfigOverrides = {
   enabled?: boolean
+  apiBase?: string
+  apiKey?: string
   chatModel?: string
 }
 
@@ -104,36 +149,48 @@ export function getChatConfig(
   env: Record<string, string | undefined> = process.env,
   overrides: ChatConfigOverrides | null = null,
 ): ChatConfig {
+  const apiBase = (
+    (overrides?.apiBase ?? '').trim() ||
+    (env.CHAT_API_BASE ?? '').trim() ||
+    (env.NEWAPI_BASE_URL ?? '').trim()
+  ).replace(/\/+$/, '')
+
+  const apiKey =
+    normalizeApiKey(overrides?.apiKey) ||
+    normalizeApiKey(env.CHAT_API_KEY) ||
+    normalizeApiKey(env.NEWAPI_API_KEY)
+
   return {
-    // enabled：DB 行存在 → 用行的值（即使 false）；否则回落 CHAT_ENABLED
     enabled: overrides?.enabled ?? env.CHAT_ENABLED === 'true',
+    apiBase,
+    apiKey,
     host: (env.MEILISEARCH_HOST ?? 'http://localhost:7700').replace(/\/+$/, ''),
     chatKey: env.MEILISEARCH_CHAT_KEY || env.MEILISEARCH_MASTER || '',
     indexName: env.MEILISEARCH_INDEXNAME || 'galzy_games',
     workspace: env.CHAT_WORKSPACE || 'galzy',
-    // 模型：DB chat_model 非空 → 用 DB；否则回落 CHAT_MODEL / NEWAPI_CHAT_MODEL
     model:
       (overrides?.chatModel ?? '').trim() ||
       env.CHAT_MODEL ||
       env.NEWAPI_CHAT_MODEL ||
       DEFAULT_CHAT_MODEL,
     temperature: numEnv(env.CHAT_TEMPERATURE, 0.2),
-    maxTokens: numEnv(env.CHAT_MAX_TOKENS, 800),
-    maxHistoryMessages: Math.max(1, numEnv(env.CHAT_MAX_HISTORY_MESSAGES, 12)),
-    maxHistoryBytes: Math.max(1, numEnv(env.CHAT_MAX_HISTORY_BYTES, 24_576)),
-    maxMessageChars: Math.max(1, numEnv(env.CHAT_MAX_MESSAGE_CHARS, 2000)),
+    maxTokens: numEnv(env.CHAT_MAX_TOKENS, 4096),
+    contextCompressThresholdTokens: Math.max(
+      1_000,
+      numEnv(env.CHAT_CONTEXT_COMPRESS_TOKENS, DEFAULT_CONTEXT_COMPRESS_TOKENS),
+    ),
     firstByteTimeoutMs: Math.max(
       500,
-      numEnv(env.CHAT_FIRST_BYTE_TIMEOUT_MS, 15_000),
+      numEnv(env.CHAT_FIRST_BYTE_TIMEOUT_MS, 25_000),
     ),
-    idleTimeoutMs: Math.max(500, numEnv(env.CHAT_IDLE_TIMEOUT_MS, 30_000)),
-    totalTimeoutMs: Math.max(1000, numEnv(env.CHAT_TOTAL_TIMEOUT_MS, 90_000)),
+    idleTimeoutMs: Math.max(500, numEnv(env.CHAT_IDLE_TIMEOUT_MS, 45_000)),
+    totalTimeoutMs: Math.max(1000, numEnv(env.CHAT_TOTAL_TIMEOUT_MS, 120_000)),
     maxRetries: Math.max(0, numEnv(env.CHAT_MAX_RETRIES, 1)),
     retryBaseMs: Math.max(0, numEnv(env.CHAT_RETRY_BASE_MS, 1000)),
     rateLimitPerMin: Math.max(1, numEnv(env.CHAT_RATE_LIMIT_PER_MIN, 50)),
-    // 0 = 不限；规格 §5.6 / §13 Q2 默认改为 0（登录用户不限次数）
     rateLimitPerDay: Math.max(0, numEnv(env.CHAT_RATE_LIMIT_PER_DAY, 0)),
-    sourceLimit: Math.max(1, numEnv(env.CHAT_SOURCE_LIMIT, 5)),
+    sourceLimit: Math.max(1, numEnv(env.CHAT_SOURCE_LIMIT, 24)),
+    maxToolRounds: Math.max(1, numEnv(env.CHAT_MAX_TOOL_ROUNDS, 3)),
     guestEnabled: env.CHAT_GUEST_ENABLED !== 'false',
     guestQuotaLimit: Math.max(1, numEnv(env.CHAT_GUEST_QUOTA_LIMIT, 20)),
     guestIpDailyLimit: Math.max(1, numEnv(env.CHAT_GUEST_IP_DAILY_LIMIT, 60)),
@@ -146,135 +203,10 @@ export function getChatConfig(
   }
 }
 
-/** 三个 `_meili*` 工具的 schema，逐字取自 Meilisearch 官方 Tools reference。 */
-export const MEILI_CHAT_TOOLS = [
-  {
-    type: 'function',
-    function: {
-      name: '_meiliSearchProgress',
-      description:
-        'Provides information about the current Meilisearch search operation',
-      parameters: {
-        type: 'object',
-        properties: {
-          call_id: {
-            type: 'string',
-            description: 'The call ID to track the sources of the search',
-          },
-          function_name: {
-            type: 'string',
-            description: 'The name of the function being executed',
-          },
-          function_parameters: {
-            type: 'string',
-            description:
-              'The parameters of the function being executed, encoded in JSON',
-          },
-        },
-        required: ['call_id', 'function_name', 'function_parameters'],
-        additionalProperties: false,
-      },
-      strict: true,
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: '_meiliAppendConversationMessage',
-      description:
-        'Append a new message to the conversation based on what happened internally',
-      parameters: {
-        type: 'object',
-        properties: {
-          role: {
-            type: 'string',
-            description: 'The role of the message author',
-          },
-          content: {
-            type: 'string',
-            description:
-              'The content of the message. Required unless tool_calls is specified',
-          },
-          tool_calls: {
-            type: ['array', 'null'],
-            description: 'Tool calls generated by the model',
-            items: {
-              type: 'object',
-              properties: {
-                id: { type: 'string' },
-                type: { type: 'string' },
-                function: {
-                  type: 'object',
-                  properties: {
-                    name: { type: 'string' },
-                    arguments: { type: 'string' },
-                  },
-                },
-              },
-            },
-          },
-          tool_call_id: {
-            type: ['string', 'null'],
-            description: 'Tool call this message is responding to',
-          },
-        },
-        required: ['role', 'content', 'tool_calls', 'tool_call_id'],
-        additionalProperties: false,
-      },
-      strict: true,
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: '_meiliSearchSources',
-      description: 'Provides sources of the search',
-      parameters: {
-        type: 'object',
-        properties: {
-          call_id: {
-            type: 'string',
-            description:
-              'The call ID to track the original search associated to those sources',
-          },
-          documents: {
-            type: 'array',
-            items: { type: 'object' },
-            description:
-              'The documents associated with the search. Only displayed attributes are returned',
-          },
-        },
-        required: ['call_id', 'documents'],
-        additionalProperties: false,
-      },
-      strict: true,
-    },
-  },
-] as const
-
-const TRUNCATION_SUFFIX = '…（已截断）'
-
-function truncateContent(content: string, maxChars: number): string {
-  if (content.length <= maxChars) return content
-  const keep = Math.max(0, maxChars - TRUNCATION_SUFFIX.length)
-  return content.slice(0, keep) + TRUNCATION_SUFFIX
-}
-
-function lastUserIndex(messages: ChatMessage[]): number {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i].role === 'user') return i
-  }
-  return -1
-}
-
 const CONVERSATION_ID_RE = /^[A-Za-z0-9_-]{8,64}$/
 
-function byteLength(value: unknown): number {
-  return new TextEncoder().encode(JSON.stringify(value)).length
-}
-
 /** 只保留协议允许的消息字段；`system` 与未知 role 一律剥离。 */
-function cleanMessage(raw: unknown): ChatMessage | null {
+export function cleanMessage(raw: unknown): ChatMessage | null {
   if (!raw || typeof raw !== 'object') return null
   const m = raw as Record<string, unknown>
   const role = m.role
@@ -290,76 +222,15 @@ function cleanMessage(raw: unknown): ChatMessage | null {
   return msg
 }
 
-/**
- * 按 §3.4 上限裁剪历史：
- * - 单条 content 超过 maxMessageChars 截断并加后缀；
- * - 从最旧整轮删除直到条数与字节都满足，永远保留最后一条 user 及其后的消息；
- * - 若仍超字节，进一步丢弃最后一轮里的 tool / tool_calls，只保留最后的 user 与 assistant 文本；
- * - 开头不是 user 时继续删除到以 user 开头。
- */
-export function pruneHistory(
-  input: ChatMessage[],
-  cfg: Pick<
-    ChatConfig,
-    'maxHistoryMessages' | 'maxHistoryBytes' | 'maxMessageChars'
-  >,
-): ChatMessage[] {
-  let messages: ChatMessage[] = input.map((m) => ({
+/** 清理前导孤立非 user 消息，不再对字符数或条数做硬性截断（统一走 300K 自动压缩）。 */
+export function normalizeHistory(input: ChatMessage[]): ChatMessage[] {
+  let messages = input.map((m) => ({
     ...m,
-    content: truncateContent(m.content ?? '', cfg.maxMessageChars),
+    content: m.content ?? '',
   }))
-
-  const pruneOnce = () => {
-    while (
-      messages.length > cfg.maxHistoryMessages ||
-      byteLength(messages) > cfg.maxHistoryBytes
-    ) {
-      const lastUser = lastUserIndex(messages)
-      if (lastUser <= 0) break
-      // 删掉最旧的一整轮（从第一条到下一条 user 之前）
-      const nextUser = messages.findIndex(
-        (m, index) => index > 0 && m.role === 'user',
-      )
-      const removeEnd = nextUser > 0 ? nextUser : lastUser
-      if (removeEnd <= 0) break
-      messages = messages.slice(removeEnd)
-    }
-  }
-
-  pruneOnce()
-
-  if (byteLength(messages) > cfg.maxHistoryBytes) {
-    // 最后一轮本身就超限：保留最后一条 user 与最后一条非空 assistant 文本
-    const lastUser = lastUserIndex(messages)
-    if (lastUser >= 0) {
-      const userMsg = messages[lastUser]
-      const lastAssistant = [...messages]
-        .reverse()
-        .find((m) => m.role === 'assistant' && m.content.trim() !== '')
-      const compact: ChatMessage[] = [userMsg]
-      if (lastAssistant)
-        compact.push({ role: 'assistant', content: lastAssistant.content })
-      messages = compact
-    }
-  }
-
   while (messages.length > 0 && messages[0].role !== 'user') {
     messages = messages.slice(1)
   }
-
-  // 极端情况下 assistant 文本仍导致超限：截短到可容纳
-  while (messages.length > 1 && byteLength(messages) > cfg.maxHistoryBytes) {
-    const last = messages[messages.length - 1]
-    const over =
-      byteLength(messages) - cfg.maxHistoryBytes + TRUNCATION_SUFFIX.length
-    const nextLen = Math.max(0, last.content.length - Math.max(over, 16))
-    messages[messages.length - 1] = {
-      ...last,
-      content: truncateContent(last.content.slice(0, nextLen), nextLen),
-    }
-    if (nextLen === 0) break
-  }
-
   return messages
 }
 
@@ -369,16 +240,10 @@ export type ParsedChatRequest =
       conversationId: string
       history: ChatMessage[]
     }
-  | { ok: false; code: 'bad_request' | 'history_too_large'; message: string }
+  | { ok: false; code: 'bad_request'; message: string }
 
-/** 校验并归一化 `POST /chat/stream` 请求体（§4.1 + §3.4）。 */
-export function parseChatRequest(
-  raw: unknown,
-  cfg: Pick<
-    ChatConfig,
-    'maxHistoryMessages' | 'maxHistoryBytes' | 'maxMessageChars'
-  >,
-): ParsedChatRequest {
+/** 校验并归一化 `POST /chat/stream` 请求体（放开硬性字节与条数限制，交由 300K 自动压缩处理）。 */
+export function parseChatRequest(raw: unknown): ParsedChatRequest {
   if (!raw || typeof raw !== 'object') {
     return { ok: false, code: 'bad_request', message: '请求格式不正确' }
   }
@@ -413,7 +278,8 @@ export function parseChatRequest(
     const msg = cleanMessage(item)
     if (msg) cleaned.push(msg)
   }
-  if (cleaned.length === 0 || cleaned[cleaned.length - 1].role !== 'user') {
+  const history = normalizeHistory(cleaned)
+  if (history.length === 0 || history[history.length - 1].role !== 'user') {
     return {
       ok: false,
       code: 'bad_request',
@@ -421,14 +287,10 @@ export function parseChatRequest(
     }
   }
 
-  const history = pruneHistory(cleaned, cfg)
-  if (byteLength(history) > cfg.maxHistoryBytes) {
-    return { ok: false, code: 'history_too_large', message: '对话历史过长' }
-  }
   return { ok: true, conversationId, history }
 }
 
-/** 上下文超限时把历史减半（保留最后一条 user 与其后消息），只重试一次。 */
+/** 上下文意外超限时把历史减半兜底。 */
 export function halveHistory(history: ChatMessage[]): ChatMessage[] {
   const userIndexes = history
     .map((m, index) => (m.role === 'user' ? index : -1))
@@ -438,10 +300,7 @@ export function halveHistory(history: ChatMessage[]): ChatMessage[] {
   return history.slice(keepFrom)
 }
 
-/**
- * 将 `_meiliSearchSources` 文档归一化为来源卡片（§3.3）。
- * 只转发 7 个字段；id 为空的文档丢弃。
- */
+/** 将检索文档归一化为游戏来源卡片。 */
 export function normalizeSourceItem(raw: unknown): ChatSourceItem | null {
   if (!raw || typeof raw !== 'object') return null
   const doc = raw as Record<string, unknown>
@@ -486,12 +345,15 @@ export function normalizeSourceItem(raw: unknown): ChatSourceItem | null {
     coverUrl,
     rating: typeof doc.rating === 'number' ? doc.rating : null,
     releasedFirst:
-      typeof doc.released_first === 'string' ? doc.released_first : null,
+      typeof doc.released_first === 'string' && doc.released_first
+        ? doc.released_first
+        : typeof doc.releasedFirst === 'string' && doc.releasedFirst
+          ? doc.releasedFirst
+          : null,
     url: `/${id}`,
   }
 }
 
-/** Meilisearch 1.56.2 实际字段是 `sources`，官方文档为 `documents`，两者都兼容。 */
 export function normalizeSourcesPayload(
   args: Record<string, unknown>,
 ): ChatSourceItem[] {
@@ -502,8 +364,6 @@ export function normalizeSourcesPayload(
       : []
   const out: ChatSourceItem[] = []
   for (const doc of rawList) {
-    // 只转发游戏条目：v1 只查 galzy_games，模型偶尔会查到标签索引，
-    // 标签文档只有 name/zh_name、没有 titles_obj，不能当游戏卡片展示。
     if (doc && typeof doc === 'object') {
       const d = doc as Record<string, unknown>
       if (
@@ -521,14 +381,14 @@ export function normalizeSourcesPayload(
   return out
 }
 
-/** 跨多个 `sources` 事件去重，累计最多 10 条（V2.5）。 */
+/** 跨多个检索结果按 id 去重（默认最多保留 30 条，覆盖会社全作品轮播）。 */
 export class SourceCollector {
   private seen = new Set<string>()
   private total = 0
   readonly collected: ChatSourceItem[] = []
   constructor(
-    private readonly perEventLimit: number,
-    private readonly totalLimit = 10,
+    private readonly perEventLimit = 24,
+    private readonly totalLimit = 30,
   ) {}
 
   take(items: ChatSourceItem[]): { items: ChatSourceItem[]; dropped: number } {
@@ -552,357 +412,6 @@ export class SourceCollector {
   }
 }
 
-type ToolCallState = {
-  id: string
-  name: string
-  args: string
-  processed: boolean
-}
-
-export type MapperOptions = {
-  history: ChatMessage[]
-  cfg: Pick<
-    ChatConfig,
-    'maxHistoryMessages' | 'maxHistoryBytes' | 'maxMessageChars' | 'sourceLimit'
-  >
-  requestId: string
-  startedAt: number
-  now?: () => number
-  /** 游客路径不把上游工具参数原文写进日志（规格 §7.2）。 */
-  redactToolArguments?: boolean
-}
-
-/**
- * 上游 OpenAI 兼容 SSE → galzy SSE 事件的状态机。
- *
- * 工具调用按 `index` 聚合：真实 Meilisearch 1.56.2 每个工具调用都是独立的一整条
- * chunk、index 都是 0，但 id 不同，所以同一 index 出现新 id 时重置槽位；分片到达
- * 的场景（OpenAI 流式）则继续拼接 arguments，解析成功立即处理。
- */
-export class ChatStreamMapper {
-  private toolCalls = new Map<number, ToolCallState>()
-  private progressByCall = new Map<string, string>()
-  private appended: Array<Record<string, unknown>> = []
-  private answer = ''
-  private finishReason: 'stop' | 'length' = 'stop'
-  private doneEmitted = false
-  private errorEmitted = false
-  private usage: { promptTokens: number; completionTokens: number } | undefined
-  private usageTotal: number | undefined
-  private readonly collector: SourceCollector
-  private readonly now: () => number
-
-  constructor(private readonly options: MapperOptions) {
-    this.collector = new SourceCollector(options.cfg.sourceLimit)
-    this.now = options.now ?? (() => Date.now())
-  }
-
-  /** 处理一条 `data:` 后的内容（不含 `data:` 前缀）。 */
-  handleData(data: string): ChatEvent[] {
-    if (this.doneEmitted || this.errorEmitted) return []
-    const trimmed = data.trim()
-    if (trimmed === '[DONE]') {
-      return this.finish()
-    }
-    let payload: Record<string, unknown>
-    try {
-      payload = JSON.parse(trimmed) as Record<string, unknown>
-    } catch {
-      return []
-    }
-    if (!payload || typeof payload !== 'object') return []
-
-    if (payload.type === 'error') {
-      return this.handleUpstreamErrorEvent(payload)
-    }
-
-    const events: ChatEvent[] = []
-    const choices = Array.isArray(payload.choices) ? payload.choices : []
-    const choice = choices[0] as Record<string, unknown> | undefined
-    if (!choice) {
-      this.captureUsage(payload)
-      return events
-    }
-
-    const delta = (choice.delta ?? {}) as Record<string, unknown>
-    const content = delta.content
-    if (typeof content === 'string' && content.length > 0) {
-      this.answer += content
-      events.push({ type: 'delta', text: content })
-    }
-
-    if (Array.isArray(delta.tool_calls)) {
-      for (const rawCall of delta.tool_calls) {
-        events.push(...this.handleToolCallChunk(rawCall))
-      }
-    }
-
-    const finish = choice.finish_reason
-    if (typeof finish === 'string' && finish.length > 0) {
-      this.finishReason = finish === 'length' ? 'length' : 'stop'
-    }
-    this.captureUsage(payload)
-    return events
-  }
-
-  /** 上游 EOF 未收到 `[DONE]`：视为流中断，丢弃未解析工具并报错。 */
-  finishOnEof(): ChatEvent[] {
-    if (this.doneEmitted || this.errorEmitted) return []
-    this.warnUnresolvedTools()
-    this.errorEmitted = true
-    return [
-      {
-        type: 'error',
-        code: 'upstream_unavailable',
-        message: '回答中断了，请重试',
-        retryable: true,
-        requestId: this.options.requestId,
-      },
-    ]
-  }
-
-  finishWithoutUpstreamError(): ChatEvent[] {
-    return this.finish()
-  }
-
-  getAnswer(): string {
-    return this.answer
-  }
-
-  getAppended(): Array<Record<string, unknown>> {
-    return this.appended
-  }
-
-  getSources(): ChatSourceItem[] {
-    return this.collector.collected
-  }
-
-  getUsage(): { promptTokens: number; completionTokens: number } | undefined {
-    return this.usage
-  }
-
-  /** 上游单独给出的 total_tokens（没有时为 undefined，由调用方决定是否用 prompt+completion 求和）。 */
-  getTotalTokens(): number | undefined {
-    return this.usageTotal
-  }
-
-  getFinishReason(): 'stop' | 'length' {
-    return this.finishReason
-  }
-
-  isFinished(): boolean {
-    return this.doneEmitted || this.errorEmitted
-  }
-
-  private captureUsage(payload: Record<string, unknown>) {
-    const usage = payload.usage as Record<string, unknown> | null | undefined
-    if (!usage || typeof usage !== 'object') return
-    const rawTotal = usage.total_tokens ?? usage.totalTokens
-    if (rawTotal !== undefined && rawTotal !== null) {
-      const total = Number(rawTotal)
-      if (Number.isFinite(total)) this.usageTotal = total
-    }
-    const promptTokens = Number(usage.prompt_tokens ?? usage.promptTokens)
-    const completionTokens = Number(
-      usage.completion_tokens ?? usage.completionTokens,
-    )
-    if (Number.isFinite(promptTokens) && Number.isFinite(completionTokens)) {
-      this.usage = { promptTokens, completionTokens }
-    }
-  }
-
-  private handleToolCallChunk(rawCall: unknown): ChatEvent[] {
-    if (!rawCall || typeof rawCall !== 'object') return []
-    const call = rawCall as Record<string, unknown>
-    const index = typeof call.index === 'number' ? call.index : 0
-    const id = typeof call.id === 'string' ? call.id : ''
-    const fn = (call.function ?? {}) as Record<string, unknown>
-    const name = typeof fn.name === 'string' ? fn.name : ''
-    const argsPart = typeof fn.arguments === 'string' ? fn.arguments : ''
-
-    let slot = this.toolCalls.get(index)
-    if (!slot || (id && slot.id && slot.id !== id)) {
-      slot = { id, name, args: '', processed: false }
-      this.toolCalls.set(index, slot)
-    }
-    if (id) slot.id = id
-    if (name) slot.name = name
-    if (argsPart) slot.args += argsPart
-
-    if (slot.processed || !slot.name) return []
-    const parsed = this.tryParseArgs(slot.args)
-    if (parsed === undefined) return []
-    slot.processed = true
-    return this.processToolCall(slot.name, parsed)
-  }
-
-  private tryParseArgs(args: string): Record<string, unknown> | undefined {
-    if (!args.trim()) return undefined
-    try {
-      const parsed = JSON.parse(args) as unknown
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        return parsed as Record<string, unknown>
-      }
-    } catch {
-      /* 等待后续分片 */
-    }
-    return undefined
-  }
-
-  private processToolCall(
-    name: string,
-    args: Record<string, unknown>,
-  ): ChatEvent[] {
-    if (name === '_meiliSearchProgress') {
-      const callId = typeof args.call_id === 'string' ? args.call_id : ''
-      let fnParams: Record<string, unknown> = {}
-      // 官方工具 schema 字段名是 function_parameters，但 Meilisearch 1.56.2
-      // 实际回传的工具参数叫 function_arguments（两者都兼容）。
-      const rawParams = args.function_parameters ?? args.function_arguments
-      if (typeof rawParams === 'string') {
-        try {
-          fnParams = JSON.parse(rawParams) as Record<string, unknown>
-        } catch {
-          fnParams = {}
-        }
-      }
-      const query = typeof fnParams.q === 'string' ? fnParams.q : undefined
-      const index =
-        typeof fnParams.index_uid === 'string' ? fnParams.index_uid : undefined
-      if (callId && query) this.progressByCall.set(callId, query)
-      const event: ChatEvent = {
-        type: 'status',
-        stage: 'searching',
-      }
-      if (query) event.query = query
-      if (index) event.index = index
-      return [event]
-    }
-
-    if (name === '_meiliSearchSources') {
-      const callId = typeof args.call_id === 'string' ? args.call_id : ''
-      const normalized = normalizeSourcesPayload(args)
-      const { items, dropped } = this.collector.take(normalized)
-      if (dropped > 0) {
-        console.warn(
-          JSON.stringify({
-            tag: 'chat',
-            requestId: this.options.requestId,
-            warn: 'sources_dropped',
-            dropped,
-          }),
-        )
-      }
-      const event: ChatEvent = { type: 'sources', callId, items }
-      const query = callId ? this.progressByCall.get(callId) : undefined
-      if (query) event.query = query
-      return [event]
-    }
-
-    if (name === '_meiliAppendConversationMessage') {
-      const msg = cleanMessage(args)
-      if (msg) {
-        const record: Record<string, unknown> = {
-          role: msg.role,
-          content: msg.content,
-        }
-        if (msg.tool_calls) record.tool_calls = msg.tool_calls
-        if (msg.tool_call_id !== undefined)
-          record.tool_call_id = msg.tool_call_id
-        this.appended.push(record)
-      }
-      return []
-    }
-
-    // 非 _meili* 工具调用忽略（§4.7）
-    return []
-  }
-
-  private handleUpstreamErrorEvent(
-    payload: Record<string, unknown>,
-  ): ChatEvent[] {
-    const err = (payload.error ?? {}) as Record<string, unknown>
-    const text = `${err.type ?? ''} ${err.code ?? ''} ${err.message ?? ''}`
-    let code = 'upstream_unavailable'
-    let message = 'AI 服务暂时不可用，可以先用普通搜索'
-    let retryable = true
-    if (/rate.?limit|429/i.test(text)) {
-      code = 'rate_limited'
-      message = '现在问的人有点多，稍等一下再试'
-    } else if (/auth|unauthor|not.?found|401|404/i.test(text)) {
-      code = 'chat_disabled'
-      message = 'AI 问答暂未开放'
-      retryable = false
-    } else if (/timeout|timed out/i.test(text)) {
-      code = 'upstream_timeout'
-      message = '回答超时了，已停止生成'
-    } else if (/context|too long/i.test(text)) {
-      code = 'context_too_long'
-      message = '这轮对话太长了，已开启新对话'
-      retryable = false
-    }
-    this.errorEmitted = true
-    this.warnUnresolvedTools()
-    return [
-      {
-        type: 'error',
-        code,
-        message,
-        retryable,
-        requestId: this.options.requestId,
-      },
-    ]
-  }
-
-  private warnUnresolvedTools() {
-    for (const [index, slot] of this.toolCalls) {
-      if (!slot.processed && slot.args) {
-        const payload: Record<string, unknown> = {
-          tag: 'chat',
-          requestId: this.options.requestId,
-          warn: 'tool_call_unresolved',
-          index,
-          callId: this.options.redactToolArguments
-            ? shortKey(slot.id)
-            : slot.id,
-        }
-        if (this.options.redactToolArguments) {
-          payload.argumentsLength = slot.args.length
-        } else {
-          payload.arguments = slot.args.slice(0, 200)
-        }
-        console.warn(JSON.stringify(payload))
-      }
-    }
-  }
-
-  private finish(): ChatEvent[] {
-    if (this.doneEmitted || this.errorEmitted) return []
-    this.doneEmitted = true
-    this.warnUnresolvedTools()
-    const rawNext: ChatMessage[] = [
-      ...this.options.history,
-      ...this.appended.map((item) => item as unknown as ChatMessage),
-    ]
-    if (this.answer.trim() !== '') {
-      rawNext.push({ role: 'assistant', content: this.answer })
-    }
-    const nextHistory = pruneHistory(
-      rawNext,
-      this.options.cfg,
-    ) as unknown as Array<Record<string, unknown>>
-    const event: ChatEvent = {
-      type: 'done',
-      reason: this.finishReason,
-      nextHistory,
-      elapsedMs: Math.max(0, this.now() - this.options.startedAt),
-    }
-    if (this.usage) event.usage = this.usage
-    return [event]
-  }
-}
-
-/** 预流（还没写 SSE）错误描述。 */
 export type PreStreamError = {
   httpStatus: number
   code: string
@@ -926,7 +435,7 @@ export function mapUpstreamHttpError(
       retryAfter: 5,
     }
   }
-  if (status === 401 || status === 404) {
+  if (status === 401 || status === 403 || status === 404) {
     return {
       httpStatus: 503,
       code: 'chat_disabled',
@@ -934,13 +443,17 @@ export function mapUpstreamHttpError(
       retryable: false,
     }
   }
-  if (status === 400) {
-    if (/context|too long|maximum.*token|token.*limit|exceed/i.test(bodyText)) {
+  if (status === 400 || status === 413) {
+    if (
+      /context|too long|maximum.*token|token.*limit|exceed|length/i.test(
+        bodyText,
+      )
+    ) {
       return {
         httpStatus: 400,
         code: 'context_too_long',
-        message: '这轮对话太长了，已开启新对话',
-        retryable: false,
+        message: '对话上下文较长，请重试以自动压缩',
+        retryable: true,
         contextTooLong: true,
       }
     }
@@ -960,29 +473,12 @@ export function mapUpstreamHttpError(
       logError: true,
     }
   }
-  if (status === 502 || status === 503 || status === 504) {
-    return {
-      httpStatus: 502,
-      code: 'upstream_unavailable',
-      message: 'AI 服务暂时不可用，可以先用普通搜索',
-      retryable: true,
-      retryAfter: 2,
-    }
-  }
-  if (status >= 500) {
-    return {
-      httpStatus: 502,
-      code: 'upstream_unavailable',
-      message: 'AI 服务暂时不可用，可以先用普通搜索',
-      retryable: true,
-      retryAfter: 2,
-    }
-  }
   return {
     httpStatus: 502,
     code: 'upstream_unavailable',
     message: 'AI 服务暂时不可用，可以先用普通搜索',
-    retryable: false,
+    retryable: status >= 500,
+    ...(status >= 500 ? { retryAfter: 2 } : {}),
   }
 }
 
@@ -1008,12 +504,12 @@ export function mapUpstreamEventError(
       retryable: false,
     }
   }
-  if (/context|too long/i.test(text)) {
+  if (/context|too long|maximum.*token/i.test(text)) {
     return {
       httpStatus: 400,
       code: 'context_too_long',
-      message: '这轮对话太长了，已开启新对话',
-      retryable: false,
+      message: '对话上下文较长，请重试以自动压缩',
+      retryable: true,
       contextTooLong: true,
     }
   }
@@ -1062,7 +558,6 @@ export function buildSseHeaders(): Record<string, string> {
   }
 }
 
-/** 解析一次请求的限流；返回 null 表示放行，否则返回需等待秒数（§4.5）。 */
 export async function checkRateLimit(
   userId: string,
   cfg: Pick<ChatConfig, 'rateLimitPerMin' | 'rateLimitPerDay'>,
@@ -1091,7 +586,7 @@ export async function acquireChatLock(
   userId: string,
   requestId: string,
 ): Promise<boolean> {
-  return acquireLockKv(`chat:inflight:${userId}`, requestId, 90_000)
+  return acquireLockKv(`chat:inflight:${userId}`, requestId, 120_000)
 }
 
 export async function releaseChatLock(
@@ -1175,6 +670,30 @@ function readWithTimeout(
   })
 }
 
+export function buildUpstreamPayload(
+  messages: Array<Record<string, unknown>>,
+  cfg: Pick<ChatConfig, 'model' | 'temperature' | 'maxTokens'>,
+  includeTools = true,
+) {
+  const body: Record<string, unknown> = {
+    model: cfg.model,
+    stream: true,
+    stream_options: { include_usage: true },
+    temperature: cfg.temperature,
+    messages: [
+      { role: 'system', content: buildChatSystemPrompt() },
+      ...messages,
+    ],
+  }
+  if (includeTools) {
+    body.tools = CHAT_AGENT_TOOLS
+    body.tool_choice = 'auto'
+    body.parallel_tool_calls = true
+  }
+  if (cfg.maxTokens > 0) body.max_tokens = cfg.maxTokens
+  return body
+}
+
 export type FetchUpstreamResult =
   | {
       kind: 'response'
@@ -1185,31 +704,13 @@ export type FetchUpstreamResult =
   | { kind: 'error'; error: PreStreamError }
   | { kind: 'aborted' }
 
-export type UpstreamRequestOptions = {
+export async function fetchLlmStreamFirstLine(options: {
   cfg: ChatConfig
-  history: ChatMessage[]
+  messages: Array<Record<string, unknown>>
+  includeTools?: boolean
   requestSignal?: AbortSignal
-}
-
-export function buildUpstreamPayload(
-  history: ChatMessage[],
-  cfg: Pick<ChatConfig, 'model' | 'temperature' | 'maxTokens'>,
-) {
-  const body: Record<string, unknown> = {
-    model: cfg.model,
-    stream: true,
-    temperature: cfg.temperature,
-    messages: history,
-    tools: MEILI_CHAT_TOOLS,
-  }
-  if (cfg.maxTokens > 0) body.max_tokens = cfg.maxTokens
-  return body
-}
-
-export async function fetchUpstreamFirstLine(
-  options: UpstreamRequestOptions,
-): Promise<FetchUpstreamResult> {
-  const { cfg, history, requestSignal } = options
+}): Promise<FetchUpstreamResult> {
+  const { cfg, messages, includeTools = true, requestSignal } = options
   const controller = new AbortController()
   const abort = () => controller.abort()
   const signal = requestSignal
@@ -1221,33 +722,23 @@ export async function fetchUpstreamFirstLine(
     controller.abort()
   }, cfg.firstByteTimeoutMs)
 
+  const endpoint = resolveCompletionsEndpoint(cfg.apiBase)
+
   try {
-    const res = await fetch(
-      `${cfg.host}/chats/${encodeURIComponent(cfg.workspace)}/chat/completions`,
-      {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${cfg.chatKey}`,
-          'content-type': 'application/json',
-          accept: 'text/event-stream',
-        },
-        body: JSON.stringify(buildUpstreamPayload(history, cfg)),
-        signal,
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${cfg.apiKey}`,
+        'content-type': 'application/json',
+        accept: 'text/event-stream',
       },
-    )
+      body: JSON.stringify(buildUpstreamPayload(messages, cfg, includeTools)),
+      signal,
+    })
     if (!res.ok) {
       clearTimeout(timer)
       const text = await res.text().catch(() => '')
       const mapped = mapUpstreamHttpError(res.status, text)
-      if (mapped.logError) {
-        console.error(
-          JSON.stringify({
-            tag: 'chat',
-            error: 'upstream_501',
-            status: res.status,
-          }),
-        )
-      }
       const retryAfterHeader = res.headers.get('retry-after')
       if (retryAfterHeader && /^\d+$/.test(retryAfterHeader)) {
         mapped.retryAfter = Number(retryAfterHeader)
@@ -1293,7 +784,7 @@ export async function fetchUpstreamFirstLine(
       if (data !== '[DONE]') {
         try {
           const parsed = JSON.parse(data) as Record<string, unknown>
-          if (parsed?.type === 'error') {
+          if (parsed?.type === 'error' || parsed?.error) {
             clearTimeout(timer)
             const mapped = mapUpstreamEventError(parsed)
             await lineReader.cancel()
@@ -1301,7 +792,7 @@ export async function fetchUpstreamFirstLine(
             return { kind: 'error', error: mapped }
           }
         } catch {
-          /* 非法 JSON 交给 mapper 忽略 */
+          /* ignore malformed chunk */
         }
       }
       clearTimeout(timer)
@@ -1331,6 +822,143 @@ export async function fetchUpstreamFirstLine(
         retryable: true,
       },
     }
+  }
+}
+
+type ConsumedLlmRound = {
+  content: string
+  toolCalls: IncomingToolCall[]
+  finishReason: 'stop' | 'length' | 'tool_calls'
+  promptTokens?: number
+  completionTokens?: number
+  totalTokens?: number
+  upstreamError?: PreStreamError
+}
+
+/** 消费一轮 OpenAI 兼容 SSE 流：实时向外推 delta，同时聚合同一轮的全部并行 tool_calls。 */
+async function consumeLlmStreamRound(options: {
+  upstream: Extract<FetchUpstreamResult, { kind: 'response' }>
+  cfg: ChatConfig
+  startedAt: number
+  requestSignal?: AbortSignal
+  onDelta: (text: string) => void
+}): Promise<ConsumedLlmRound> {
+  const { upstream, cfg, startedAt, requestSignal, onDelta } = options
+  let content = ''
+  let finishReason: 'stop' | 'length' | 'tool_calls' = 'stop'
+  let promptTokens: number | undefined
+  let completionTokens: number | undefined
+  let totalTokens: number | undefined
+  let upstreamError: PreStreamError | undefined
+  const slots = new Map<number, { id: string; name: string; args: string }>()
+  let done = false
+
+  const processData = (raw: string) => {
+    const trimmed = raw.trim()
+    if (!trimmed || trimmed === '[DONE]') {
+      if (trimmed === '[DONE]') done = true
+      return
+    }
+    let payload: Record<string, unknown>
+    try {
+      payload = JSON.parse(trimmed) as Record<string, unknown>
+    } catch {
+      return
+    }
+    if (!payload || typeof payload !== 'object') return
+    if (payload.type === 'error' || payload.error) {
+      upstreamError = mapUpstreamEventError(payload)
+      done = true
+      return
+    }
+
+    const usage = payload.usage as Record<string, unknown> | null | undefined
+    if (usage && typeof usage === 'object') {
+      const p = Number(usage.prompt_tokens ?? usage.promptTokens)
+      const c = Number(usage.completion_tokens ?? usage.completionTokens)
+      const t = Number(usage.total_tokens ?? usage.totalTokens)
+      if (Number.isFinite(p)) promptTokens = p
+      if (Number.isFinite(c)) completionTokens = c
+      if (Number.isFinite(t)) totalTokens = t
+    }
+
+    const choices = Array.isArray(payload.choices) ? payload.choices : []
+    const choice = choices[0] as Record<string, unknown> | undefined
+    if (!choice) return
+
+    const delta = (choice.delta ?? {}) as Record<string, unknown>
+    if (typeof delta.content === 'string' && delta.content.length > 0) {
+      content += delta.content
+      onDelta(delta.content)
+    }
+
+    if (Array.isArray(delta.tool_calls)) {
+      for (const rawCall of delta.tool_calls) {
+        if (!rawCall || typeof rawCall !== 'object') continue
+        const c = rawCall as Record<string, unknown>
+        const index = typeof c.index === 'number' ? c.index : slots.size
+        const id = typeof c.id === 'string' ? c.id : ''
+        const fn = (c.function ?? {}) as Record<string, unknown>
+        const name = typeof fn.name === 'string' ? fn.name : ''
+        const argsPart = typeof fn.arguments === 'string' ? fn.arguments : ''
+
+        let slot = slots.get(index)
+        if (!slot || (id && slot.id && slot.id !== id)) {
+          const nextKey =
+            slot && id && slot.id !== id ? slots.size + 100 : index
+          slot = { id, name, args: '' }
+          slots.set(nextKey, slot)
+        }
+        if (id) slot.id = id
+        if (name) slot.name = name
+        if (argsPart) slot.args += argsPart
+      }
+    }
+
+    const fr = choice.finish_reason
+    if (typeof fr === 'string' && fr) {
+      if (fr === 'length') finishReason = 'length'
+      else if (fr === 'tool_calls') finishReason = 'tool_calls'
+      else finishReason = 'stop'
+    }
+  }
+
+  processData(upstream.firstDataLine)
+
+  while (!done) {
+    if (requestSignal?.aborted) break
+    const remainingTotal = Math.max(
+      1,
+      cfg.totalTimeoutMs - (Date.now() - startedAt),
+    )
+    const timeoutMs = Math.min(cfg.idleTimeoutMs, remainingTotal)
+    const line = await upstream.reader.readLine(timeoutMs)
+    if (line === null) break
+    if (!line.startsWith('data:')) continue
+    processData(line.slice(5))
+  }
+
+  await upstream.reader.cancel().catch(() => {})
+
+  const toolCalls: IncomingToolCall[] = [...slots.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([idx, s]) => ({
+      id: s.id || `call_${idx}_${Date.now()}`,
+      name: s.name,
+      arguments: s.args,
+    }))
+    .filter((s) => s.name.length > 0)
+
+  if (toolCalls.length > 0) finishReason = 'tool_calls'
+
+  return {
+    content,
+    toolCalls,
+    finishReason,
+    promptTokens,
+    completionTokens,
+    totalTokens,
+    upstreamError,
   }
 }
 
@@ -1370,6 +998,8 @@ export type PersistTurnPayload = {
     finishReason: 'stop' | 'length' | 'aborted'
     usage: { promptTokens: number; completionTokens: number } | null
     sources: ChatSourceItem[] | null
+    steps?: ChatToolStep[] | null
+    tagRanking?: ChatTagRankingWidget | null
   } | null
 }
 
@@ -1383,8 +1013,13 @@ export type StreamRequestContext = {
   checkConversationOwnership?: () => Promise<boolean>
   guestQuota?: GuestQuotaPort
   persistTurn?: (payload: PersistTurnPayload) => Promise<void>
-  /** 每轮结束后写一行 galrc_chat_usage（登录与游客都写）；失败由 service 记录日志，不阻断流。 */
   recordUsage?: (payload: ChatUsageRecord) => Promise<void>
+  /** 可选：单测注入自定义工具执行器与摘要器 */
+  executeTools?: (
+    calls: IncomingToolCall[],
+    onStepStart: (step: ChatToolStep) => void,
+  ) => Promise<ToolExecutionOutcome[]>
+  summarizer?: SummarizerFn
 }
 
 async function recordUsageSafely(
@@ -1407,7 +1042,6 @@ async function recordUsageSafely(
   }
 }
 
-/** 用量行的身份列：登录用户填 userId 与 conversationId，游客只填 guestKeyHash。 */
 function usageIdentityOf(
   principal: ChatPrincipal,
   conversationId: string,
@@ -1437,10 +1071,6 @@ function lastUserContent(history: ChatMessage[]): string {
   return ''
 }
 
-/**
- * 核心入口：校验、限流、并发锁、游客配额扣减、上游首行探测（含重试与上下文减半），
- * 然后返回 SSE Response。所有错误在写 SSE 头前都返回统一 JSON。
- */
 export async function handleChatStream(
   ctx: StreamRequestContext,
 ): Promise<Response> {
@@ -1449,17 +1079,16 @@ export async function handleChatStream(
   const isGuest = principal.kind === 'guest'
   const userId = principal.kind === 'user' ? principal.userId : undefined
 
-  if (!cfg.enabled || !cfg.host || !cfg.chatKey) {
+  if (!cfg.enabled || !cfg.apiBase || !cfg.apiKey) {
     return chatErrorResponse(503, 'chat_disabled', 'AI 问答暂未开放', requestId)
   }
 
-  const parsed = parseChatRequest(ctx.body, cfg)
+  const parsed = parseChatRequest(ctx.body)
   if (!parsed.ok) {
-    const status = parsed.code === 'history_too_large' ? 413 : 400
-    return chatErrorResponse(status, parsed.code, parsed.message, requestId)
+    return chatErrorResponse(400, parsed.code, parsed.message, requestId)
   }
 
-  // 4. 登录用户会话归属校验
+  // 登录用户会话归属校验
   if (principal.kind === 'user' && ctx.checkConversationOwnership) {
     let owned = false
     try {
@@ -1490,7 +1119,7 @@ export async function handleChatStream(
     }
   }
 
-  // 5. 限流（登录用户现有维度；游客 IP 分钟/日）
+  // 限流
   if (principal.kind === 'user') {
     const retryAfter = await checkRateLimit(principal.userId, cfg)
     if (retryAfter !== null) {
@@ -1537,7 +1166,7 @@ export async function handleChatStream(
     }
   }
 
-  // 6. 在途锁
+  // 在途锁
   let acquired: boolean
   try {
     acquired =
@@ -1546,7 +1175,7 @@ export async function handleChatStream(
         : await acquireLockKvStrict(
             `chat:inflight:guest:${principal.browserId}`,
             requestId,
-            90_000,
+            120_000,
           )
   } catch (error) {
     console.error(
@@ -1584,7 +1213,7 @@ export async function handleChatStream(
     }
   }
 
-  // 7. 游客硬配额扣减（PostgreSQL 单条 upsert，原子）
+  // 游客配额
   let guestUsed: number | null = null
   let guestConsumed = false
   let guestRefunded = false
@@ -1629,8 +1258,6 @@ export async function handleChatStream(
     guestConsumed = true
   }
 
-  // 通过门禁 1–7 后的每一轮都写 1 行用量（含 done / aborted / error）；
-  // 以下 3 处是尚未进入 SSE 流的结束路径（流内结束在 buildStreamResponse 的 finalize 里写）。
   const recordRoundUsage = (
     finishReason: ChatUsageFinishReason,
     usage: {
@@ -1649,32 +1276,71 @@ export async function handleChatStream(
       createdAt: new Date(startedAt),
     })
 
+  const defaultSummarizer: SummarizerFn =
+    ctx.summarizer ??
+    ((olderMessages, signal) =>
+      summarizeWithLlm({
+        apiBase: cfg.apiBase,
+        apiKey: cfg.apiKey,
+        model: cfg.model,
+        olderMessages,
+        signal,
+      }))
+
+  // 300K token 自动上下文压缩（未达 300K 时完整保留全部历史）
+  const originalUserQuestion = lastUserContent(parsed.history)
+  let compressedFlag = false
   let history = parsed.history
+  if (estimateMessagesTokens(history) >= cfg.contextCompressThresholdTokens) {
+    const compressed = await compressContextIfNeeded({
+      history,
+      thresholdTokens: cfg.contextCompressThresholdTokens,
+      summarizer: defaultSummarizer,
+      signal: ctx.requestSignal,
+    })
+    history = compressed.history
+    compressedFlag = compressed.compressed
+  }
+
   let contextRetryLeft = 1
   let attempt = 0
 
   try {
     while (true) {
-      const result = await fetchUpstreamFirstLine({
+      const firstRound = await fetchLlmStreamFirstLine({
         cfg,
-        history,
+        messages: history as unknown as Array<Record<string, unknown>>,
+        includeTools: true,
         requestSignal: ctx.requestSignal,
       })
 
-      if (result.kind === 'aborted') {
+      if (firstRound.kind === 'aborted') {
         await refundGuestOnce()
         await recordRoundUsage('aborted')
         await release()
         return new Response(null, { status: 499 })
       }
 
-      if (result.kind === 'error') {
-        const err = result.error
+      if (firstRound.kind === 'error') {
+        const err = firstRound.error
         if (err.contextTooLong && contextRetryLeft > 0) {
+          contextRetryLeft--
+          const forced = await compressContextIfNeeded({
+            history,
+            thresholdTokens: cfg.contextCompressThresholdTokens,
+            force: true,
+            summarizer: defaultSummarizer,
+            signal: ctx.requestSignal,
+          })
+          if (forced.compressed && forced.afterTokens < forced.beforeTokens) {
+            history = forced.history
+            compressedFlag = true
+            continue
+          }
           const halved = halveHistory(history)
           if (halved.length < history.length) {
             history = halved
-            contextRetryLeft--
+            compressedFlag = true
             continue
           }
         }
@@ -1710,10 +1376,12 @@ export async function handleChatStream(
         )
       }
 
-      return buildStreamResponse({
+      return buildAgentStreamResponse({
         ctx,
-        history,
-        upstream: result,
+        initialHistory: history,
+        originalUserQuestion,
+        compressedFlag,
+        firstUpstream: firstRound,
         startedAt,
         release,
         guestUsed,
@@ -1741,10 +1409,12 @@ export async function handleChatStream(
   }
 }
 
-function buildStreamResponse(input: {
+function buildAgentStreamResponse(input: {
   ctx: StreamRequestContext
-  history: ChatMessage[]
-  upstream: Extract<FetchUpstreamResult, { kind: 'response' }>
+  initialHistory: ChatMessage[]
+  originalUserQuestion: string
+  compressedFlag: boolean
+  firstUpstream: Extract<FetchUpstreamResult, { kind: 'response' }>
   startedAt: number
   release: () => Promise<void>
   guestUsed: number | null
@@ -1752,8 +1422,10 @@ function buildStreamResponse(input: {
 }): Response {
   const {
     ctx,
-    history,
-    upstream,
+    initialHistory,
+    originalUserQuestion,
+    compressedFlag,
+    firstUpstream,
     startedAt,
     release,
     guestUsed,
@@ -1762,21 +1434,21 @@ function buildStreamResponse(input: {
   const { cfg, requestId, conversationId, principal } = ctx
   const userId = principal.kind === 'user' ? principal.userId : undefined
   const isGuest = principal.kind === 'guest'
-  const mapper = new ChatStreamMapper({
-    history,
-    cfg,
-    requestId,
-    startedAt,
-    redactToolArguments: isGuest,
-  })
+
+  const collector = new SourceCollector(cfg.sourceLimit, 30)
+  const executedSteps: ChatToolStep[] = []
+  let latestTagRanking: ChatTagRankingWidget | null = null
+  const appendedMessages: PersistedAppendedMessage[] = []
+  let finalAnswer = ''
+  let doneReason: 'stop' | 'length' = 'stop'
+  let sumPromptTokens = 0
+  let sumCompletionTokens = 0
+  let sumTotalTokens = 0
+  let hasUsage = false
 
   let firstEventMs: number | null = null
   let firstTokenMs: number | null = null
   let sourceCount = 0
-  let finishReason = 'stop'
-  let doneReason: 'stop' | 'length' = 'stop'
-  let promptTokens: number | undefined
-  let completionTokens: number | undefined
   let errorCode: string | null = null
   let closed = false
   let finishLogged = false
@@ -1784,6 +1456,7 @@ function buildStreamResponse(input: {
   let doneEmitted = false
   let clientAborted = false
   let finalized = false
+  let currentUpstreamAbort: (() => void) | null = firstUpstream.abort
 
   const finishLog = () => {
     if (finishLogged) return
@@ -1803,9 +1476,15 @@ function buildStreamResponse(input: {
       firstEventMs,
       firstTokenMs,
       sourceCount,
-      finishReason,
-      promptTokens,
-      completionTokens,
+      steps: executedSteps.length,
+      compressed: compressedFlag,
+      finishReason: doneEmitted
+        ? doneReason
+        : clientAborted
+          ? 'aborted'
+          : 'error',
+      promptTokens: hasUsage ? sumPromptTokens : undefined,
+      completionTokens: hasUsage ? sumCompletionTokens : undefined,
       errorCode,
       elapsedMs: Date.now() - startedAt,
     })
@@ -1814,48 +1493,41 @@ function buildStreamResponse(input: {
   const finalize = async () => {
     if (finalized) return
     finalized = true
-    // 游客：扣减后未写出任何 SSE 事件就结束 → 退回 1 次（规格 §4.4）
     if (isGuest && !emittedAnyEvent) {
       await refundGuestOnce()
     }
-    // 登录用户：done / aborted 时落库；error 不落库（规格 §2.6）
     if (userId && ctx.persistTurn && !errorCode) {
       if (doneEmitted || clientAborted) {
-        const appended = mapper
-          .getAppended()
-          .map((item): PersistedAppendedMessage => {
-            const out: PersistedAppendedMessage = {
-              role: typeof item.role === 'string' ? item.role : '',
-              content: typeof item.content === 'string' ? item.content : '',
-            }
-            if (item.tool_calls !== undefined) out.tool_calls = item.tool_calls
-            if (item.tool_call_id !== undefined) {
-              out.tool_call_id = item.tool_call_id as string | null
-            }
-            return out
-          })
-        const answer = mapper.getAnswer()
-        const usage = mapper.getUsage()
-        const sources = mapper.getSources()
+        const sources = collector.collected
         const finish: 'stop' | 'length' | 'aborted' = doneEmitted
           ? doneReason
           : 'aborted'
+        const hasAssistantPayload =
+          finalAnswer.trim() !== '' ||
+          sources.length > 0 ||
+          latestTagRanking !== null
         try {
           await ctx.persistTurn({
             conversationId,
             requestId,
-            userMessage: lastUserContent(history),
-            appended,
-            assistant:
-              answer.trim() !== '' || sources.length > 0
-                ? {
-                    content: answer,
-                    model: cfg.model,
-                    finishReason: finish,
-                    usage: usage ?? null,
-                    sources: sources.length > 0 ? sources : null,
-                  }
-                : null,
+            userMessage: originalUserQuestion,
+            appended: appendedMessages,
+            assistant: hasAssistantPayload
+              ? {
+                  content: finalAnswer,
+                  model: cfg.model,
+                  finishReason: finish,
+                  usage: hasUsage
+                    ? {
+                        promptTokens: sumPromptTokens,
+                        completionTokens: sumCompletionTokens,
+                      }
+                    : null,
+                  sources: sources.length > 0 ? sources : null,
+                  steps: executedSteps.length > 0 ? executedSteps : null,
+                  tagRanking: latestTagRanking,
+                }
+              : null,
           })
         } catch (error) {
           console.error(
@@ -1871,16 +1543,7 @@ function buildStreamResponse(input: {
         }
       }
     }
-    // 用量明细：通过门禁的每一轮在结束时写 1 行（登录与游客；done / aborted / error 都写；
-    // 风控拒掉的请求不进到这里）。写库失败由 recordUsageSafely 记日志，不改变响应。
-    const recordedUsage = mapper.getUsage()
-    const usagePrompt = recordedUsage?.promptTokens ?? null
-    const usageCompletion = recordedUsage?.completionTokens ?? null
-    const usageTotal =
-      mapper.getTotalTokens() ??
-      (usagePrompt !== null && usageCompletion !== null
-        ? usagePrompt + usageCompletion
-        : null)
+
     const usageFinish: ChatUsageFinishReason = doneEmitted
       ? doneReason
       : clientAborted
@@ -1889,9 +1552,11 @@ function buildStreamResponse(input: {
     await recordUsageSafely(ctx, requestId, {
       ...usageIdentityOf(principal, conversationId),
       model: cfg.model,
-      promptTokens: usagePrompt,
-      completionTokens: usageCompletion,
-      totalTokens: usageTotal,
+      promptTokens: hasUsage ? sumPromptTokens : null,
+      completionTokens: hasUsage ? sumCompletionTokens : null,
+      totalTokens: hasUsage
+        ? sumTotalTokens || sumPromptTokens + sumCompletionTokens
+        : null,
       finishReason: usageFinish,
       createdAt: new Date(startedAt),
     })
@@ -1900,59 +1565,242 @@ function buildStreamResponse(input: {
   }
 
   const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      let totalTimedOut = false
-      const totalTimer = setTimeout(() => {
-        totalTimedOut = true
-        upstream.abort()
-      }, cfg.totalTimeoutMs)
+    start(controller) {
+      void (async () => {
+        let totalTimedOut = false
+        const totalTimer = setTimeout(() => {
+          totalTimedOut = true
+          currentUpstreamAbort?.()
+        }, cfg.totalTimeoutMs)
 
-      const onAbort = () => {
-        clientAborted = true
-        upstream.abort()
-        void upstream.reader.cancel()
-      }
-      ctx.requestSignal?.addEventListener('abort', onAbort, { once: true })
+        const onAbort = () => {
+          clientAborted = true
+          currentUpstreamAbort?.()
+        }
+        ctx.requestSignal?.addEventListener('abort', onAbort, { once: true })
 
-      const emit = (events: ChatEvent[]) => {
-        for (const event of events) {
-          if (firstEventMs === null) firstEventMs = Date.now() - startedAt
-          if (event.type === 'delta' && firstTokenMs === null) {
-            firstTokenMs = Date.now() - startedAt
-          }
-          if (event.type === 'sources') sourceCount += event.items.length
-          if (event.type === 'done') {
-            finishReason = event.reason
-            doneReason = event.reason
-            doneEmitted = true
-            if (event.usage) {
-              promptTokens = event.usage.promptTokens
-              completionTokens = event.usage.completionTokens
+        const emit = (events: ChatEvent[]) => {
+          for (const event of events) {
+            if (firstEventMs === null) firstEventMs = Date.now() - startedAt
+            if (event.type === 'delta' && firstTokenMs === null) {
+              firstTokenMs = Date.now() - startedAt
             }
-            if (isGuest && guestUsed !== null) {
-              event.guestQuota = {
-                limit: cfg.guestQuotaLimit,
-                used: guestUsed,
-                remaining: Math.max(cfg.guestQuotaLimit - guestUsed, 0),
+            if (event.type === 'sources') sourceCount += event.items.length
+            if (event.type === 'done') {
+              doneReason = event.reason
+              doneEmitted = true
+              if (isGuest && guestUsed !== null) {
+                event.guestQuota = {
+                  limit: cfg.guestQuotaLimit,
+                  used: guestUsed,
+                  remaining: Math.max(cfg.guestQuotaLimit - guestUsed, 0),
+                }
               }
             }
-          }
-          if (event.type === 'error') errorCode = event.code
-          if (closed) return
-          try {
-            controller.enqueue(encodeEvent(event))
-            emittedAnyEvent = true
-          } catch {
-            closed = true
+            if (event.type === 'error') errorCode = event.code
+            if (closed) return
+            try {
+              controller.enqueue(encodeEvent(event))
+              emittedAnyEvent = true
+            } catch {
+              closed = true
+            }
           }
         }
-      }
 
-      try {
-        emit(mapper.handleData(upstream.firstDataLine))
+        const runTools =
+          ctx.executeTools ??
+          (async (
+            calls: IncomingToolCall[],
+            onStepStart: (step: ChatToolStep) => void,
+          ) => {
+            const { executeToolCallsParallel } = await import('./tools')
+            return executeToolCallsParallel(calls, {
+              indexName: cfg.indexName,
+              onStepStart,
+            })
+          })
 
-        while (!closed && !mapper.isFinished()) {
-          if (totalTimedOut) {
+        try {
+          const workingMessages: Array<Record<string, unknown>> = [
+            ...(initialHistory as unknown as Array<Record<string, unknown>>),
+          ]
+          let activeUpstream: Extract<
+            FetchUpstreamResult,
+            { kind: 'response' }
+          > = firstUpstream
+
+          for (let round = 0; round <= cfg.maxToolRounds; round++) {
+            if (closed || clientAborted || totalTimedOut) break
+
+            let roundAnswer = ''
+            const consumed = await consumeLlmStreamRound({
+              upstream: activeUpstream,
+              cfg,
+              startedAt,
+              requestSignal: ctx.requestSignal,
+              onDelta: (chunk) => {
+                roundAnswer += chunk
+                emit([{ type: 'delta', text: chunk }])
+              },
+            })
+
+            if (
+              consumed.promptTokens !== undefined ||
+              consumed.completionTokens !== undefined
+            ) {
+              hasUsage = true
+              sumPromptTokens += consumed.promptTokens ?? 0
+              sumCompletionTokens += consumed.completionTokens ?? 0
+              sumTotalTokens +=
+                consumed.totalTokens ??
+                (consumed.promptTokens ?? 0) + (consumed.completionTokens ?? 0)
+            }
+
+            if (consumed.upstreamError) {
+              emit([
+                {
+                  type: 'error',
+                  code: consumed.upstreamError.code,
+                  message: consumed.upstreamError.message,
+                  retryable: consumed.upstreamError.retryable,
+                  requestId,
+                },
+              ])
+              break
+            }
+
+            // 模型没有发起工具调用：本轮直接就是最终回答
+            if (
+              consumed.toolCalls.length === 0 ||
+              round === cfg.maxToolRounds
+            ) {
+              finalAnswer += roundAnswer
+              doneReason =
+                consumed.finishReason === 'length' ? 'length' : 'stop'
+              const nextHistory: Array<Record<string, unknown>> = [
+                ...workingMessages,
+              ]
+              if (finalAnswer.trim() !== '') {
+                nextHistory.push({ role: 'assistant', content: finalAnswer })
+              }
+              const doneEvent: ChatEvent = {
+                type: 'done',
+                reason: doneReason,
+                nextHistory,
+                steps: executedSteps,
+                elapsedMs: Math.max(0, Date.now() - startedAt),
+                ...(compressedFlag ? { compressed: true } : {}),
+                ...(hasUsage
+                  ? {
+                      usage: {
+                        promptTokens: sumPromptTokens,
+                        completionTokens: sumCompletionTokens,
+                      },
+                    }
+                  : {}),
+              }
+              emit([doneEvent])
+              break
+            }
+
+            // 模型在同一轮发出 1~N 个工具调用：全部一次性 Promise.all 并行执行！
+            finalAnswer += roundAnswer
+            const assistantToolMsg: Record<string, unknown> = {
+              role: 'assistant',
+              content: roundAnswer || '',
+              tool_calls: consumed.toolCalls.map((tc) => ({
+                id: tc.id,
+                type: 'function',
+                function: { name: tc.name, arguments: tc.arguments },
+              })),
+            }
+            workingMessages.push(assistantToolMsg)
+            appendedMessages.push({
+              role: 'assistant',
+              content: roundAnswer || '',
+              tool_calls: assistantToolMsg.tool_calls,
+            })
+
+            const outcomes = await runTools(
+              consumed.toolCalls,
+              (previewStep) => {
+                emit([
+                  {
+                    type: 'status',
+                    stage: 'searching',
+                    stepId: previewStep.id,
+                    label: previewStep.label,
+                    query: previewStep.query ?? previewStep.label,
+                  },
+                ])
+              },
+            )
+
+            for (const outcome of outcomes) {
+              executedSteps.push(outcome.step)
+              if (outcome.sources.length > 0) {
+                const { items } = collector.take(outcome.sources)
+                if (items.length > 0) {
+                  emit([
+                    {
+                      type: 'sources',
+                      callId: outcome.toolCallId,
+                      query: outcome.step.query,
+                      items,
+                    },
+                  ])
+                }
+              }
+              if (outcome.tagRanking) {
+                latestTagRanking = outcome.tagRanking
+                emit([{ type: 'widget', widget: outcome.tagRanking }])
+              }
+              const toolMsg: Record<string, unknown> = {
+                role: 'tool',
+                tool_call_id: outcome.toolCallId,
+                content: outcome.resultText,
+              }
+              workingMessages.push(toolMsg)
+              appendedMessages.push({
+                role: 'tool',
+                content: outcome.resultText,
+                tool_call_id: outcome.toolCallId,
+              })
+            }
+
+            if (closed || clientAborted || totalTimedOut) break
+
+            // 带着全部并行工具结果请求大模型合成最终流式回答（最后一轮关闭 tools 确保直接输出正文）
+            const allowMoreTools = round + 1 < cfg.maxToolRounds
+            const nextRes = await fetchLlmStreamFirstLine({
+              cfg,
+              messages: workingMessages,
+              includeTools: allowMoreTools,
+              requestSignal: ctx.requestSignal,
+            })
+
+            if (nextRes.kind === 'aborted') {
+              clientAborted = true
+              break
+            }
+            if (nextRes.kind === 'error') {
+              emit([
+                {
+                  type: 'error',
+                  code: nextRes.error.code,
+                  message: nextRes.error.message,
+                  retryable: nextRes.error.retryable,
+                  requestId,
+                },
+              ])
+              break
+            }
+            activeUpstream = nextRes
+            currentUpstreamAbort = nextRes.abort
+          }
+
+          if (totalTimedOut && !doneEmitted && !errorCode) {
             emit([
               {
                 type: 'error',
@@ -1962,86 +1810,42 @@ function buildStreamResponse(input: {
                 requestId,
               },
             ])
-            break
           }
-          let line: string | null
-          try {
-            const remainingTotal = Math.max(
-              1,
-              cfg.totalTimeoutMs - (Date.now() - startedAt),
-            )
-            const timeoutMs = Math.min(cfg.idleTimeoutMs, remainingTotal)
-            line = await upstream.reader.readLine(timeoutMs)
-          } catch (error) {
-            if (ctx.requestSignal?.aborted || clientAborted) {
-              clientAborted = true
-              break
-            }
+        } catch (error) {
+          if (!closed && !ctx.requestSignal?.aborted && !clientAborted) {
             const isTimeout =
               totalTimedOut ||
               (error instanceof DOMException && error.name === 'TimeoutError')
             emit([
               {
                 type: 'error',
-                code: isTimeout ? 'upstream_timeout' : 'upstream_unavailable',
+                code: isTimeout ? 'upstream_timeout' : 'internal_error',
                 message: isTimeout
                   ? '回答超时了，已停止生成'
-                  : '回答中断了，请重试',
+                  : '出了点问题，请稍后再试',
                 retryable: true,
                 requestId,
               },
             ])
-            break
           }
-          if (line === null) {
-            emit(mapper.finishOnEof())
-            break
+        } finally {
+          clearTimeout(totalTimer)
+          ctx.requestSignal?.removeEventListener('abort', onAbort)
+          if (ctx.requestSignal?.aborted) clientAborted = true
+          await finalize()
+          closed = true
+          try {
+            controller.close()
+          } catch {
+            /* already closed */
           }
-          if (!line.startsWith('data:')) continue
-          const events = mapper.handleData(line.slice(5).trim())
-          emit(events)
-          if (mapper.isFinished()) break
         }
-      } catch (error) {
-        if (!closed && !ctx.requestSignal?.aborted) {
-          emit([
-            {
-              type: 'error',
-              code: 'internal_error',
-              message: '出了点问题，请稍后再试',
-              retryable: true,
-              requestId,
-            },
-          ])
-          errorCode = 'internal_error'
-        }
-        console.error(
-          JSON.stringify({
-            tag: 'chat',
-            requestId,
-            error: 'stream_relay_error',
-            message: error instanceof Error ? error.message : String(error),
-          }),
-        )
-      } finally {
-        clearTimeout(totalTimer)
-        ctx.requestSignal?.removeEventListener('abort', onAbort)
-        if (ctx.requestSignal?.aborted) clientAborted = true
-        await finalize()
-        closed = true
-        try {
-          controller.close()
-        } catch {
-          /* already closed */
-        }
-        await upstream.reader.cancel().catch(() => {})
-      }
+      })()
     },
     cancel() {
       closed = true
       clientAborted = true
-      upstream.abort()
-      void upstream.reader.cancel()
+      currentUpstreamAbort?.()
       void finalize()
     },
   })

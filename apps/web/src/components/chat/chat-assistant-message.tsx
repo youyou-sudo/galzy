@@ -4,6 +4,7 @@ import { ChatMarkdown } from "./chat-markdown";
 import { ChatMessageActions } from "./chat-message-actions";
 import { ChatSources } from "./chat-sources";
 import { ChatStatusLine } from "./chat-status-line";
+import { ChatTagRankingCard } from "./chat-tag-ranking";
 import type { AssistantDisplayItem } from "./chat-types";
 
 type Props = {
@@ -11,6 +12,30 @@ type Props = {
 	question?: string;
 	onRetry: () => void;
 };
+
+/**
+ * 将回复拆成「首段导语 + 后续正文」以便把富组件（热门标签榜 / 横向作品轮播）
+ * 自然地嵌入在首段导语之后、详细表格与总结之前（对齐截图排版）。
+ */
+function splitIntroAndRest(
+	text: string,
+	hasRichWidget: boolean,
+): { intro: string; rest: string } {
+	if (!hasRichWidget || !text) return { intro: text, rest: "" };
+	const match = text.match(/^([^\n]+)\n\n+([\s\S]+)$/);
+	if (!match) return { intro: text, rest: "" };
+	const firstLine = match[1].trim();
+	// 首行本身就是表格、代码块或过长正文时不拆分，富组件放在底部
+	if (
+		!firstLine ||
+		firstLine.length > 180 ||
+		firstLine.startsWith("|") ||
+		firstLine.startsWith("```")
+	) {
+		return { intro: text, rest: "" };
+	}
+	return { intro: match[1], rest: match[2] };
+}
 
 export function ChatAssistantMessage({ item, question, onRetry }: Props) {
 	const isStreaming =
@@ -21,37 +46,55 @@ export function ChatAssistantMessage({ item, question, onRetry }: Props) {
 		? `/games?q=${encodeURIComponent(question.slice(0, 80))}`
 		: "/games";
 	const showActions =
-		item.status === "done" || item.status === "stopped" || item.status === "error";
+		item.status === "done" ||
+		item.status === "stopped" ||
+		item.status === "error";
 	const showSources = item.sources.length > 0;
+	const showTagRanking = !!item.tagRanking && item.tagRanking.items.length > 0;
+	const hasRichWidget = showSources || showTagRanking;
+
+	const { intro, rest } = splitIntroAndRest(item.text, hasRichWidget);
+
+	const widgetsBlock = hasRichWidget ? (
+		<>
+			{showTagRanking && item.tagRanking ? (
+				<ChatTagRankingCard widget={item.tagRanking} />
+			) : null}
+			{showSources ? <ChatSources items={item.sources} /> : null}
+		</>
+	) : null;
 
 	return (
 		<Message
 			from="assistant"
 			data-chat-assistant
-			className="max-w-full gap-1.5 animate-in fade-in duration-150"
+			className="gap-1.5 w-full max-w-full duration-150 animate-in fade-in"
 			aria-live="polite"
 			aria-busy={isStreaming}
 		>
-			<MessageContent className="gap-1.5 w-full max-w-full overflow-visible">
+			<MessageContent className="overflow-visible gap-1.5 w-full max-w-full">
 				<ChatStatusLine
 					lines={item.statusLines}
 					active={item.status === "searching" || item.status === "submitting"}
 				/>
 
 				{item.status === "submitting" && item.text === "" ? (
-					<p className="text-sm text-muted-foreground">正在检索…</p>
+					<p className="text-sm text-muted-foreground">正在思考与规划检索…</p>
 				) : null}
 
-				{item.text ? <ChatMarkdown>{item.text}</ChatMarkdown> : null}
+				{intro ? <ChatMarkdown>{intro}</ChatMarkdown> : null}
+
+				{widgetsBlock}
+
+				{rest ? <ChatMarkdown>{rest}</ChatMarkdown> : null}
+
 				{isStreaming && item.text ? (
-					<span className="inline-block ml-0.5 w-2 h-4 align-middle bg-foreground/70 animate-pulse" />
+					<span className="inline-block ml-0.5 w-2 h-4 align-middle animate-pulse bg-foreground/70" />
 				) : null}
 
 				{item.status === "stopped" ? (
 					<p className="mt-1 text-xs text-muted-foreground">已停止生成</p>
 				) : null}
-
-				{showSources ? <ChatSources items={item.sources} /> : null}
 
 				{item.status === "no_results" ? (
 					<p className="text-sm text-muted-foreground">

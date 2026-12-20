@@ -259,9 +259,8 @@ export function EmbeddersTab() {
 			>
 				<Panel className="flex flex-col gap-4">
 					<p className="text-xs text-muted-foreground">
-						<code className="text-xs">default</code>{" "}
-						嵌入器的地址、密钥与模型由「模型配置」tab
-						管理；这里的手工修改会在下一次保存「模型配置」时被覆盖。
+						独立管理 Meilisearch <code className="text-xs">default</code>{" "}
+						嵌入器（向量检索与混合搜索），与「AI 问答配置」的对话模型互不影响。
 					</p>
 					<Field orientation="vertical">
 						<FieldLabel>

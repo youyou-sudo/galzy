@@ -4,7 +4,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatSources } from "./chat-sources";
 
 vi.mock("@web/lib/nav", () => ({
-	Link: ({ to, children, ...props }: { to: string; children?: React.ReactNode }) => (
+	Link: ({
+		to,
+		children,
+		...props
+	}: {
+		to: string;
+		children?: React.ReactNode;
+	}) => (
 		<a href={to} {...props}>
 			{children}
 		</a>
@@ -13,8 +20,8 @@ vi.mock("@web/lib/nav", () => ({
 
 afterEach(cleanup);
 
-describe("ChatSources（AI Elements Sources + 站内 Link）", () => {
-	it("来源卡片使用归一化 7 字段，站内链接走 /{id}", () => {
+describe("ChatSources（横向作品卡片轮播 + 站内 Link）", () => {
+	it("作品卡片渲染封面占位、标题与元数据，站内链接走 /{id}", () => {
 		render(
 			<ChatSources
 				items={[
@@ -30,11 +37,10 @@ describe("ChatSources（AI Elements Sources + 站内 Link）", () => {
 				]}
 			/>,
 		);
-		expect(screen.getByText("来源（1）")).toBeTruthy();
 		const link = screen.getByRole("link", { name: /中文名/ });
 		expect(link.getAttribute("href")).toBe("/v1234");
 		expect(link.getAttribute("target")).toBeNull();
 		expect(screen.getByText(/评分 8\.2/)).toBeTruthy();
-		expect(screen.getByText(/2019/)).toBeTruthy();
+		expect(screen.getByText(/2019-05-31/)).toBeTruthy();
 	});
 });

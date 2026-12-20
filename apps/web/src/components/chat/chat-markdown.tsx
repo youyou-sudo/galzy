@@ -9,16 +9,15 @@ function safeUrl(url: string): string {
 }
 
 /**
- * 模型输出的安全 Markdown 渲染（§5.5），使用 AI Elements 的 MessageResponse（Streamdown）。
- * - 不挂 rehype-raw：原始 HTML 保持转义文本，不成为 DOM；
- * - 禁用图片（disallowedElements + img 组件兜底）；
- * - urlTransform 只放行 http(s) 与站内单斜杠路径，javascript: 等危险协议不生成可点 href；
- * - 外链带 target=_blank + rel=noopener noreferrer nofollow，站内链接走 @web/lib/nav 的 Link。
+ * 模型输出的安全 Markdown 渲染（Streamdown）：
+ * - 禁用原始 HTML / 图片 / 脚本；
+ * - 表格定制为圆角细边框卡片风格（对齐截图视觉）；
+ * - 站内单斜杠链接走 @web/lib/nav 的 Link，外链新标签打开。
  */
 export function ChatMarkdown({ children }: { children: string }) {
 	return (
 		<MessageResponse
-			className="prose prose-sm dark:prose-invert max-w-none break-words prose-p:my-2 prose-pre:my-2 prose-ul:my-2 prose-ol:my-2"
+			className="max-w-none break-words prose prose-sm dark:prose-invert prose-p:my-2 prose-pre:my-2 prose-ul:my-2 prose-ol:my-2"
 			disallowedElements={[
 				"img",
 				"script",
@@ -30,11 +29,35 @@ export function ChatMarkdown({ children }: { children: string }) {
 			urlTransform={safeUrl}
 			components={{
 				img: () => null,
+				table: ({ children: tableChildren }) => (
+					<div className="overflow-x-auto my-3 w-full rounded-xl border border-border/60 bg-card/30 not-prose">
+						<table className="w-full text-sm border-collapse">
+							{tableChildren}
+						</table>
+					</div>
+				),
+				thead: ({ children: headChildren }) => (
+					<thead className="text-xs font-medium text-left border-b border-border/60 bg-muted/25 text-muted-foreground">
+						{headChildren}
+					</thead>
+				),
+				tbody: ({ children: bodyChildren }) => (
+					<tbody className="divide-y divide-border/40">{bodyChildren}</tbody>
+				),
+				tr: ({ children: rowChildren }) => (
+					<tr className="transition-colors hover:bg-muted/20">{rowChildren}</tr>
+				),
+				th: ({ children: cellChildren }) => (
+					<th className="px-4 py-2.5 font-medium">{cellChildren}</th>
+				),
+				td: ({ children: cellChildren }) => (
+					<td className="px-4 py-2.5 text-foreground">{cellChildren}</td>
+				),
 				a: ({ href, children: linkChildren }) => {
 					const target = typeof href === "string" ? href.trim() : "";
 					if (target.startsWith("/") && !target.startsWith("//")) {
 						return (
-							<Link to={target} className="text-primary underline">
+							<Link to={target} className="underline text-primary">
 								{linkChildren}
 							</Link>
 						);
@@ -45,7 +68,7 @@ export function ChatMarkdown({ children }: { children: string }) {
 								href={target}
 								target="_blank"
 								rel="noopener noreferrer nofollow"
-								className="text-primary underline"
+								className="underline text-primary"
 							>
 								{linkChildren}
 							</a>

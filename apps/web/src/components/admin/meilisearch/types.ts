@@ -49,12 +49,11 @@ export interface ChatAiSettingsData {
 	enabled: boolean;
 	apiBase: string;
 	chatModel: string;
-	embeddingModel: string;
 	hasApiKey: boolean;
 	/** false = 当前显示的是环境变量回落值（DB 尚无配置行） */
 	configured: boolean;
 	updatedAt: string | null;
-	/** GET 与 PUT 均返回：与 Meilisearch 当前配置的比对结果 */
+	/** GET 与 PUT 均返回：配置完整性检查结果 */
 	sync?: ChatAiSettingsSync;
 }
 

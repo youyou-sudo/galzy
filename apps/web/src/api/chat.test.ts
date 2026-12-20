@@ -31,13 +31,18 @@ describe("relayChatStream", () => {
 		const calls: Array<{ url: string; init: RequestInit }> = [];
 		globalThis.fetch = vi.fn(async (url: string, init: RequestInit) => {
 			calls.push({ url, init });
-			return new Response(sseStream(['data: {"type":"delta","text":"hi"}\n\n']), {
-				status: 200,
-				headers: { "content-type": "text/event-stream; charset=utf-8" },
-			});
+			return new Response(
+				sseStream(['data: {"type":"delta","text":"hi"}\n\n']),
+				{
+					status: 200,
+					headers: { "content-type": "text/event-stream; charset=utf-8" },
+				},
+			);
 		}) as unknown as typeof fetch;
 
-		const res = await relayChatStream(request(), { apiBase: "http://api.test" });
+		const res = await relayChatStream(request(), {
+			apiBase: "http://api.test",
+		});
 		expect(calls[0].url).toBe("http://api.test/chat/stream");
 		const headers = calls[0].init.headers as Headers;
 		// 未登录且无 galzy_guest_id：沿用原 cookie 并追加新生成的游客 ID
@@ -100,24 +105,43 @@ describe("relayChatStream", () => {
 		expect(authedRes.headers.get("set-cookie")).toBeNull();
 	});
 
-	it("请求体超过 64 KiB 直接 413 payload_too_large，不转发", async () => {
-		const fetchMock = vi.fn();
+	it("放开原先 64 KiB 限制（长对话正常转发）；超过 maxBodyBytes 安全上限时返回 413", async () => {
+		const fetchMock = vi.fn(
+			async () =>
+				new Response("data: [DONE]\n\n", {
+					status: 200,
+					headers: { "content-type": "text/event-stream" },
+				}),
+		);
 		globalThis.fetch = fetchMock as unknown as typeof fetch;
-		const big = JSON.stringify({
+		const longHistory = JSON.stringify({
 			conversationId: "conv-0001",
-			history: [{ role: "user", content: "x".repeat(70 * 1024) }],
+			history: [{ role: "user", content: "x".repeat(200 * 1024) }],
 		});
-		const res = await relayChatStream(
+		const okRes = await relayChatStream(
 			new Request("http://web.test/api/chat/stream", {
 				method: "POST",
 				headers: { "content-type": "application/json" },
-				body: big,
+				body: longHistory,
 			}),
 			{ apiBase: "http://api.test" },
 		);
-		expect(res.status).toBe(413);
-		expect(await res.json()).toMatchObject({ code: "payload_too_large" });
-		expect(fetchMock).not.toHaveBeenCalled();
+		expect(okRes.status).toBe(200);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+
+		const overCapRes = await relayChatStream(
+			new Request("http://web.test/api/chat/stream", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: longHistory,
+			}),
+			{ apiBase: "http://api.test", maxBodyBytes: 1024 },
+		);
+		expect(overCapRes.status).toBe(413);
+		expect(await overCapRes.json()).toMatchObject({
+			code: "payload_too_large",
+		});
+		expect(fetchMock).toHaveBeenCalledTimes(1);
 	});
 
 	it("relayChatQuota 转发 cookie 与 x-client-ip，回传 no-store 与 Set-Cookie", async () => {
@@ -151,7 +175,9 @@ describe("relayChatStream", () => {
 				{ status: 401 },
 			),
 		) as unknown as typeof fetch;
-		const res = await relayChatStream(request(), { apiBase: "http://api.test" });
+		const res = await relayChatStream(request(), {
+			apiBase: "http://api.test",
+		});
 		expect(res.status).toBe(401);
 		expect(await res.json()).toMatchObject({ code: "unauthenticated" });
 
@@ -173,7 +199,9 @@ describe("relayChatStream", () => {
 		globalThis.fetch = vi.fn(async () => {
 			throw new TypeError("ECONNREFUSED");
 		}) as unknown as typeof fetch;
-		const res = await relayChatStream(request(), { apiBase: "http://api.test" });
+		const res = await relayChatStream(request(), {
+			apiBase: "http://api.test",
+		});
 		expect(res.status).toBe(502);
 		expect(await res.json()).toMatchObject({ code: "upstream_unavailable" });
 	});
@@ -185,11 +213,12 @@ describe("relayChatStream", () => {
 				upstreamController = controller;
 			},
 		});
-		globalThis.fetch = vi.fn(async () =>
-			new Response(upstreamBody, {
-				status: 200,
-				headers: { "content-type": "text/event-stream; charset=utf-8" },
-			}),
+		globalThis.fetch = vi.fn(
+			async () =>
+				new Response(upstreamBody, {
+					status: 200,
+					headers: { "content-type": "text/event-stream; charset=utf-8" },
+				}),
 		) as unknown as typeof fetch;
 
 		const res = await relayChatStream(request(), {
@@ -210,11 +239,12 @@ describe("relayChatStream", () => {
 	});
 
 	it("挂载在 /api/chat/stream 路由上", async () => {
-		globalThis.fetch = vi.fn(async () =>
-			new Response('data: [DONE]\n\n', {
-				status: 200,
-				headers: { "content-type": "text/event-stream" },
-			}),
+		globalThis.fetch = vi.fn(
+			async () =>
+				new Response("data: [DONE]\n\n", {
+					status: 200,
+					headers: { "content-type": "text/event-stream" },
+				}),
 		) as unknown as typeof fetch;
 		const res = await chatApi.handle(request());
 		expect(res.status).toBe(200);

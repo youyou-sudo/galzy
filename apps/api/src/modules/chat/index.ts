@@ -57,7 +57,11 @@ function requestIdOf(request: Request): string {
   return request.headers.get('x-request-id')?.trim() || nextRequestId()
 }
 
-const MAX_BODY_BYTES = 64 * 1024
+/** 放开原先 64KiB 的过小请求体限制，允许长对话进入 300K token 自动上下文压缩（防滥用安全上限 32MiB）。 */
+const MAX_BODY_BYTES =
+  Number(process.env.CHAT_MAX_BODY_BYTES) > 0
+    ? Number(process.env.CHAT_MAX_BODY_BYTES)
+    : 32 * 1024 * 1024
 
 function bodyBytes(body: unknown): number {
   try {
@@ -192,7 +196,7 @@ export const chat = new Elysia({ prefix: '/chat' })
     const requestId = requestIdOf(request)
     const cfg = await resolveChatConfig()
 
-    if (!cfg.enabled || !cfg.host || !cfg.chatKey) {
+    if (!cfg.enabled || !cfg.apiBase || !cfg.apiKey) {
       return chatErrorResponse(
         503,
         'chat_disabled',
@@ -266,10 +270,8 @@ export const chat = new Elysia({ prefix: '/chat' })
                 assistant: payload.assistant,
               })
           : undefined,
-      // 用量明细：登录与游客的每一轮通过门禁的提问都写 1 行（规格 §2.8 / §13.1.2）
       recordUsage: recordChatUsage,
     })
-    // 让反代/中间层不要缓冲 SSE（Elysia Response 直接返回响应头）
     if (response.headers.get('content-type')?.includes('text/event-stream')) {
       set.headers['cache-control'] = 'no-store'
     }
@@ -368,6 +370,8 @@ export const chat = new Elysia({ prefix: '/chat' })
     const cfg = await resolveChatConfig()
     const raw =
       body && typeof body === 'object' ? (body as Record<string, unknown>) : {}
+    const clientProvidedId =
+      typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : undefined
     let title = '新对话'
     if (raw.title !== undefined && raw.title !== null) {
       if (typeof raw.title !== 'string') {
@@ -401,7 +405,7 @@ export const chat = new Elysia({ prefix: '/chat' })
           requestId,
         )
       }
-      const row = await createConversation(userId, title)
+      const row = await createConversation(userId, title, clientProvidedId)
       set.headers['cache-control'] = 'no-store'
       return Response.json(row, { status: 201 })
     } catch (error) {
@@ -421,17 +425,17 @@ export const chat = new Elysia({ prefix: '/chat' })
       return chatErrorResponse(401, 'unauthenticated', '请先登录', requestId)
     }
     const q = (query ?? {}) as Record<string, string | undefined>
-    let limit = 200
+    let limit = 500
     if (q.limit !== undefined && q.limit !== '') {
       if (!/^\d+$/.test(String(q.limit))) {
         return chatErrorResponse(400, 'bad_request', 'limit 不合法', requestId)
       }
       limit = Number(q.limit)
-      if (limit < 1 || limit > 500) {
+      if (limit < 1 || limit > 1000) {
         return chatErrorResponse(
           400,
           'bad_request',
-          'limit 必须在 1–500 之间',
+          'limit 必须在 1–1000 之间',
           requestId,
         )
       }
@@ -531,7 +535,6 @@ export const chat = new Elysia({ prefix: '/chat' })
       )
     }
   })
-  // ── 管理：Chat 用量统计（docs/chat-page-spec.md §13.1.3） ─────────────
   .get(
     '/admin/usage/series',
     async ({ query, request }) => {

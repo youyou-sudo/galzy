@@ -1,6 +1,6 @@
 import "@teyik0/furin/server-only";
-import { defineBff } from "@web/lib/bff/define";
 import { api } from "@libs";
+import { defineBff } from "@web/lib/bff/define";
 import { cookiePass } from "@web/lib/cookie-pass";
 import { elysiaErrorF } from "@web/lib/elysia-error";
 import * as z from "zod/mini";
@@ -29,10 +29,16 @@ export const chatListConversations = defineBff(
 );
 
 export const chatCreateConversation = defineBff(
-	z.object({ title: z.optional(z.string()) }),
+	z.object({
+		id: z.optional(z.string()),
+		title: z.optional(z.string()),
+	}),
 	async ({ data }) => {
+		const payload: { id?: string; title?: string } = {};
+		if (data.id !== undefined) payload.id = data.id;
+		if (data.title !== undefined) payload.title = data.title;
 		const { data: res, error } = await api.chat.conversations.post(
-			data.title !== undefined ? { title: data.title } : {},
+			payload,
 			cookiePass(),
 		);
 		elysiaErrorF(error);
@@ -68,8 +74,8 @@ export const chatRenameConversation = defineBff(
 export const chatDeleteConversation = defineBff(
 	z.object({ id: z.string() }),
 	async ({ data }) => {
-		const { error } = await api
-			.chat.conversations({ id: data.id })
+		const { error } = await api.chat
+			.conversations({ id: data.id })
 			.delete(undefined, cookiePass());
 		elysiaErrorF(error);
 	},

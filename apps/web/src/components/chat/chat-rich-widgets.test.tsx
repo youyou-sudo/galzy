@@ -1,0 +1,74 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ChatAssistantMessage } from "./chat-assistant-message";
+
+vi.mock("@web/lib/nav", () => ({
+	Link: ({
+		to,
+		children,
+		...props
+	}: {
+		to: string;
+		children?: React.ReactNode;
+	}) => (
+		<a href={to} {...props}>
+			{children}
+		</a>
+	),
+}));
+
+vi.mock("sonner", () => ({
+	toast: Object.assign(vi.fn(), {
+		error: vi.fn(),
+		success: vi.fn(),
+	}),
+}));
+
+afterEach(cleanup);
+
+describe("ChatAssistantMessage 富交互卡片与步骤折叠栏", () => {
+	it("渲染「共运行 N 步」折叠栏，并在首段导语后插入热门标签周榜卡片", () => {
+		render(
+			<ChatAssistantMessage
+				question="热门标签有哪些"
+				onRetry={() => {}}
+				item={{
+					id: "a1",
+					role: "assistant",
+					status: "done",
+					text: "本周热门标签榜如下：\n\n排名靠前的标签主要是 角色扮演游戏(RPG)、拔作 和 3D作品 等。",
+					statusLines: [
+						{
+							id: "s1",
+							tool: "get_tag_rankings",
+							label: "查询热门标签（周榜）",
+						},
+					],
+					sources: [],
+					tagRanking: {
+						kind: "tag_ranking",
+						title: "热门标签",
+						period: "week",
+						periodLabel: "周榜",
+						items: [
+							{ rank: 1, id: "g1", name: "战略模拟游戏(SLG)", views: 41200 },
+							{ rank: 2, id: "g2", name: "角色扮演游戏(RPG)", views: 39046 },
+						],
+					},
+				}}
+			/>,
+		);
+
+		const stepBtn = screen.getByRole("button", { name: /共运行 1 步/ });
+		expect(stepBtn).toBeTruthy();
+		fireEvent.click(stepBtn);
+		expect(screen.getByText("查询热门标签（周榜）")).toBeTruthy();
+
+		expect(screen.getByText("热门标签")).toBeTruthy();
+		expect(screen.getByText("周榜")).toBeTruthy();
+		expect(screen.getByText("39,046")).toBeTruthy();
+		const tagLink = screen.getByRole("link", { name: /角色扮演游戏\(RPG\)/ });
+		expect(tagLink.getAttribute("href")).toBe("/tags/g2");
+	});
+});

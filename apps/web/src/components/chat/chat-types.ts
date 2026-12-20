@@ -5,7 +5,31 @@ export type ChatSourceItem = {
 	coverUrl: string | null;
 	rating: number | null;
 	releasedFirst: string | null;
+	updatedAt?: string | null;
 	url: string;
+};
+
+export type ChatToolStep = {
+	id?: string;
+	tool?: string;
+	label?: string;
+	query?: string;
+	index?: string;
+};
+
+export type ChatTagRankingItem = {
+	rank: number;
+	id: string;
+	name: string;
+	views: number;
+};
+
+export type ChatTagRankingWidget = {
+	kind: "tag_ranking";
+	title: string;
+	period: "week" | "month" | "all";
+	periodLabel: string;
+	items: ChatTagRankingItem[];
 };
 
 export type ChatMessage = {
@@ -23,18 +47,28 @@ export type ChatErrorInfo = {
 };
 
 export type ChatEvent =
-	| { type: "status"; stage: "searching"; query?: string; index?: string }
+	| {
+			type: "status";
+			stage: "searching" | "compressing";
+			query?: string;
+			index?: string;
+			label?: string;
+			stepId?: string;
+	  }
 	| { type: "sources"; callId: string; query?: string; items: ChatSourceItem[] }
+	| { type: "widget"; widget: ChatTagRankingWidget }
 	| { type: "delta"; text: string }
 	| {
 			type: "done";
 			reason: "stop" | "length";
 			nextHistory: ChatMessage[];
+			steps?: ChatToolStep[];
 			usage?: { promptTokens: number; completionTokens: number };
 			elapsedMs: number;
+			compressed?: boolean;
 			guestQuota?: { limit: number; used: number; remaining: number };
 	  }
-	| ChatErrorInfo & { type: "error" };
+	| (ChatErrorInfo & { type: "error" });
 
 export type AssistantStatus =
 	| "submitting"
@@ -56,8 +90,9 @@ export type AssistantDisplayItem = {
 	role: "assistant";
 	status: AssistantStatus;
 	text: string;
-	statusLines: Array<{ query?: string; index?: string }>;
+	statusLines: ChatToolStep[];
 	sources: ChatSourceItem[];
+	tagRanking?: ChatTagRankingWidget | null;
 	error?: ChatErrorInfo;
 };
 
