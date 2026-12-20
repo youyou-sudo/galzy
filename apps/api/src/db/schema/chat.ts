@@ -6,6 +6,7 @@ import {
   jsonb,
   pgTable,
   primaryKey,
+  serial,
   text,
   timestamp,
   uniqueIndex,
@@ -70,6 +71,42 @@ export const chatMessages = pgTable(
     finishReasonCheck: check(
       'ck_galrc_chat_messages_finish_reason',
       sql`${table.finishReason} is null or ${table.finishReason} in ('stop', 'length', 'aborted')`,
+    ),
+  }),
+)
+
+// galrc_chat_usage — 每次提问一行的 token 用量明细（docs/chat-history-spec.md §2.8）。
+// 登录与游客都写；删除用户/会话时外键置 NULL，行保留（统计不丢）。
+export const chatUsage = pgTable(
+  'galrc_chat_usage',
+  {
+    id: serial('id').primaryKey(),
+    userId: varchar('userId', { length: 255 }).references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    guestKeyHash: varchar('guestKeyHash', { length: 64 }),
+    conversationId: varchar('conversationId', { length: 64 }).references(
+      () => chatConversations.id,
+      { onDelete: 'set null' },
+    ),
+    model: varchar('model', { length: 128 }).notNull().default(''),
+    promptTokens: integer('promptTokens'),
+    completionTokens: integer('completionTokens'),
+    totalTokens: integer('totalTokens'),
+    finishReason: varchar('finishReason', { length: 16 }).notNull(),
+    createdAt: timestamp('createdAt', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    createdIdx: index('idx_galrc_chat_usage_created').on(table.createdAt),
+    userCreatedIdx: index('idx_galrc_chat_usage_user_created').on(
+      table.userId,
+      table.createdAt,
+    ),
+    finishReasonCheck: check(
+      'ck_galrc_chat_usage_finish_reason',
+      sql`${table.finishReason} in ('stop', 'length', 'aborted', 'error')`,
     ),
   }),
 )

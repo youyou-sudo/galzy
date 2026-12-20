@@ -8,9 +8,11 @@ import {
 } from '../../libs/redis/kv'
 import {
   checkGuestIpRateLimit,
+  fullKey,
   GuestQuotaUnavailableError,
   shortKey,
 } from './guest'
+import type { ChatUsageFinishReason, ChatUsageRecord } from './usage'
 
 /** 与 docs/chat-page-spec.md §4.1/§3.3 对齐的聊天事件与来源类型。 */
 export type ChatSourceItem = {
@@ -569,6 +571,7 @@ export class ChatStreamMapper {
   private doneEmitted = false
   private errorEmitted = false
   private usage: { promptTokens: number; completionTokens: number } | undefined
+  private usageTotal: number | undefined
   private readonly collector: SourceCollector
   private readonly now: () => number
 
@@ -661,6 +664,11 @@ export class ChatStreamMapper {
     return this.usage
   }
 
+  /** 上游单独给出的 total_tokens（没有时为 undefined，由调用方决定是否用 prompt+completion 求和）。 */
+  getTotalTokens(): number | undefined {
+    return this.usageTotal
+  }
+
   getFinishReason(): 'stop' | 'length' {
     return this.finishReason
   }
@@ -672,6 +680,11 @@ export class ChatStreamMapper {
   private captureUsage(payload: Record<string, unknown>) {
     const usage = payload.usage as Record<string, unknown> | null | undefined
     if (!usage || typeof usage !== 'object') return
+    const rawTotal = usage.total_tokens ?? usage.totalTokens
+    if (rawTotal !== undefined && rawTotal !== null) {
+      const total = Number(rawTotal)
+      if (Number.isFinite(total)) this.usageTotal = total
+    }
     const promptTokens = Number(usage.prompt_tokens ?? usage.promptTokens)
     const completionTokens = Number(
       usage.completion_tokens ?? usage.completionTokens,
@@ -1353,6 +1366,47 @@ export type StreamRequestContext = {
   checkConversationOwnership?: () => Promise<boolean>
   guestQuota?: GuestQuotaPort
   persistTurn?: (payload: PersistTurnPayload) => Promise<void>
+  /** 每轮结束后写一行 galrc_chat_usage（登录与游客都写）；失败由 service 记录日志，不阻断流。 */
+  recordUsage?: (payload: ChatUsageRecord) => Promise<void>
+}
+
+async function recordUsageSafely(
+  ctx: StreamRequestContext,
+  requestId: string,
+  payload: ChatUsageRecord,
+): Promise<void> {
+  if (!ctx.recordUsage) return
+  try {
+    await ctx.recordUsage(payload)
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        tag: 'chat',
+        requestId,
+        error: 'chat_usage_write_failed',
+        message: error instanceof Error ? error.message : String(error),
+      }),
+    )
+  }
+}
+
+/** 用量行的身份列：登录用户填 userId 与 conversationId，游客只填 guestKeyHash。 */
+function usageIdentityOf(
+  principal: ChatPrincipal,
+  conversationId: string,
+): Pick<ChatUsageRecord, 'userId' | 'guestKeyHash' | 'conversationId'> {
+  if (principal.kind === 'user') {
+    return {
+      userId: principal.userId,
+      guestKeyHash: null,
+      conversationId,
+    }
+  }
+  return {
+    userId: null,
+    guestKeyHash: fullKey(principal.browserId),
+    conversationId: null,
+  }
 }
 
 function encodeEvent(event: ChatEvent): Uint8Array {
@@ -1558,6 +1612,26 @@ export async function handleChatStream(
     guestConsumed = true
   }
 
+  // 通过门禁 1–7 后的每一轮都写 1 行用量（含 done / aborted / error）；
+  // 以下 3 处是尚未进入 SSE 流的结束路径（流内结束在 buildStreamResponse 的 finalize 里写）。
+  const recordRoundUsage = (
+    finishReason: ChatUsageFinishReason,
+    usage: {
+      promptTokens?: number | null
+      completionTokens?: number | null
+      totalTokens?: number | null
+    } = {},
+  ) =>
+    recordUsageSafely(ctx, requestId, {
+      ...usageIdentityOf(principal, conversationId),
+      model: cfg.model,
+      promptTokens: usage.promptTokens ?? null,
+      completionTokens: usage.completionTokens ?? null,
+      totalTokens: usage.totalTokens ?? null,
+      finishReason,
+      createdAt: new Date(startedAt),
+    })
+
   let history = parsed.history
   let contextRetryLeft = 1
   let attempt = 0
@@ -1572,6 +1646,7 @@ export async function handleChatStream(
 
       if (result.kind === 'aborted') {
         await refundGuestOnce()
+        await recordRoundUsage('aborted')
         await release()
         return new Response(null, { status: 499 })
       }
@@ -1592,6 +1667,7 @@ export async function handleChatStream(
           continue
         }
         await refundGuestOnce()
+        await recordRoundUsage('error')
         await release()
         logChat({
           requestId,
@@ -1629,6 +1705,7 @@ export async function handleChatStream(
     }
   } catch (error) {
     await refundGuestOnce()
+    await recordRoundUsage('error')
     await release()
     console.error(
       JSON.stringify({
@@ -1777,6 +1854,30 @@ function buildStreamResponse(input: {
         }
       }
     }
+    // 用量明细：通过门禁的每一轮在结束时写 1 行（登录与游客；done / aborted / error 都写；
+    // 风控拒掉的请求不进到这里）。写库失败由 recordUsageSafely 记日志，不改变响应。
+    const recordedUsage = mapper.getUsage()
+    const usagePrompt = recordedUsage?.promptTokens ?? null
+    const usageCompletion = recordedUsage?.completionTokens ?? null
+    const usageTotal =
+      mapper.getTotalTokens() ??
+      (usagePrompt !== null && usageCompletion !== null
+        ? usagePrompt + usageCompletion
+        : null)
+    const usageFinish: ChatUsageFinishReason = doneEmitted
+      ? doneReason
+      : clientAborted
+        ? 'aborted'
+        : 'error'
+    await recordUsageSafely(ctx, requestId, {
+      ...usageIdentityOf(principal, conversationId),
+      model: cfg.model,
+      promptTokens: usagePrompt,
+      completionTokens: usageCompletion,
+      totalTokens: usageTotal,
+      finishReason: usageFinish,
+      createdAt: new Date(startedAt),
+    })
     await release()
     finishLog()
   }

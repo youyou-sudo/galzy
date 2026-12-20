@@ -46,8 +46,12 @@ export function hashGuestIp(ip: string, salt: string): string {
   return createHmac('sha256', salt).update(ip).digest('hex')
 }
 
+export function fullKey(value: string): string {
+  return createHash('sha256').update(value).digest('hex')
+}
+
 export function shortKey(value: string): string {
-  return createHash('sha256').update(value).digest('hex').slice(0, 16)
+  return fullKey(value).slice(0, 16)
 }
 
 export class GuestQuotaUnavailableError extends Error {
