@@ -2,12 +2,12 @@
 
 | 项 | 值 |
 |---|---|
-| 状态 | 待评审（本规格定稿前不进入实现） |
+| 状态 | 已定稿 v5（2026-12-20）：任务 #30 的 D1–D5 已由用户拍板，R1–R4 增量见 §13；原「待评审」状态结束 |
 | 作者角色 | 规划师 |
 | 适用仓库 | galzy（apps/api、apps/web） |
 | 依据 | 任务 #18；Meilisearch 官方文档（抓取时间 2026-12-19，文档 OpenAPI 标注版本 1.60.2）；本仓库现有代码 |
 | 交付物 | 本文档（`docs/chat-page-spec.md`） |
-| 相关规格 | `docs/chat-history-spec.md`（会话列表存储、游客身份与 20 次提问限额；本文决策表 1.3/1.4 与 §3.1、§3.4、§3.5、§3.6、§4.1、§4.5、§5.3、§5.4、§6.1、§6.6、§7.1、§8.1、§11 的相关条目已按它修订，见本文 §13 变更记录 v2；每分钟上限与 Q1–Q3、游客身份的定稿见 v3；Redis 故障时登录用户 409 `busy` 的对应描述见 v4） |
+| 相关规格 | `docs/chat-history-spec.md`（会话列表存储、游客身份与 20 次提问限额；本文决策表 1.3/1.4 与 §3.1、§3.4、§3.5、§3.6、§4.1、§4.5、§5.3、§5.4、§6.1、§6.6、§7.1、§8.1、§11 的相关条目已按它修订，见本文 §14 变更记录 v2；每分钟上限与 Q1–Q3、游客身份的定稿见 v3；Redis 故障时登录用户 409 `busy` 的对应描述见 v4；v5 的 R1–R4 增量见 §13，数据模型与迁移见 `docs/chat-history-spec.md` §2.8–§2.9、§15，变更记录见本文 §14） |
 
 本文档只写规格，不包含实现代码，也不代替评估员验收。凡属推断而非已验证事实的内容标为「假设 A#」，在 §9 汇总并写明依据与验证方法。
 
@@ -21,6 +21,7 @@
 | 4 交互：输入、发送/停止、流式动画、错误与超时、无结果降级、空状态示例问题 | §6.1–§6.8 |
 | 5 配置项：模型、网关、embedder、超时与重试全部走服务端环境变量；前端不直连 newapi、不出现密钥 | §7.1–§7.4 |
 | 6 非目标 | §8 |
+| 7（任务 #30，2026-12-20）Chat 用量统计 / 大模型 API 配置入 DB / 悬浮客服入口 / 移除顶部 ChatHeader（R1–R4） | §1.7–§1.10、§5.1、§5.2、§5.4、§6.7、§7.1–§7.4、§8、§11（V7–V10）、§13 |
 
 ## 1. 决策摘要
 
@@ -30,8 +31,12 @@
 | 1.2 | 验证门 G1（§10 迭代 0）失败时切备用路径 B：galzy API 用现有 `default` 嵌入器做 hybrid 检索，再调 newapi `/chat/completions` 生成。浏览器侧契约（§4.1）不变。 | 已确认（回退方案） |
 | 1.3 | 路由 `/chat`；游客与登录用户都可发问，游客按 (浏览器 ID, IP) 累计 20 次限额；不需要管理员权限。 | 已确认（D2 已修订；细则见 `chat-history-spec.md` §3–§4、本文 §5.3） |
 | 1.4 | 会话与消息持久化：登录用户存入 PostgreSQL（会话列表可切换）；游客只存浏览器本地（localStorage）。多轮上下文仍由客户端随请求携带。 | 已确认（修订原「本期不做历史持久化」；细则见 `chat-history-spec.md` §2、§6） |
-| 1.5 | 本期不按用户偏好过滤 R18，页面写明。后续用第二个 workspace 或第二索引解决。 | 待用户确认（决策 D4，§8.3） |
-| 1.6 | 导航入口先放「工具」下拉面板第一项，不动桌面主导航顺序。 | 待用户确认（决策 D3，§5.2） |
+| 1.5 | 本期不按用户偏好过滤 R18；页面不再显示 R18 提示（v5 按任务 #30 D5 移除，§13.4）。后续用第二个 workspace 或第二索引解决。 | 已确认（D4 + 任务 #30 D5，§8.3） |
+| 1.6 | 导航入口放「工具」下拉面板第一项，不动桌面主导航顺序；v5 追加右下角悬浮客服入口并与该入口并存（任务 #30 D4）。 | 已确认（D3 + 任务 #30 D4，§5.2、§13.3） |
+| 1.7 | Chat 用量统计：新表 `galrc_chat_usage`，登录与游客每轮提问一行；后台 `/admin/chat-stats` 提供时间段视图与用户用量排行。 | 已确认（任务 #30 D1=A，§13.1） |
+| 1.8 | 大模型 API 配置入 DB：单行表 `galrc_ai_chat_settings`（enabled / apiBase / apiKey / chatModel / embeddingModel），运行期 DB 优先、DB 空回落 env；配置入口并入 `/admin/meilisearch` 的新 tab「模型配置」，保存后推送 Meilisearch。 | 已确认（任务 #30 D2=A、D3=A，§13.2） |
+| 1.9 | 右下角悬浮客服入口：公开页固定按钮，`/chat`、`/admin`、`/login` 不显示；与 `/chat` 共用会话状态与游客 20 次配额；原「工具」下拉第一项 `/chat` 入口保留并存。 | 已确认（任务 #30 D4=A，§13.3） |
+| 1.10 | 整块移除 `/chat` 顶部 `ChatHeader`（标题「AI 问答」、R18 提示、AI 免责文案），标题由面包屑「AI 问答」承担；R18 与 AI 免责文案不迁移到别处。 | 已确认（任务 #30 D5，§13.4） |
 
 待确认决策（每项都给出推荐，用户可改）：
 
@@ -40,7 +45,9 @@
 | D1 | 适配归属 | A：Meilisearch 编排 + newapi 作 LLM 后端；B：galzy API 自编排（embedder 检索 + LLM 生成） | A；G1 失败自动切 B | §2.5、§10 迭代 0 |
 | D2 | 谁能发问 | 游客可直接提问（20 次限额）；仅登录用户 | 已定：游客 20 次限额 + IP 维度兜底（原「仅登录用户」已废弃） | §5.3、§4.5、`chat-history-spec.md` §3–§4 |
 | D3 | 导航入口 | 「工具」下拉面板第一项；一级导航 | 工具下拉面板第一项 | §5.2 |
-| D4 | R18 过滤 | 本期不过滤 + 页面说明；先做健康模式的第二个 workspace | 本期不过滤 | §8.3 |
+| D4 | R18 过滤 | 本期不过滤 + 页面说明；先做健康模式的第二个 workspace | 本期不过滤（页面说明由任务 #30 D5 移除） | §8.3 |
+
+任务 #30（2026-12-20）用户拍板：**D1=A** 新建 `galrc_chat_usage` 并覆盖游客（§13.1）；**D2=A** DB 存 baseUrl / apiKey / chatModel / embeddingModel，其余非 API 参数留 env、DB 空回落 env（§13.2）；**D3=A** 配置并入 `/admin/meilisearch` 新 tab「模型配置」（§13.2.4），统计另开 `/admin/chat-stats`（§13.1.4）；**D4=A** 悬浮入口与原工具下拉入口并存（§13.3）；**D5** 整块移除 ChatHeader，不保留 R18 与 AI 免责提示（§13.4）。
 
 ---
 
@@ -113,7 +120,7 @@
 
 | 项 | Meilisearch 期望 | newapi 提供 | 适配方 |
 |---|---|---|---|
-| LLM 端点 | `{baseUrl}/chat/completions`，官方示例的 `baseUrl` 形如 `https://api.mistral.ai/v1` | `https://<newapi-host>/v1/chat/completions`（OpenAI 兼容；真实地址由部署方通过 `NEWAPI_BASE_URL` 注入，不写进仓库） | Meilisearch：`source: "openAi"` + `baseUrl: "https://<newapi-host>/v1"`。具体拼接路径以 G1 抓包确认（假设 A3） |
+| LLM 端点 | `{baseUrl}/chat/completions`，官方示例的 `baseUrl` 形如 `https://api.mistral.ai/v1` | `https://<your-newapi-host>/v1/chat/completions`（OpenAI 兼容；真实地址由部署方通过 `NEWAPI_BASE_URL` 注入，不写进仓库） | Meilisearch：`source: "openAi"` + `baseUrl: "https://<your-newapi-host>/v1"`。具体拼接路径以 G1 抓包确认（假设 A3） |
 | 认证 | `Authorization: Bearer <apiKey>` | 相同 | 无差异 |
 | 模型名 | 请求体 `model` 原样透传 | `deepseek-v4.1-flash-1214` | 无差异（假设 A3） |
 | 流式 | 必须 `stream: true` 的 SSE | OpenAI 兼容 SSE | 无差异（假设 A7） |
@@ -231,7 +238,7 @@ API 对每条文档输出 `SourceItem`：
 
 - 每轮记一条结构化日志：`{ requestId, conversationId, userId, firstEventMs, firstTokenMs, sourceCount, finishReason, promptTokens, completionTokens, errorCode, elapsedMs }`。
 - 不记录用户问题与回答正文，不写历史。游客路径的日志字段与禁记项见 `chat-history-spec.md` §7.2（只记 `guestKey`/`ipKey` 哈希，不记原始 IP 与浏览器 ID）。
-- `NEWAPI_API_KEY` 只存在于 API 进程环境变量与 Meilisearch workspace 设置中；日志、错误消息、响应体里都不出现。
+- `NEWAPI_API_KEY` 与 `galrc_ai_chat_settings.api_key`（v5，§13.2）只存在于 API 进程环境变量、数据库该列与 Meilisearch workspace 设置中；日志、错误消息、响应体（含后台 GET 设置）里都不出现。
 
 ---
 
@@ -466,7 +473,8 @@ content-type: application/json
 | head | `title: "AI 问答 | GalZY"`；description 写"用自然语言问站内游戏库"；`noindex: true`（与 `/topics/create` 同样写法） |
 | 个性化 | 在 `apps/web/src/lib/is-personalized-path.ts` 的 `PERSONALIZED_PATTERNS` 增加 `^\/chat\/?$`，根布局在服务端 seed 会话；`isCdnBypassed` 随之跳过 CDN（`no-store`） |
 | 与 `/search` 的关系 | 并存。`/search` 仍重定向到 `/games?q=`；`/chat` 不替代 `/games` 列表搜索，空状态与错误卡片提供 `/games?q=` 入口 |
-| 面包屑 | 首页 → AI 问答（复用 `components/shared/breadcrumb`，与 `/tools` 一致） |
+| 面包屑 | 首页 → AI 问答（复用 `components/shared/breadcrumb`，与 `/tools` 一致；v5 起承担页面标题，§13.4） |
+| 查询参数 `c` | 打开 `/chat?c=<会话 id>` 时初始化选中该 id 对应的会话（登录用户经 `GET /chat/conversations/:id` 校验归属，游客查 localStorage）；不存在或不属于当前用户时忽略，按既有恢复规则处理；详见 §13.3.3 |
 
 ### 5.2 站点导航
 
@@ -475,7 +483,9 @@ content-type: application/json
 - `toolMenuKeys` 改为 `["chat", "tools", "plate"]`：桌面「工具」下拉面板与移动端工具分组都自动带上，改一处两边生效。
 - 桌面主导航顺序（`desktopNavEntries`）不动。
 - `/tools` 页（`apps/web/src/components/tools/tools-page.tsx`）增加一张指向 `/chat` 的工具卡，与 `toolMenuKeys` 保持一致。
-- 决策 D3：备选是把「AI 问答」提为一级导航（会改 `desktopNavEntries` 的顺序，需要产品确认）。
+- 决策 D3：备选是把「AI 问答」提为一级导航（会改 `desktopNavEntries` 的顺序，需要产品确认）；已确认保持工具下拉面板第一项。
+- v5（任务 #30 D4）：上述「工具」下拉第一项的 `/chat` 入口与 `/tools` 工具卡保留，与右下角悬浮客服入口并存（§13.3）；`toolMenuKeys` 维持 `["chat", "tools", "plate"]`。
+- 后台导航（v5）：`apps/web/src/components/admin/admin-nav.ts` 的「系统」分组新增「问答统计」→ `/admin/chat-stats`（§13.1.4）；`/admin/meilisearch` 新增 tab「模型配置」（§13.2.4）。
 
 ### 5.3 登录态与权限
 
@@ -499,7 +509,6 @@ pages/chat/index.tsx                 route + head + 面包屑
    ├─ chat-conversation-list.tsx     会话列表主体（侧栏与抽屉共用，见 chat-history-spec.md §6）
    ├─ chat-rename-dialog.tsx / chat-delete-dialog.tsx
    ├─ chat-history-store.ts          会话读写抽象：游客 localStorage / 登录用户 BFF
-   ├─ chat-header.tsx                标题、说明、免责声明
    ├─ chat-empty.tsx                 空状态：4 条示例问题
    ├─ chat-messages.tsx              消息列表
    │  ├─ chat-user-message.tsx       用户气泡
@@ -513,6 +522,8 @@ pages/chat/index.tsx                 route + head + 面包屑
 ```
 
 桌面上侧栏与聊天列并排（侧栏 260px），移动端侧栏收进 `Sheet` 抽屉；断点与交互细则见 `chat-history-spec.md` §6.2。
+
+v5 已删除 `chat-header.tsx`（§13.4）；页面标题由 `pages/chat/index.tsx` 的面包屑「AI 问答」承担。悬浮客服入口组件在 `apps/web/src/components/chat/chat-widget.tsx`，挂在根布局 `pages/__root.tsx` 的 `AppChrome`（§13.3），不属于 `/chat` 页面树。
 
 | 断点 | 布局 |
 |---|---|
@@ -613,7 +624,7 @@ pages/chat/index.tsx                 route + head + 面包屑
   2. 最近一年评分最高的悬疑向作品有哪些？
   3. 推荐几款 10 小时以内能通关的短篇 Galgame。
   4. 有哪些讲时间循环或轮回题材的作品？
-- 免责声明一行：「回答由 AI 生成，可能不准确；请以引用的游戏条目为准。」
+- 免责声明一行已随 `ChatHeader` 一并移除（v5，任务 #30 D5，§13.4）；空状态与页面其他位置都不显示 R18 提示与「回答由 AI 生成，可能不准确」文案。
 - 游客（未登录）与登录用户都可点示例直接发送；游客到限后点击走登录提示（`chat-history-spec.md` §6.3）。
 
 ### 6.8 滚动与键盘
@@ -630,10 +641,11 @@ pages/chat/index.tsx                 route + head + 面包屑
 
 | 变量 | 默认 | 使用方 | 说明 |
 |---|---|---|---|
-| `CHAT_ENABLED` | `false` | api | 总开关。`false` 时 `/chat/stream` 返回 503 `chat_disabled`，页面显示「暂未开放」 |
-| `NEWAPI_BASE_URL` | `https://<newapi-host>/v1`（占位，部署时填真实值） | setup 脚本 | 写入 Meilisearch workspace 的 `baseUrl`；也是路径 B 的对话接口基址 |
-| `NEWAPI_API_KEY` | 无（必填） | setup 脚本 | 密钥。写入 workspace 的 `apiKey`；不进日志、不进响应 |
-| `CHAT_MODEL` | `deepseek-v4.1-flash-1214` | api | 请求体 `model` |
+| `CHAT_ENABLED` | `false` | api | 总开关的 env 回落默认。后台 `galrc_ai_chat_settings.enabled` 优先（§13.2.2）；生效值 `false` 时 `/chat/stream` 返回 503 `chat_disabled`，页面显示「暂未开放」 |
+| `NEWAPI_BASE_URL` | `https://<your-newapi-host>/v1`（占位，部署时填真实值） | api（回落）+ setup 脚本 | 网关基址的 env 回落默认；DB `apiBase` 优先。写入 Meilisearch workspace 的 `baseUrl`；也是路径 B 的对话接口基址 |
+| `NEWAPI_API_KEY` | 无（必填） | api（回落）+ setup 脚本 | 网关密钥的 env 回落默认；DB `apiKey` 优先。写入 workspace 的 `apiKey`；文档与测试用占位 `your-newapi-api-key`，真实值只配在服务端，不进日志、不进响应、GET 设置不回显 |
+| `CHAT_MODEL` | `deepseek-v4.1-flash-1214` | api | 对话模型的 env 回落默认；DB `chatModel` 优先。请求体 `model` 取生效值 |
+| `CHAT_EMBED_MODEL` | `BAAI/bge-m3` | api（回落）+ setup 脚本 | 嵌入模型的 env 回落默认；DB `embeddingModel` 优先。推送到 Meilisearch default embedder 的 `request.model` |
 | `CHAT_WORKSPACE` | `galzy` | api + setup | Meilisearch chat workspace uid |
 | `CHAT_EMBEDDER` | `default` | setup 脚本 | `searchParameters.hybrid.embedder` |
 | `CHAT_SEMANTIC_RATIO` | `0.7` | setup 脚本 | 0–1；官方建议 0.6–0.8 |
@@ -658,6 +670,8 @@ pages/chat/index.tsx                 route + head + 面包屑
 | `CHAT_MAX_CONVERSATIONS_PER_USER` | `200` | api | 单用户会话数上限（`chat-history-spec.md` §5.2） |
 | `MEILISEARCH_CHAT_KEY` | 回落 `MEILISEARCH_MASTER` | api | 调 `/chats/*` 用；需带 `search` + `chatCompletions` action |
 
+v5 起（任务 #30 D2）：`CHAT_ENABLED`、`NEWAPI_BASE_URL`、`NEWAPI_API_KEY`、`CHAT_MODEL`、`CHAT_EMBED_MODEL` 的生效值由 `getChatConfig()` 合并（DB 优先，DB 空或行不存在回落 env，§13.2.2）。超时、重试、限流、配额、salt、历史与检索参数（`CHAT_*_TIMEOUT_MS`、`CHAT_MAX_*`、`CHAT_RATE_LIMIT_*`、`CHAT_GUEST_*`、`CHAT_SEMANTIC_RATIO`、`CHAT_SOURCE_LIMIT`、`CHAT_EMBEDDER`）不进 DB、后台不可改，仍只由 env 决定。
+
 复用现有变量：`MEILISEARCH_HOST`、`MEILISEARCH_MASTER`、`MEILISEARCH_INDEXNAME`、`REDIS_URL`（api）；`API_HOST`（web，已有）。
 
 ### 7.2 Meilisearch 侧一次性配置（幂等，由 `apps/api/scripts/chat-setup.ts` 执行）
@@ -678,6 +692,8 @@ pages/chat/index.tsx                 route + head + 面包屑
    - `searchParameters: { "hybrid": { "embedder": CHAT_EMBEDDER, "semanticRatio": CHAT_SEMANTIC_RATIO }, "limit": CHAT_SOURCE_LIMIT, "matchingStrategy": "last" }`
 5. 读回校验：`GET /chats/{CHAT_WORKSPACE}/settings` 的 `apiKey` 不应回显；`GET /indexes/{MEILISEARCH_INDEXNAME}/settings/chat` 应与环境变量一致。
 
+v5 增补（§13.2.3）：后台「模型配置」保存时由 API 直接推送两项到 Meilisearch（workspace `source: "openAi"` 的 `baseUrl`/`apiKey`；default embedder 的 `url` = 生效 `apiBase` + `/embeddings`、`apiKey`、`request.model` = 生效 `embeddingModel`），不需要重跑脚本。`chat-setup.ts` 保留为幂等初始化/恢复入口，读取与运行时相同的生效值（DB 优先、DB 空回落 env，§13.2.2），因此后台改过的值不会被脚本用 env 覆盖。
+
 系统提示词（`prompts.system`，中文，作为脚本常量，改动走代码评审）：
 
 ```text
@@ -697,7 +713,7 @@ pages/chat/index.tsx                 route + head + 面包屑
 
 ### 7.3 前端约束
 
-- 浏览器只请求同源 `/api/chat/stream`；web 与 api 都不向浏览器暴露 `NEWAPI_*`、`MEILISEARCH_*`。
+- 浏览器只请求同源 `/api/chat/stream`（以及后台管理页的同源 BFF）；web 与 api 都不向浏览器暴露 `NEWAPI_*`、`MEILISEARCH_*`。后台配置 GET 只回 `hasApiKey`，管理员提交的新 `apiKey` 只走向 API，响应不回显。
 - 不新增任何以 `NEXT_PUBLIC_` / `VITE_` 开头的变量；页面代码不出现 newapi 域名。
 - `.env.example`（根目录与 `apps/api`）补新变量占位，`NEWAPI_API_KEY` 留空并注明「向运维索取，只配在 API 服务端」。
 
@@ -705,8 +721,9 @@ pages/chat/index.tsx                 route + head + 面包屑
 
 | 改什么 | 操作 |
 |---|---|
-| 模型、网关、embedder、语义权重、检索条数 | 改 env → 重跑 `chat-setup` → 滚动重启 api |
-| 超时、重试、限流、历史上限 | 改 env → 滚动重启 api |
+| 总开关、网关、API Key、对话模型、嵌入模型 | 后台 `/admin/meilisearch` 的「模型配置」tab 保存（写 `galrc_ai_chat_settings` 并推送 Meilisearch，§13.2.3）；或改 env 并把对应 DB 字段清空使其回落，再重跑 `chat-setup` |
+| 超时、重试、限流、配额、salt、历史上限 | 改 env → 滚动重启 api |
+| 语义权重、检索条数、default 之外的 embedder | 改 env → 重跑 `chat-setup` → 滚动重启 api |
 | 系统提示词、文档模板 | 改脚本常量 → 代码评审 → 部署时重跑 `chat-setup` |
 
 ---
@@ -720,11 +737,12 @@ pages/chat/index.tsx                 route + head + 面包屑
 - 文件、图片、语音的上传与语音输出
 - 文本内 `[n]` 编号引用与逐句引用
 - 标签索引、会社索引、攻略、论坛帖子的对话（只查 `galzy_games`）
-- 管理后台的对话配置界面（配置走 env + `chat-setup`）
+- ~~管理后台的对话配置界面（配置走 env + `chat-setup`）~~ 已由 v5 取代：模型与网关在 `/admin/meilisearch` 的「模型配置」tab（§13.2.4），用量统计在 `/admin/chat-stats`（§13.1.4）；超时、限流、配额、salt、检索参数仍留在 env，不做后台化
 - 答案缓存、预生成推荐问题
 - 英文或多语言提示词版本
 - 会话导出、整段复制（只提供单条回答复制）
 - 赞 / 踩等用户反馈收集
+- 用量统计的文本维度（问题/回答原文、来源）、导出与删除；悬浮客服面板里的会话列表与侧栏；R18 与 AI 免责提示（任务 #30 D5 不迁移）
 
 ### 8.2 取舍与理由
 
@@ -737,8 +755,9 @@ pages/chat/index.tsx                 route + head + 面包屑
 
 ### 8.3 已知限制
 
-- R18 过滤：索引 chat 设置的 `searchParameters` 不含 `filter`（已核对官方 OpenAPI），本期不能按用户偏好过滤。页面写明「回答基于全库条目」。后续方案：健康模式用第二个 workspace（在系统提示词里要求模型传 filter）或第二个不含 R18 的索引。**决策 D4 待用户确认。**
+- R18 过滤：索引 chat 设置的 `searchParameters` 不含 `filter`（已核对官方 OpenAPI），本期不能按用户偏好过滤。v5 按任务 #30 D5 已移除页面的 R18 提示与 AI 免责文案（§13.4），页面不再说明回答含 R18 条目。后续方案：健康模式用第二个 workspace（在系统提示词里要求模型传 filter）或第二个不含 R18 的索引。**决策 D4 已确认本期不做过滤；提示文案按 D5 移除。**
 - 费用：newapi 按 token 计费。登录用户按 §4.5 的每分钟限流反滥用（日限默认不限），游客按 20 次累计与 IP 维度上限控制；仍没有全局日预算，需要时在 newapi 侧设置额度上限。
+- 用量统计口径（v5）：`galrc_chat_usage` 的 token 来自上游 `usage`，缺失时为 NULL，只用于站内展示，不是计费账单；请求数包含 `finishReason='error'` 的失败尝试。
 
 ---
 
@@ -753,7 +772,7 @@ pages/chat/index.tsx                 route + head + 面包屑
 | A5 | `displayedAttributes` 为默认 `*`，来源文档含 `titles_obj`、`images` | 仓库内没有 `updateDisplayedAttributes` 调用 | G1 第 4 步 | 来源卡退化为 id + 链接，或补 displayedAttributes |
 | A6 | 模型上下文足以容纳 3 轮历史与 5×600 字节文档模板 | 官方建议 `limit` 3–5、模板默认 400 字节 | G1 第 7 步用 3 轮历史跑一次 | 降低历史轮数或模板字节 |
 | A7 | newapi 的流式响应是 OpenAI 兼容 SSE（`data:` 行 + `[DONE]`） | newapi 是 OpenAI 兼容网关 | G1 第 7 步 | 走路径 B 并在 api 侧做格式转换 |
-| A8 | API 容器能出网访问 `https://<newapi-host>` | 网关是公网地址 | 部署后 curl 一次 | 配出网代理或换内网地址 |
+| A8 | API 容器能出网访问 `https://<your-newapi-host>` | 网关是公网地址 | 部署后 curl 一次 | 配出网代理或换内网地址 |
 | A9 | cookie 经 `/api/chat/stream` 透传到 API 后 `auth` 宏能识别会话 | 与现有 BFF 同一 cookie 透传机制（`cookiePass`） | 迭代 1 冒烟 | 改用 Eden 客户端调用 |
 | A10 | 索引 chat 设置的 `searchParameters` 不支持 `filter` | 已核对官方 OpenAPI 的 `ChatSearchParams` | 已核对 | 无（按 §8.3 限制处理） |
 
@@ -777,6 +796,7 @@ pages/chat/index.tsx                 route + head + 面包屑
 - 迭代 2 用 mock SSE 开发，不依赖真实模型额度。
 - 评估员只在迭代 4 做正式验收；每批的完成条件由对应负责人自测并留记录。
 - 本表只覆盖 `/chat` 从无到有的四轮。会话列表存储与游客 20 次限额的迭代（数据层与迁移、游客路径、登录用户会话 CRUD、前端会话列表、收尾验收）见 `chat-history-spec.md` §11，排在迭代 1 之后衔接本表。
+- v5 增量（任务 #30 的 R1–R4）的迭代 7–12 见 §13.7。
 
 ---
 
@@ -841,6 +861,47 @@ pages/chat/index.tsx                 route + head + 面包屑
 | V6.1 | 刷新 `/chat`：游客会话与消息仍在（浏览器本地），登录用户会话从 API 恢复；DB 只新增 `chat-history-spec.md` §2 的三张表，无上传与语音入口 |
 | V6.2 | 请求与索引设置只涉及 `galzy_games`，没有其它索引 |
 
+### 需求 7 Chat 用量统计（v5，R1）
+
+| 编号 | 判定 |
+|---|---|
+| V7.1 | 登录用户与游客各完成一轮提问 → `galrc_chat_usage` 各新增 1 行：登录行 `userId`/`conversationId` 正确、`guestKeyHash` 为 NULL；游客行 `userId` NULL、`conversationId` NULL、`guestKeyHash` 为 64 位 hex；`model` 为该轮生效模型（字段与 `chat-history-spec.md` §12 T2/T3 一致） |
+| V7.2 | 删除会话后 `conversationId` 置 NULL 且行仍在；删除用户后 `userId` 置 NULL 且行仍在（同 T4）；门禁拒绝的请求（429/404/409）不产生行 |
+| V7.3 | `GET /chat/admin/usage/series` 返回的 `buckets[].date` 全部匹配 `^\d{4}-\d{2}-\d{2}$`；插入 `createdAt = 2026-12-20T16:30:00Z` 的行落入 `2026-12-21` 桶（Asia/Shanghai 次日 00:30）；代码检索确认分组用 `to_char(... AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD')`，无日期 `::text` 转换 |
+| V7.4 | 不传范围时默认 `to` = Asia/Shanghai 今天、`from` = 往前 6 天（共 7 桶，无请求日补 0）；预设 30 天与自定义可用；`from > to` 或跨度 > 366 天返回 400；`splitBy=model` 时顶层与每日均带 `models` 拆分，`none` 时不带；汇总数字与手写 SQL 一致（token NULL 按 0 累加） |
+| V7.5 | 用户排行默认按 `totalTokens` 降序；切换 `promptTokens`/`completionTokens`/`requests`/`lastUsedAt` 与升降序均生效；搜索昵称或邮箱命中对应用户；存在游客与已删用户时仅出现一行 `userId: null`、`name: "游客/已删除"`，其数值等于所有 `userId IS NULL` 行之和；带搜索词时该行不出现 |
+| V7.6 | 非管理员打开 `/admin/chat-stats` 被重定向首页，直接调用 `/chat/admin/usage/series` 与 `/chat/admin/usage/users` 返回 403；未登录 401；页面展示汇总、按日分桶图、模型拆分开关与排行表，切换筛选不整页刷新 |
+
+### 需求 8 大模型 API 配置入 DB（v5，R2）
+
+| 编号 | 判定 |
+|---|---|
+| V8.1 | `GET /chat/admin/settings` 响应无 `apiKey` 键、无任何密钥明文，只含 `hasApiKey`；DB 与 env 均无 key 时 `hasApiKey=false`；用 `your-newapi-api-key` 保存后对响应与日志 `grep` 该串无命中 |
+| V8.2 | 三态：PUT 不传 `apiKey` 保留 DB 原值；传 `""` 后 DB `api_key` 为 NULL（env 也空时 GET `hasApiKey=false`）；传 `your-newapi-api-key` 后写入且 GET 只回 `hasApiKey=true`；重复保存只有 `id=1` 一行；`updatedAt` 每次更新 |
+| V8.3 | 生效配置：DB `chatModel` 有值时 `/chat/stream` 发给 Meilisearch 的 `model` 等于它；清空后回落 `CHAT_MODEL`；DB `enabled=false` 时返回 503 `chat_disabled`，无行时回落 `CHAT_ENABLED`；超时/限流/配额/salt/检索参数仍随 env 变化且表内无对应列 |
+| V8.4 | `/admin/meilisearch` 出现「模型配置」tab（与 Embedders 并列，`?tab=model` 可直达）；保存成功后 `GET /chats/{workspace}/settings` 的 `baseUrl` = 生效 `apiBase` 且 `apiKey` 不回显；`GET /indexes/{index}/settings/embedders` 的 `default.url` = 生效 `apiBase` + `/embeddings`、`request.model` = 生效 `embeddingModel`、其余字段保持原值 |
+| V8.5 | 模拟 Meilisearch 不可达或任务失败：PUT 仍返回 200、DB 值与 `updatedAt` 已更新保留，响应 `sync.ok=false` 且带原因；页面显示「未同步：<原因>」；恢复后重新保存或 GET 得到 `sync.ok=true` |
+| V8.6 | 修改 `embeddingModel`：前端弹二次确认（文案含「全量重建索引」与「嵌入限流（429）」），取消不提交；未带 `confirmEmbeddingModelChange: true` 直接 PUT 返回 409 `embedding_model_change_unconfirmed` 且不写 DB；Embedders tab 显示主从说明，两 tab 不一致时「模型配置」tab 显示不一致提示 |
+
+### 需求 9 悬浮客服入口（v5，R3）
+
+| 编号 | 判定 |
+|---|---|
+| V9.1 | 在 `/`、`/games/...`、`/topics` 等公开页右下角出现固定圆形按钮（`MessageCircleIcon`，48×48，距右/下 16px）；`/chat`、`/admin`、`/admin/meilisearch`、`/auth/login` 的 DOM 中不存在该触发按钮 |
+| V9.2 | 点击触发按钮打开面板：1280×800 视口下面板约 400×600、距右/下 16px；375×812 视口下为近全屏底部面板（贴底、左右满宽、顶部留 16px）；顶栏左侧 `XIcon`、右侧 `Maximize2Icon`；面板内无会话列表、无侧栏、无新建/重命名/删除入口 |
+| V9.3 | 面板中已有会话时点 `Maximize2` → 跳到 `/chat?c=<该会话 id>`，`/chat` 初始化选中并显示该会话（登录用户经 `GET /chat/conversations/:id`，游客读 localStorage）；没有当前会话时跳 `/chat` 且不带 `c`；`/chat?c=<不存在或他人的 id>` 被忽略并按既有恢复规则打开 |
+| V9.4 | 登录用户在面板完成一轮并刷新 `/chat`（或反向）：同一会话与消息可见（服务端存储）；游客在面板完成一轮：`localStorage` 键 `galzy.chat.guest.v1` 的会话与 `activeId` 更新，`/chat` 打开同一会话，重开面板仍选中它 |
+| V9.5 | 同一游客 cookie 先在面板发 1 次、再在 `/chat` 发 1 次 → `galrc_chat_guest_quota.used` 恰好 +2（同 T9）；面板剩余次数显示与 `GET /api/chat/quota` 及 `done.guestQuota` 一致；第 20 次后两个入口输入区都换成「登录 / 注册」 |
+| V9.6 | 面板打开后按 `Esc` 关闭且焦点回到触发按钮；点 `X` 关闭同样把焦点还给触发按钮；刷新页面后默认关闭（不自动打开） |
+| V9.7 | 桌面「工具」下拉第一项仍是「AI 问答」并进入 `/chat`，与悬浮按钮并存（D4） |
+
+### 需求 10 移除顶部 ChatHeader（v5，R4）
+
+| 编号 | 判定 |
+|---|---|
+| V10.1 | `/chat` 的 DOM 不含 `ChatHeader` 渲染的标题块与说明块：`h1`「AI 问答」不出现（页面标题只见于面包屑「AI 问答」）；DOM 文本不含「含 R18 条目」「回答由 AI 生成，可能不准确」；`apps/web/src/components/chat/chat-header.tsx` 已删除且无任何 import |
+| V10.2 | 在 `/chat`、悬浮面板、空状态以及全站其他页面的可见文本中检索 R18 提示与 AI 免责文案均无命中（不迁移到别处） |
+
 ---
 
 ## 12. 参考资料
@@ -877,7 +938,350 @@ pages/chat/index.tsx                 route + head + 面包屑
 
 ---
 
-## 13. 变更记录
+## 13. 增量规格 v5（2026-12-20，任务 #30）：R1–R4
+
+任务 #30 的四项需求（编号 R1.1–R4.2）由用户于 2026-12-20 拍板（D1–D5）。本节与 `docs/chat-history-spec.md` §15 配套：表结构、迁移与数据层口径以该文档 §2.8–§2.9、§15 为准，本节写接口、页面、交互、配置与验收。原始需求与本节的对应关系：
+
+| 原始需求 | 本节条目 | 数据层（chat-history-spec.md） |
+|---|---|---|
+| R1.1 用量表与写入 | §13.1.1、§13.1.2 | §2.8、§15.1 |
+| R1.2 后台统计页 `/admin/chat-stats` | §13.1.3、§13.1.4 | §15.1.2 |
+| R1.3 Asia/Shanghai 自然日与 `to_char` 返回 | §13.1.5 | §15.1.3 |
+| R2.1 配置表与 GET/PUT、三态 apiKey | §13.2.1 | §2.9、§15.2.1 |
+| R2.2 运行期 DB 优先回落 env | §13.2.2 | §15.2.2 |
+| R2.3 `/admin/meilisearch` 新 tab「模型配置」与推送 | §13.2.3、§13.2.4 | §15.2.3 |
+| R3.1–R3.3 右下角悬浮客服入口 | §13.3 | §15.3 |
+| R4.1–R4.2 移除 `/chat` 顶部 ChatHeader | §13.4 | §15.4 |
+
+### 13.1 R1 Chat 用量统计
+
+#### 13.1.1 数据表 `galrc_chat_usage`（R1.1）
+
+新表 `galrc_chat_usage`，每次提问一行，登录与游客都写。列与约束（Drizzle 草稿与 `0040_*.sql` 迁移步骤见 `docs/chat-history-spec.md` §2.7.1、§2.8）：
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| `id` | serial | PRIMARY KEY | 代理键 |
+| `userId` | varchar(255) | NULL，外键 → `galrc_user(id)` ON DELETE SET NULL | 登录用户 id；游客行为 NULL；删除用户后置 NULL，行保留 |
+| `guestKeyHash` | varchar(64) | NULL | 游客行的浏览器 ID 哈希 `sha256(browserId)` 64 位 hex；登录用户行为 NULL；不存原始 browserId 与 IP |
+| `conversationId` | varchar(64) | NULL，外键 → `galrc_chat_conversations(id)` ON DELETE SET NULL | 登录用户行的会话 id；删除会话后置 NULL，统计不丢；游客行 NULL |
+| `model` | varchar(128) | NOT NULL，DEFAULT '' | 本轮生效模型名（DB `chatModel` 回落 `CHAT_MODEL`，§13.2.2） |
+| `promptTokens` | integer | NULL | 上游 `usage.promptTokens`，缺失为 NULL |
+| `completionTokens` | integer | NULL | 上游 `usage.completionTokens`，缺失为 NULL |
+| `totalTokens` | integer | NULL | 两者都有时取 `promptTokens + completionTokens`；上游单独给 total 时取上游值；都没有为 NULL |
+| `finishReason` | varchar(16) | NOT NULL，CHECK `finishReason IN ('stop','length','aborted','error')` | 结束原因（映射见 §13.1.2） |
+| `createdAt` | timestamptz | NOT NULL，DEFAULT now() | 带时区；取请求受理时刻（提问发生时间），不是写行时刻 |
+
+索引：`idx_galrc_chat_usage_created (createdAt)`、`idx_galrc_chat_usage_user_created (userId, createdAt)`。
+
+#### 13.1.2 写入规则（R1.1）
+
+- 通过全部门禁（`chat-history-spec.md` §4.4 第 1–7 步）的每一轮请求在结束时写 1 行；被门禁拒绝的请求（400/401/404/409/413/429/503）不写。
+- 登录与游客都写。登录行填 `userId`、`conversationId`；游客行 `userId = NULL`、`guestKeyHash = sha256(browserId)`、`conversationId = NULL`。
+- 结束方式映射：
+
+| 结束 | `finishReason` | token 字段 |
+|---|---|---|
+| `done`（`reason = stop`） | `stop` | `done.usage` 有则记 `promptTokens`/`completionTokens`/`totalTokens`，无则 NULL |
+| `done`（`reason = length`） | `length` | 同上 |
+| 客户端停止 / 断开 | `aborted` | 已收到的 usage 存在则记，否则 NULL |
+| 上游失败、首字节超时、流中空闲/总时长超时、流中断、任何未发出 `done` 的结束 | `error` | 已收到的 usage 存在则记，否则 NULL |
+
+- 游客配额被退回（`chat-history-spec.md` §4.4）不影响用量行：该轮仍记 1 行 `finishReason = 'error'`。
+- 写入不绑在会话落库事务上，独立 INSERT；若因会话已被删导致 `conversationId` 外键冲突，降级为 `conversationId = NULL` 再写一次。
+- 写入失败记一条 error 日志（`chat_usage_write_failed`，含 `requestId`），不改变已完成的响应。
+- 不做读缓存（仓库规则），统计查询直连 PostgreSQL；本期不设清理任务，行不删。
+
+#### 13.1.3 后台统计接口（R1.2，admin）
+
+路由挂在 `apps/api/src/modules/chat/`（同前缀 `/chat`，可拆到 `stats.ts` 并在 `index.ts` 挂载），全部要求 `isAdmin: true`：未登录 401，非管理员 403。
+
+**`GET /chat/admin/usage/series?from=YYYY-MM-DD&to=YYYY-MM-DD&splitBy=model|none`**
+
+- `from`、`to`：`^\d{4}-\d{2}-\d{2}$`，`from <= to`，跨度 ≤ 366 天；不合法 400 `bad_request`。
+- 默认（页面与接口一致）：不传时 `to` = Asia/Shanghai 今天，`from` = `to - 6 天`（最近 7 天，含首尾）；预设「最近 30 天」= `from = to - 29 天`。
+- `splitBy`：`none`（默认）或 `model`。
+- 200 响应：
+
+```json
+{
+  "range": { "from": "2026-12-14", "to": "2026-12-20", "timezone": "Asia/Shanghai" },
+  "totals": { "requests": 128, "promptTokens": 194000, "completionTokens": 31200, "totalTokens": 225200 },
+  "buckets": [
+    { "date": "2026-12-14", "requests": 12, "promptTokens": 18000, "completionTokens": 3000, "totalTokens": 21000 },
+    { "date": "2026-12-15", "requests": 0, "promptTokens": 0, "completionTokens": 0, "totalTokens": 0 }
+  ],
+  "models": [
+    { "model": "deepseek-v4.1-flash-1214", "requests": 128, "promptTokens": 194000, "completionTokens": 31200, "totalTokens": 225200 }
+  ]
+}
+```
+
+- `buckets` 覆盖区间内每一天（含无请求的 0 值日），按 `date` 升序。
+- `splitBy=model`：每个 bucket 追加 `models: [{ model, requests, promptTokens, completionTokens, totalTokens }]`，顶层 `models` 为整个区间的按模型汇总；`splitBy=none` 时两处 `models` 都省略。
+- 聚合口径：`requests = COUNT(*)`；token 合计对 NULL 按 0 累加（`SUM(COALESCE(col, 0))`）；响应不含任何问题/回答文本与来源。
+
+**`GET /chat/admin/usage/users?from&to&sort&order&search&limit&offset`**
+
+- `from`/`to` 范围口径同上（默认最近 7 天）；`sort` ∈ `totalTokens | promptTokens | completionTokens | requests | lastUsedAt`，默认 `totalTokens`；`order` ∈ `desc | asc`，默认 `desc`；`limit` 1–100 默认 20；`offset` ≥ 0 默认 0；不合法 400 `bad_request`。
+- `search`：可选，trim 后按 `galrc_user.name` / `galrc_user.email` 做 `ILIKE '%' || search || '%'`；传了 `search` 时结果不含「游客/已删除」汇总行。
+- 200 响应：
+
+```json
+{
+  "range": { "from": "2026-12-14", "to": "2026-12-20", "timezone": "Asia/Shanghai" },
+  "sort": "totalTokens",
+  "order": "desc",
+  "items": [
+    { "userId": "usr_abc", "name": "某个用户", "email": "u@example.com", "requests": 42, "promptTokens": 60000, "completionTokens": 9000, "totalTokens": 69000, "lastUsedAt": "2026-12-20T07:12:00.000Z" },
+    { "userId": null, "name": "游客/已删除", "email": null, "requests": 86, "promptTokens": 134000, "completionTokens": 22200, "totalTokens": 156200, "lastUsedAt": "2026-12-20T06:40:00.000Z" }
+  ],
+  "total": 13
+}
+```
+
+- 分组：`userId` 非空按用户聚合，`name`/`email` 取自 `galrc_user`；`userId IS NULL` 的全部行（游客与已删除用户，后者由 `ON DELETE SET NULL` 并入）合并为一行伪用户，固定 `userId: null`、`name: "游客/已删除"`、`email: null`。
+- 排序与分页作用在合并后的集合上（SQL CTE/`UNION ALL` 或等价实现）；`lastUsedAt` = 该组 `MAX(createdAt)`，输出 ISO 8601 UTC 字符串；`total` = 合并后的组数。
+
+#### 13.1.4 后台页面 `/admin/chat-stats`（R1.2）
+
+- 路由文件 `apps/web/src/pages/admin/chat-stats.tsx`：`defineRoute("/admin/chat-stats")`，`mode: "ssr"`，受 `pages/admin/route.tsx` 的管理端守卫约束；`seoMeta({ title: ADMIN_TITLE, noindex: true })`（同 `pages/admin/moderation.tsx`）。
+- 导航：`apps/web/src/components/admin/admin-nav.ts` 的「系统」分组新增 `{ to: "/admin/chat-stats", label: "问答统计", description: "Chat 请求量与 token 用量", keywords: ["chat", "usage", "token", "统计"] }`；侧栏、面包屑、⌘K 命令面板随单一配置源出现。
+- BFF：`apps/web/src/server/impl/admin/chat.ts` 新增 `adminGetChatUsageSeries`、`adminGetChatUsageUsers`、`adminGetChatSettings`、`adminUpdateChatSettings`；同源出口 `apps/web/src/server/admin/chat.ts`（`bffFn`，写法同 `server/admin/moderation.ts`）；新增后运行 `bun scripts/furin/gen-registry.mjs`。首屏数据在文档请求的 loader 取（`documentOnly`，同 `pages/admin/moderation.tsx`），站内切页由组件内 `useQuery` 请求，走 `@web/lib/admin/query-keys` 的新键。
+- 页面组件 `apps/web/src/components/admin/chat-stats-page.tsx`：
+  - 时间段选择：「最近 7 天」（默认）｜「最近 30 天」｜「自定义」（两个 `<input type="date">`）；右侧注明「时区：Asia/Shanghai」。
+  - 第一块「请求与 token」：4 个汇总数字（请求数、prompt tokens、completion tokens、total tokens）；按日分桶图（横轴为 `YYYY-MM-DD`）；「按模型拆分」开关（对应 `splitBy=model`），开启后显示区间按模型汇总表与每日堆叠。
+  - 第二块「用户用量排行」：表头可点排序（默认 `totalTokens` 降序，其余 `promptTokens`、`completionTokens`、请求数、最后使用时间）；搜索框（按昵称与邮箱，防抖 300ms）；分页每页 20；「游客/已删除」行与用户行同样式但不可点开。
+  - 状态：加载骨架、空数据（「所选时间段没有请求」）、错误卡片 + 重试；切换时间段/排序/搜索只重新请求对应 query，不整页刷新。
+- 权限：页面被管理端守卫拦截（未登录 302 `/auth/login?return_to=…`，非管理员回首页）；两个接口再做 `isAdmin` 判定。
+- 排除：不做导出、不做删除、不显示问题与回答正文、不提供单条请求明细。
+
+#### 13.1.5 时区与日期返回（R1.3）
+
+- 所有「日」按 Asia/Shanghai 自然日切分。范围过滤换算为 UTC 时间戳：`createdAt >= (from::date)::timestamp AT TIME ZONE 'Asia/Shanghai'` 且 `createdAt < ((to::date + 1)::timestamp AT TIME ZONE 'Asia/Shanghai')`（左闭右开），走 `idx_galrc_chat_usage_created`。
+- 分桶日期一律在 SQL 里用 `to_char("createdAt" AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD')` 生成，返回固定 `YYYY-MM-DD` 字符串。禁止 `("createdAt" AT TIME ZONE 'Asia/Shanghai')::date::text` 或任何依赖会话/服务器 DateStyle 的 `::text` 转换。
+- 「今天」由 `to_char(now() AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD')` 取得，不读服务器本地时区；无请求日期桶由 API 层补 0。
+- 单测边界：`createdAt = '2026-12-20T16:30:00Z'` 的行归入 `2026-12-21` 桶（Asia/Shanghai 次日 00:30）。
+
+### 13.2 R2 大模型 API 配置入 DB
+
+#### 13.2.1 数据表与接口（R2.1）
+
+单行表 `galrc_ai_chat_settings`（`id` 恒为 1），形状沿用 `galrc_ai_moderation_settings`（列 snake_case、接口字段 camelCase）。Drizzle 草稿与迁移见 `docs/chat-history-spec.md` §2.9、§2.7.1：
+
+| 列 | 接口字段 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|---|
+| `id` | — | integer | PRIMARY KEY，恒为 1 | 单行表；保存用 `INSERT ... ON CONFLICT (id) DO UPDATE` |
+| `enabled` | `enabled` | boolean | NOT NULL，DEFAULT false | 聊天总开关；行存在时生效值取行，不回落 |
+| `api_base` | `apiBase` | text | NOT NULL，DEFAULT '' | 网关基址（占位示例 `https://<your-newapi-host>/v1`）；空串回落 `NEWAPI_BASE_URL` |
+| `api_key` | `apiKey`（只写） | text | NULL | 网关密钥；NULL/空串回落 `NEWAPI_API_KEY`；读取接口永不回显 |
+| `chat_model` | `chatModel` | varchar(128) | NOT NULL，DEFAULT '' | 对话模型；空串回落 `CHAT_MODEL` |
+| `embedding_model` | `embeddingModel` | varchar(128) | NOT NULL，DEFAULT '' | 嵌入模型；空串回落 `CHAT_EMBED_MODEL`（默认 `BAAI/bge-m3`） |
+| `updated_at` | `updatedAt` | timestamptz | NOT NULL，DEFAULT now() | 每次保存更新 |
+
+**`GET /chat/admin/settings`**（admin，`isAdmin: true`）
+
+200 响应（永不包含 `apiKey` 的明文或掩码）：
+
+```json
+{
+  "enabled": true,
+  "apiBase": "https://<your-newapi-host>/v1",
+  "chatModel": "deepseek-v4.1-flash-1214",
+  "embeddingModel": "BAAI/bge-m3",
+  "hasApiKey": true,
+  "updatedAt": "2026-12-20T08:00:00.000Z",
+  "sync": { "ok": true, "issues": [] }
+}
+```
+
+- `enabled` / `apiBase` / `chatModel` / `embeddingModel` 返回**生效值**（DB 值，空则回落 env，§13.2.2），表单以它回填。
+- `hasApiKey` = DB `api_key` 非空，或 DB 为空且 `NEWAPI_API_KEY` 非空。`updatedAt` 无行时为 `null`。
+- `sync`：API 读取 Meilisearch 当前的 workspace 设置与 default embedder，与生效配置比较（§13.2.3）；`ok:false` 时 `issues` 列出差异项与原因（如「workspace.baseUrl 与保存值不一致」「Meilisearch 不可达：<原因>」）。Meilisearch 不可达时 GET 仍返回 200 与配置，只把异常写进 `sync`。
+
+**`PUT /chat/admin/settings`**（admin，`isAdmin: true`）
+
+请求体（全部可选，部分更新）：
+
+```json
+{
+  "enabled": true,
+  "apiBase": "https://<your-newapi-host>/v1",
+  "apiKey": "your-newapi-api-key",
+  "chatModel": "deepseek-v4.1-flash-1214",
+  "embeddingModel": "BAAI/bge-m3",
+  "confirmEmbeddingModelChange": true
+}
+```
+
+- 校验：`enabled` 布尔；`apiBase` ≤ 500，非空时必须 `http://` 或 `https://` 开头（去掉尾部 `/` 归一化），空串清空；`chatModel` / `embeddingModel` ≤ 128，空串清空；`apiKey` ≤ 500（保存前 trim，去掉粘贴的 `Bearer ` 前缀）。不合规 400 `bad_request`。
+- `apiKey` 三态（已确认）：**不传（undefined）= 保留 DB 原值；传空串 `""` = 清空（写 NULL，此后回落 env `NEWAPI_API_KEY`）；传非空 = 覆盖（trim 后写入）**。
+- 空串语义：`apiBase` / `chatModel` / `embeddingModel` 传空串或只含空白 = 清空 DB 值并回落 env；不传则保留。
+- `embeddingModel` 二次确认：本次提交使生效 `embeddingModel` 变化（对比保存前生效值）且请求体没有 `confirmEmbeddingModelChange: true` → 409 `{ code: "embedding_model_change_unconfirmed", message: "修改嵌入模型需要重建索引，请确认后保存", requestId }`，不写 DB、不推送。
+- 保存顺序：先写 DB（单行 upsert，含 `updatedAt = now()`，事务内）→ 再推送 Meilisearch（§13.2.3）。推送失败不回滚 DB。
+- 200 响应：与 GET 同形的视图（含 `hasApiKey`、`updatedAt`、`sync`）；`sync.ok:false` 时 HTTP 仍为 200，原因在 `sync.issues`。
+
+#### 13.2.2 运行期配置合并（R2.2）
+
+- 运行期 `getChatConfig` 改为 DB 优先、DB 空回落环境变量：落地为异步 `getChatConfig()`，读 `galrc_ai_chat_settings` 的 id=1 行后与 env 基线合并（现有同步的 env 读取抽成纯函数 `readEnvChatConfig(env)` 供单测）；路由入口每轮调用一次并在本轮复用。合并规则：
+
+| 项 | 生效值规则 | env 回落变量 |
+|---|---|---|
+| 总开关 | 行存在 → 行的 `enabled`（不回落）；行不存在 → env | `CHAT_ENABLED` |
+| 网关基址 | 行 `api_base` 非空 → 行值；否则 env | `NEWAPI_BASE_URL` |
+| 网关密钥 | 行 `api_key` 非空 → 行值；否则 env | `NEWAPI_API_KEY` |
+| 对话模型 | 行 `chat_model` 非空 → 行值；否则 env | `CHAT_MODEL` |
+| 嵌入模型 | 行 `embedding_model` 非空 → 行值；否则 env | `CHAT_EMBED_MODEL`（默认 `BAAI/bge-m3`） |
+
+- 运行期用到生效值的点：`/chat/stream` 总开关（关闭时仍 503 `chat_disabled`）与发给 Meilisearch 的 `model`；路径 B 的 `/chat/completions` 基址与 Key；`chat-setup.ts` 读取同一生效值。路径 A 下 `apiBase`/`apiKey` 的运行期作用点在 Meilisearch（保存时推送，§13.2.3）。
+- 仍只由 env 决定、不进 DB、后台不提供修改：超时（`CHAT_FIRST_BYTE_TIMEOUT_MS`、`CHAT_IDLE_TIMEOUT_MS`、`CHAT_TOTAL_TIMEOUT_MS`）、重试（`CHAT_MAX_RETRIES`、`CHAT_RETRY_BASE_MS`）、限流（`CHAT_RATE_LIMIT_*`、`CHAT_GUEST_IP_*`）、游客配额与开关（`CHAT_GUEST_ENABLED`、`CHAT_GUEST_QUOTA_LIMIT`）、哈希盐（`CHAT_GUEST_HASH_SALT`）、历史与生成参数（`CHAT_MAX_HISTORY_*`、`CHAT_MAX_MESSAGE_CHARS`、`CHAT_TEMPERATURE`、`CHAT_MAX_TOKENS`）、检索参数（`CHAT_WORKSPACE`、`CHAT_EMBEDDER`、`CHAT_SEMANTIC_RATIO`、`CHAT_SOURCE_LIMIT`）。
+- 不做读缓存（仓库规则）：每轮请求实时做一次单行主键查询，`getChatConfig()` 在请求入口调用一次并在本轮内复用；GET/PUT 与它共用同一合并函数。
+- 密钥永不出现在日志、响应、错误信息里。
+
+#### 13.2.3 保存后推送 Meilisearch（R2.3）
+
+`PUT /chat/admin/settings` 写库成功后由 API 直接调用 Meilisearch（现有 `apps/api/src/libs/meilisearch/index.ts` 客户端），两步都做：
+
+1. **workspace**：`PATCH /chats/{CHAT_WORKSPACE}/settings`，body `{ source: "openAi", baseUrl: 生效 apiBase, apiKey: 生效 apiKey }`；不传 `prompts`，保留已有系统提示词。
+2. **default embedder**：先 `GET /indexes/{MEILISEARCH_INDEXNAME}/settings/embedders` 读现有 `default` 配置，只覆盖 `url = 生效 apiBase（去尾部 /）+ "/embeddings"`、`apiKey = 生效 apiKey`、`request.model = 生效 embeddingModel`，其余字段（`source: "rest"`、`request.input`、`response`、`documentTemplate` 等）原样保留；`default` 不存在时按 `chat-setup.ts` 的完整嵌入器形状创建（嵌入器名仍取 `CHAT_EMBEDDER`，默认 `default`）。然后 `PATCH /indexes/{MEILISEARCH_INDEXNAME}/settings/embedders`。
+3. 两个 PATCH 返回的 `taskUid` 都等到任务终态（`succeeded` / `failed` / `canceled`），单任务超时 30s。
+
+规则：
+
+- 保存时生效 `apiBase` 或生效 `apiKey` 为空（DB 与 env 都没有）：跳过对应推送并写入 `sync.issues`（「未配置网关地址」/「未配置 API Key」），DB 值仍保存。
+- 任一 PATCH 失败、任务失败或超时：**保留 DB 值（不回滚）**，`sync = { ok: false, issues: ["workspace: <状态码或任务错误>", "embedder: <…>"] }`，接口仍返回 200；页面在保存结果处显示「未同步：<原因>」。
+- 下一次保存成功且两步都 succeeded 后 `sync.ok = true`，提示消失；刷新后 GET 重新比对得出同样结论。
+- `embeddingModel` 变更保存成功后**不自动重建索引**；页面提示「嵌入模型已更改，需要在 Meilisearch 重建 `galzy_games` 索引后生效」。重建在既有索引重建入口或运维执行，已知嵌入接口限流（429），重建期间语义检索质量可能下降。
+- 日志与错误信息只记 `baseUrl` 与失败原因，不记 `apiKey`；测试占位密钥一律用 `your-newapi-api-key`。
+- 密钥不进浏览器：GET 只回 `hasApiKey`，页面只提交管理员新输入的值。
+
+#### 13.2.4 `/admin/meilisearch` 新 tab「模型配置」（R2.3）
+
+- `apps/web/src/pages/admin/meilisearch.tsx` 的 `MEILI_TABS` 加 `"model"`（与 `"embedders"` 并列），`TabsTrigger` 文案「模型配置」，`<TabsContent value="model">` 渲染 `apps/web/src/components/admin/meilisearch/model-config-tab.tsx`。tab 状态仍走 `useShallowSearch`（`?tab=model` 可刷新/分享，不重挂载页面）。
+- 表单字段（初值来自 `GET /chat/admin/settings`）：
+
+| 字段 | 控件 | 说明 |
+|---|---|---|
+| `enabled` | 开关 | 生效值回填；保存后立即影响 `/chat/stream` 总开关 |
+| `apiBase` | 单行输入 | 占位 `https://<your-newapi-host>/v1`；清空即回落 env |
+| `apiKey` | 密码输入 + 「清空密钥」按钮 | 永不回填；占位文案按 `hasApiKey` 显示「已配置，留空保持不变」或「未配置」；不输入 = 保留，输入 = 覆盖，点「清空密钥」= 提交空串 |
+| `chatModel` | 单行输入 | 占位 `deepseek-v4.1-flash-1214`；清空即回落 env |
+| `embeddingModel` | 单行输入 | 占位 `BAAI/bge-m3`；改它触发二次确认 |
+
+- 保存流程：脏值检测（baseline 写法同 `EmbeddersTab`，密钥不进 baseline）；若 `embeddingModel` 与初值不同 → 弹确认对话框「修改嵌入模型将改变 `galzy_games` 的向量，需要全量重建索引；嵌入接口已知会限流（429），重建耗时较长，期间语义检索质量可能下降。确认修改？」→ 确认后才提交且带 `confirmEmbeddingModelChange: true`，取消不提交。
+- 保存结果：成功且 `sync.ok` → toast「已保存并同步到 Meilisearch」；`sync.ok:false` → 页面顶部常驻告警条「未同步：<issues 摘要>」，同时 toast 提示已保存但未同步；字段以响应回填并刷新缓存。GET 的 `sync.ok:false` 同样显示告警条。`embeddingModel` 变更成功时另提示需重建索引。
+- **与 Embedders tab 的主从关系（两者写同一份 `default` embedder 配置）**：
+  - 主：**「模型配置」tab 是模型与端点的设置入口**，保存时按 §13.2.3 覆盖 `default` embedder 的 `url`、`apiKey`、`request.model` 与 workspace 的 `baseUrl`、`apiKey`。
+  - 从：**「Embedders tab」是 Meilisearch 实时配置的查看与应急手工编辑入口**，保留现有功能；顶部加一行说明：「`default` 嵌入器的地址、密钥与模型由「模型配置」tab 管理；这里的手工修改会在下一次保存「模型配置」时被覆盖。」
+  - 冲突判定：两处都以 Meilisearch 当前值为准显示；`GET /chat/admin/settings` 的 `sync.ok=false` 时「模型配置」tab 提示与 Meilisearch 当前配置不一致（含被 Embedders tab 手改导致的情况）。最近一次保存者生效，不做双向同步，也不禁止 Embedders tab 编辑。
+
+### 13.3 R3 右下角悬浮客服入口
+
+#### 13.3.1 显示范围与定位（R3.1）
+
+- 新组件 `apps/web/src/components/chat/chat-widget.tsx`，挂在 `pages/__root.tsx` 的 `AppChrome` 非 `/admin` 分支内（与 `Header` 同级），所有使用 `AppChrome` 的公开页可用。
+- 不显示路径：`/chat`（含 `/chat/`）、`/admin` 及 `/admin/*`（`AppChrome` 对 admin 本就提前返回）、登录页 `/auth/login`（需求文本里的 `/login`；仓库实际登录路由是 `/auth/login`，无 `/login` 路由。规划补定 P：同属账号流程的 `/auth/signup*`、`/auth/forgot-*` 一并隐藏）。判定用 `usePathname()` 前缀匹配。
+- 触发按钮：固定右下角 `position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 40`；48×48 圆形按钮，图标 `MessageCircleIcon`（`lucide-react`），`aria-label="AI 客服"`、`aria-expanded`、`aria-controls` 指向面板 id。
+- 每次页面加载默认关闭：打开状态不写入 localStorage / sessionStorage / cookie，刷新或重新进入站点后仍关闭。
+
+#### 13.3.2 面板形态（R3.1）
+
+- 桌面（视口宽 ≥ 640px）：打开后固定面板约 **400×600**，距右边 16px、距下边 16px（`width: 400px; height: 600px; max-height: calc(100dvh - 32px); max-width: calc(100vw - 32px)`），圆角 + 边框 + 阴影；打开时隐藏触发按钮，关闭后恢复。
+- 窄屏（视口宽 < 640px）：近全屏底部面板 `position: fixed; left: 0; right: 0; bottom: 0; height: calc(100dvh - 16px)`（顶部留 16px 圆角），宽度占满，底部留 `env(safe-area-inset-bottom)` 内边距。
+- 顶栏（两条断点共用）：左侧关闭按钮 `XIcon`（`aria-label="关闭"`），右侧全屏按钮 `Maximize2Icon`（`aria-label="全屏"`）；中间显示当前会话标题（无会话时显示「AI 问答」）。
+- 面板内容：消息区 + 输入区（复用现有 `chat-messages` / `chat-composer` / `chat-error-card` 等）；**没有会话列表、没有侧栏、没有新建/重命名/删除入口**。
+- 层级 `z-40`，低于站点 Header 下拉与弹窗（`z-50`）；窄屏打开时锁背景滚动。
+
+#### 13.3.3 与 `/chat` 共用状态、会话与配额（R3.2、R3.3）
+
+- 共用实现：把 `chat-page` 的会话加载、发送/停止、流式渲染、错误与配额逻辑抽成共用容器（如 `components/chat/chat-surface.tsx`，props 控制是否渲染侧栏与移动顶栏），面板与 `chat-page` 都渲染它；不复制第二份流式实现。
+- 身份：登录判定用 `useAuthSession()`（现有写法）。
+- 登录用户：会话走服务端（`chat/conversations.*` BFF 的 CRUD 与 `GET /chat/conversations/:id`），发送走 `POST /api/chat/stream`；当前会话沿用偏好键 `galzy.chat.active.v1` 的 `conversationId`（与 `/chat` 同一个键），不在列表时回落列表第一项，没有会话时是空状态（不预建空会话，首条消息先 `create()`）。
+- 游客：会话与 `activeId` 走 localStorage 键 `galzy.chat.guest.v1`（结构、降级、`storage` 事件同 `chat-history-spec.md` §6.4–§6.5）；打开面板时选中 `activeId` 对应会话，没有则取 `updatedAt` 最新的，没有会话则空状态；首条消息用新 UUID 建本地会话（同 `/chat`）。关闭面板不丢会话，重开仍选中同一 `activeId`。
+- 游客 20 次配额共用：配额键仍是 `(browserId cookie, ipHash)`，服务端不看入口；面板与 `/chat` 发问扣同一条 `galrc_chat_guest_quota`。面板打开时与 `/chat` 一样显示「游客剩余 N/20 次」（首屏 `GET /api/chat/quota`，每次 `done.guestQuota` 更新）；到限后输入区换成「登录 / 注册」（`/auth/login?return_to=/chat`），两个入口都拦；`guest_ip_rate_limited` / `guest_quota_unavailable` 的提示条文案同 §6.6。
+- 全屏并带当前会话（R3.2）：点 `Maximize2` → 以当前会话 id 跳 `/chat?c=<id>`（没有当前会话时跳 `/chat` 不带参数）；跳转即卸载面板（`/chat` 不显示悬浮触发按钮）。若点击时仍在生成：先按现有停止路径结束本轮（abort，保留已收到文本；游客写 localStorage，登录用户由服务端落库 `finishReason='aborted'`），再跳转，`/chat` 打开该会话并显示部分回答。
+- `/chat` 读取查询参数 `c`（R3.2）：仅在初始化时读一次。登录用户：`c` 为当前用户拥有的会话（列表命中或 `GET /chat/conversations/:id` 返回 200）则选中它；404/不存在则忽略并走既有恢复规则（偏好 → 列表第一项 → 空状态）。游客：localStorage 里存在该 `id` 的会话则选中，否则忽略。选中后不改写 URL 去掉 `c`，后续切换会话也不更新 URL（避免污染浏览器历史）。
+
+#### 13.3.4 关闭与焦点（R3.1）
+
+- 点击触发按钮打开面板并置 `aria-expanded="true"`；打开后焦点移到面板内第一个可聚焦控件（桌面优先输入框，窄屏优先关闭按钮）。
+- 点顶栏左侧 `X` 或按 `Esc`：面板关闭，`aria-expanded="false"`，**焦点回到触发按钮**（触发按钮重新渲染后 `focus()`）。
+- 关闭面板不中断已在进行的流（点全屏跳转除外，按 §13.3.3 停止）。
+- 无障碍：面板容器 `role="dialog"`、`aria-label="AI 客服"`；非模态不设 `aria-modal="true"`，不强制焦点陷阱（Tab 可离开面板）。
+
+#### 13.3.5 与原有入口并存（R3.3 / D4）
+
+- 桌面「工具」下拉面板第一项「AI 问答」→ `/chat` 保留（`nav-config.ts` 的 `toolMenuKeys` 仍为 `["chat", "tools", "plate"]`）；移动端工具分组与 `/tools` 页工具卡保留。悬浮入口不替换、不隐藏这些入口。
+
+#### 13.3.6 排除（R3）
+
+- 面板内不做会话列表、侧栏、新建/重命名/删除、历史搜索；
+- 不新增游客身份或配额维度（沿用 `galzy_guest_id` cookie 与 `(browserId, ipHash)`）；
+- 不持久化打开状态，不提供拖拽移动位置或可配置边距。
+
+### 13.4 R4 移除 `/chat` 顶部 ChatHeader（D5）
+
+#### 13.4.1 删除范围（R4.1）
+
+- 删除 `apps/web/src/components/chat/chat-header.tsx` 整个文件，并移除 `apps/web/src/components/chat/chat-page.tsx` 中的 import 与 `<ChatHeader />` 渲染。
+- 被删除内容（整块，不保留子项）：`<h1>AI 问答</h1>` 标题、R18 提示「回答基于全库条目检索生成（含 R18 条目，不按个人偏好过滤），请自行甄别。」、AI 免责文案「回答由 AI 生成，可能不准确；请以引用的游戏条目为准。」。
+- 页面标题只由 `apps/web/src/pages/chat/index.tsx` 的面包屑「AI 问答」承担（`BreadcrumbPage`）；`head` 的 `title: "AI 问答 | GalZY"` 不变。删除后消息区直接接在面包屑下，移动端 `chat-mobile-bar` 保留。
+
+#### 13.4.2 不迁移与排除（R4.2）
+
+- R18 提示与 AI 免责文案不迁移到面包屑、空状态、输入区、页脚、悬浮面板或任何其他页面；`/chat` 与悬浮面板的 DOM 文本不再含「R18」与「可能不准确」。
+- 不新增替代的标题块或说明条；不改 `chat-empty.tsx` 的标题与副标题（保留既有「问问 GalZY」与检索说明）。
+- 不改变接口、数据与错误码。
+
+### 13.5 假设（v5 增量）
+
+| 编号 | 假设 | 依据 | 验证方法 | 不成立时 |
+|---|---|---|---|---|
+| A11 | Meilisearch 的 `PATCH /chats/{workspace}/settings` 只传 source/baseUrl/apiKey 时不会清空已有 `prompts.system` | §2.4 官方 PATCH 是部分更新 | 保存模型配置后 `GET /chats/{workspace}/settings` 仍含原有 prompts | 推送前先 GET 现有 prompts 并一起回传 |
+| A12 | 覆盖 default embedder 的 `url`/`apiKey`/`request.model` 不需要重建索引即生效（仅 `embeddingModel` 变更需重建） | Meilisearch 嵌入器设置更新即时生效 | 改 apiBase/apiKey（同模型）后普通混合搜索仍 200 且请求打到新地址 | 任何 embedder 变更都提示重建索引 |
+| A13 | 每轮 1 行的 `galrc_chat_usage` 在现有流量下用两个索引即可满足两条统计查询 | 数据量级与查询形状（§13.1.3、§13.1.5） | 用 10 万行样本 EXPLAIN 两条统计 SQL 走索引 | 增加按日预聚合表或物化视图 |
+| A14 | 删除 `ChatHeader` 后没有测试依赖它的文案 | 仓库测试检索 | 跑 `bun --cwd apps/web test` | 更新断言为校验面包屑标题 |
+
+### 13.6 与既有条目的修订清单（v5）
+
+| 既有条目 | 改动 |
+|---|---|
+| 状态行 | 去掉「待评审」，改为 v5 定稿 |
+| §1.5、§1.6 | R18 提示与导航状态更新；新增 1.7–1.10 与 D1–D5 拍板记录 |
+| §3.6、§7.3 | apiKey 落点扩为进程 env + DB 列 + Meilisearch；后台 GET 只回 `hasApiKey` |
+| §5.1 | 增 `?c=` 查询参数行 |
+| §5.2 | 工具下拉入口保留并存；新增后台导航与 tab |
+| §5.4、§6.7 | 删 `chat-header.tsx` 与免责声明行；悬浮组件归属 |
+| §7.1 | `CHAT_ENABLED`/`NEWAPI_*`/`CHAT_MODEL` 改为回落默认，新增 `CHAT_EMBED_MODEL`；列明不进 DB 的变量 |
+| §7.2、§7.4 | 配置以后台保存为主，脚本读生效值 |
+| §8.1、§8.3 | 撤销「管理后台对话配置界面」非目标；增 v5 排除项；R18 提示移除、统计口径非账单 |
+| §10 | 指向 §13.7 的迭代 7–12 |
+| §11 | 增 V7–V10 |
+| 全篇占位 | 统一为 `https://<your-newapi-host>/v1` 与测试密钥 `your-newapi-api-key` |
+
+### 13.7 迭代计划（v5 增量）
+
+角色同 §10（后端工程师、前端工程师、运维、评估员）。前 6 批不变；v5 新增批次如下：
+
+| 批次 | 目标 | 负责人角色 | 前置依赖 | 交付物 | 完成条件 |
+|---|---|---|---|---|---|
+| 迭代 7：迁移与两表 | `galrc_chat_usage` 与 `galrc_ai_chat_settings` 可建可回滚 | 后端工程师 | 现有 chat 模块与迁移 0039（基线 266d2a3） | `apps/api/src/db/schema/chat.ts` 增两表；`drizzle/0040_*.sql`；`db:generate`/`db:up`/`db:check` 记录 | `chat-history-spec.md` §12 T1、T7 的迁移与字段检查通过 |
+| 迭代 8：R1 用量写入与统计接口 | 每轮落 1 行，两个统计接口可用 | 后端工程师 | 迭代 7 | `/chat/stream` 结束钩子写 `galrc_chat_usage`；`GET /chat/admin/usage/series`、`/usage/users` 与 `isAdmin`；`to_char` 分桶 | §11 V7.1–V7.3、V7.5（接口部分）；T2–T5 |
+| 迭代 9：R2 配置接口与推送 | 后台可读写配置并推送 Meilisearch | 后端工程师 | 迭代 7；联调环境 Meilisearch 可达 | `GET/PUT /chat/admin/settings`、`getChatConfig()`、三态 apiKey、embedding 变更 409、两步推送与 `sync` 上报 | §11 V8.1–V8.3、V8.5（接口部分）；T6–T8 |
+| 迭代 10：R1/R2 后台页面 | `/admin/chat-stats` 与「模型配置」tab 可用 | 前端工程师（后端配合） | 迭代 8、9 | `pages/admin/chat-stats.tsx`、`admin-nav.ts` 新项、`server/{impl/admin,admin}/chat.ts` + 注册表、`chat-stats-page.tsx`、`model-config-tab.tsx`、`meilisearch.tsx` 新 tab、Embedders tab 主从说明 | §11 V7.4、V7.6、V8.4、V8.6 |
+| 迭代 11：R3 悬浮入口 | 公开页悬浮入口可用并与 `/chat` 共用状态 | 前端工程师 | 现有 chat 页面与会话存储已实现（基线 266d2a3）；可与迭代 10 并行 | `chat-widget.tsx`、共用容器抽取、根布局挂载、`/chat` 读 `c` 参数、Esc/焦点处理 | §11 V9.1–V9.7；T9 |
+| 迭代 12：R4 移除与验收 | 全部 v5 项验收 | 前端工程师 + 后端工程师；评估员验收 | 迭代 7–11 | 删除 `chat-header.tsx` 与引用、文案清理、日志/密钥检查记录、逐项验收结论 | §11 V10.1–V10.2 与 V7–V9 全项；评估员给出 PASS / ISSUES / BLOCKED |
+
+批次约定：
+
+- 迭代 8 结束冻结两个统计接口的响应形状（字段只增不改）。
+- 迭代 10 与迭代 11 可并行，互不依赖。
+- 迭代 9 的推送联调只用占位值 `https://<your-newapi-host>/v1` 与 `your-newapi-api-key`，不写真实密钥。
+- 评估员只在迭代 12 做 v5 的正式验收；每轮完成条件由负责人自测并留记录。
+
+---
+
+## 14. 变更记录
 
 | 日期 | 版本 | 变更 |
 |---|---|---|
@@ -885,3 +1289,4 @@ pages/chat/index.tsx                 route + head + 面包屑
 | 2026-12-19 | v2 | 按 `docs/chat-history-spec.md` 修订：D2 改为游客可发问（20 次限额 + IP 兜底）；§1.4/§3.4/§8.1/§8.2 改为会话持久化（游客本地、登录入库）；§3.1/§3.5/§4.1/§4.4/§4.5/§6.1/§6.6 增补游客身份、限额、错误码与 `guestQuota`；§5.3/§5.4 改写为游客可发问并增会话侧栏；§7.1 增 6 个环境变量并改 `CHAT_RATE_LIMIT_PER_DAY` 默认值为 0；§11 的 V3.3/V6.1 随之改写 |
 | 2026-12-19 | v3 | 按 `chat-history-spec.md` §13 的已确认决策定稿：`CHAT_RATE_LIMIT_PER_MIN` 与 `CHAT_GUEST_IP_PER_MIN` 默认值由 10 上调为 50（§4.5、§7.1）；游客身份维持 (浏览器 ID, IP) 组合键、不引入浏览器指纹（§4.5 游客段）；登录后本地游客会话不显示但保留、退出登录后可见（§5.3、§8.1） |
 | 2026-12-20 | v4 | 按 `chat-history-spec.md` v3（§4.6、§12 G7）同步 §4.5 游客失败策略段：Redis 已启用但故障时，登录用户请求返回 409 `busy`（既有 `acquireChatLock` 行为，本特性不改），游客仍为 503 `guest_quota_unavailable` |
+| 2026-12-20 | v5 | 按任务 #30 用户拍板 D1–D5 写入 R1–R4 增量（§13）：R1 `galrc_chat_usage` 与 `/admin/chat-stats`（§13.1）；R2 `galrc_ai_chat_settings`、`/admin/meilisearch` 新 tab「模型配置」与 Meilisearch 推送（§13.2）；R3 右下角悬浮客服入口、`/chat?c=<id>` 与原工具入口并存（§13.3）；R4 移除 ChatHeader 且不迁移 R18/AI 免责文案（§13.4）；同步修订状态行与 §1、§3.6、§5.1、§5.2、§5.4、§6.7、§7.1、§7.2、§7.3、§7.4、§8.1、§8.3、§10、§11（V7–V10），占位域名统一 `https://<your-newapi-host>/v1`、测试密钥 `your-newapi-api-key` |
