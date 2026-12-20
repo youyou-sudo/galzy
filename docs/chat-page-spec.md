@@ -7,7 +7,7 @@
 | 适用仓库 | galzy（apps/api、apps/web） |
 | 依据 | 任务 #18；Meilisearch 官方文档（抓取时间 2026-12-19，文档 OpenAPI 标注版本 1.60.2）；本仓库现有代码 |
 | 交付物 | 本文档（`docs/chat-page-spec.md`） |
-| 相关规格 | `docs/chat-history-spec.md`（会话列表存储、游客身份与 20 次提问限额；本文决策表 1.3/1.4 与 §3.1、§3.4、§3.5、§3.6、§4.1、§4.5、§5.3、§5.4、§6.1、§6.6、§7.1、§8.1、§11 的相关条目已按它修订，见本文 §13 变更记录 v2；每分钟上限与 Q1–Q3、游客身份的定稿见 v3） |
+| 相关规格 | `docs/chat-history-spec.md`（会话列表存储、游客身份与 20 次提问限额；本文决策表 1.3/1.4 与 §3.1、§3.4、§3.5、§3.6、§4.1、§4.5、§5.3、§5.4、§6.1、§6.6、§7.1、§8.1、§11 的相关条目已按它修订，见本文 §13 变更记录 v2；每分钟上限与 Q1–Q3、游客身份的定稿见 v3；Redis 故障时登录用户 409 `busy` 的对应描述见 v4） |
 
 本文档只写规格，不包含实现代码，也不代替评估员验收。凡属推断而非已验证事实的内容标为「假设 A#」，在 §9 汇总并写明依据与验证方法。
 
@@ -431,7 +431,7 @@ content-type: application/json
 - 硬配额：同一 (浏览器 ID, IP) 累计 20 次（`CHAT_GUEST_QUOTA_LIMIT`），记 PostgreSQL `galrc_chat_guest_quota`，累计不重置；满额返回 429 `guest_limit_reached`。
 - IP 维度：同一 IP 每 UTC 日 60 次（`CHAT_GUEST_IP_DAILY_LIMIT`）、每分钟 50 次（`CHAT_GUEST_IP_PER_MIN`，v3 由 10 上调），记 Redis，超限返回 429 `guest_ip_rate_limited` + `Retry-After`。游客身份维持 (浏览器 ID, IP) 组合键，不引入浏览器指纹（`chat-history-spec.md` §3、§13）。
 - 游客在途并发：键 `chat:inflight:guest:{browserId}`。
-- 失败策略与登录用户不同：Redis 已启用但故障时游客请求返回 503 `guest_quota_unavailable`，不静默放行；Redis 未启用的开发模式下 IP 维度用进程内 Map 计数，硬配额照常查库。
+- 失败策略与登录用户不同：Redis 已启用但故障时游客请求返回 503 `guest_quota_unavailable`，不静默放行；同一故障下登录用户的在途锁获取失败（`acquireChatLock` → `acquireLockKv` 经 `safeRedisOp` 降级为 `false`），请求返回 409 `busy`，属既有行为、本特性不改（`chat-history-spec.md` §4.6、§12 G7）；Redis 未启用的开发模式下 IP 维度用进程内 Map 计数，硬配额照常查库。
 
 ### 4.6 超时与重试
 
@@ -884,3 +884,4 @@ pages/chat/index.tsx                 route + head + 面包屑
 | 2026-12-19 | v1 | 初稿：接口形态与适配归属、数据流、页面与路由、交互与状态、配置清单、非目标、假设、迭代计划、验收清单 |
 | 2026-12-19 | v2 | 按 `docs/chat-history-spec.md` 修订：D2 改为游客可发问（20 次限额 + IP 兜底）；§1.4/§3.4/§8.1/§8.2 改为会话持久化（游客本地、登录入库）；§3.1/§3.5/§4.1/§4.4/§4.5/§6.1/§6.6 增补游客身份、限额、错误码与 `guestQuota`；§5.3/§5.4 改写为游客可发问并增会话侧栏；§7.1 增 6 个环境变量并改 `CHAT_RATE_LIMIT_PER_DAY` 默认值为 0；§11 的 V3.3/V6.1 随之改写 |
 | 2026-12-19 | v3 | 按 `chat-history-spec.md` §13 的已确认决策定稿：`CHAT_RATE_LIMIT_PER_MIN` 与 `CHAT_GUEST_IP_PER_MIN` 默认值由 10 上调为 50（§4.5、§7.1）；游客身份维持 (浏览器 ID, IP) 组合键、不引入浏览器指纹（§4.5 游客段）；登录后本地游客会话不显示但保留、退出登录后可见（§5.3、§8.1） |
+| 2026-12-20 | v4 | 按 `chat-history-spec.md` v3（§4.6、§12 G7）同步 §4.5 游客失败策略段：Redis 已启用但故障时，登录用户请求返回 409 `busy`（既有 `acquireChatLock` 行为，本特性不改），游客仍为 503 `guest_quota_unavailable` |

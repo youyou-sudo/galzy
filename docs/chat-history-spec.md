@@ -2,7 +2,7 @@
 
 | 项 | 值 |
 |---|---|
-| 状态 | 已定稿 v2（2026-12-19）：Q1–Q3 与游客身份已由用户确认（见 §13），每分钟上限默认 50；评审签字后进入迭代 1（照旧不进入实现直至签字） |
+| 状态 | 已定稿 v3（2026-12-20）：Q1–Q3 与游客身份已由用户确认（见 §13），每分钟上限默认 50；v3 按任务 #29 的用户拍板与 #26 验收 N5 的实测，把 Redis 不可达时登录用户的结果改为 409 `busy`（既有行为，见 §4.6、§12 G7、§15）；评审签字后进入迭代 1（照旧不进入实现直至签字） |
 | 作者角色 | 规划师 |
 | 适用仓库 | galzy（apps/api、apps/web、docs） |
 | 依据 | 任务 #24 的用户已定决策；任务 #28 的用户确认（§13 Q1–Q3、游客身份）；`docs/chat-page-spec.md` v1；PR #57（eta/task-21）现状代码，提交 `f05fa73`；仓库内 Drizzle 迁移流程（`AGENTS.md`、`apps/api/src/db/up.ts`） |
@@ -422,7 +422,7 @@ RETURNING used;
 | 情形 | 游客 | 登录用户 |
 |---|---|---|
 | Redis 被配置关闭（`REDIS_ENABLED=false` 或非生产默认） | IP 分钟/日维度改用**进程内 Map** 计数（同一个固定窗口与上限、键数上限 10000 条、超限淘汰最旧）；硬配额仍走数据库，照常生效。启动时记一条 warn | 维持 `chat-page-spec.md` §4.5：跳过限流与并发检查 |
-| Redis 已启用但连接失败/超时（`incrKv` / `acquireLockKv` 抛错） | **拒绝**：503 `guest_quota_unavailable`，正文「游客提问暂时不可用，登录后可继续」，记 error 日志（含 requestId 与 `guestKey`，不含消息原文） | 维持现状：`safeRedisOp` 返回 0，放行（不改变现有实现） |
+| Redis 已启用但连接失败/超时（`incrKv` / `acquireLockKv` 抛错） | **拒绝**：503 `guest_quota_unavailable`，正文「游客提问暂时不可用，登录后可继续」，记 error 日志（含 requestId 与 `guestKey`，不含消息原文） | 维持现状（本特性不改）：`checkRateLimit` 的 `incrKv` 经 `safeRedisOp` 降级为 `0`，不触发 429；随后 `acquireChatLock` → `acquireLockKv` 经 `safeRedisOp` 降级为 `false`，请求返回 409 `busy`（「上一个回答还在生成」） |
 | PostgreSQL 不可用（配额 upsert 抛错） | **拒绝**：503 `guest_quota_unavailable`，记 error 日志 | 会话读写失败：`/chat/stream` 在流开始前返回 500 `internal_error` 且不扣上游 |
 | 游客配额写入成功、上游失败 | 按 §4.4 退回 | — |
 
@@ -945,7 +945,7 @@ chat-page.tsx                 容器：身份（useAuthSession）、会话列表
 | G4 | 打开 `/chat`、刷新 10 次，切换会话 10 次，点「新对话」10 次，`GET /api/chat/quota` 10 次：`galrc_chat_guest_quota.used` 不变（仍是之前的值） |
 | G5 | 把上游 mock 成 502 / 首字节超时各一次：请求返回既有错误码（`upstream_unavailable` / `upstream_timeout`），且 `used` 回到请求前的值（每次退回 1）。再 mock 一条「发出一个 `delta` 后断流」：`used` 不退回 |
 | G6 | 清掉 cookie 后再次提问：`galrc_chat_guest_quota` 出现 `browserId` 不同的新行；同一 IP 累计第 61 次游客请求返回 `429 guest_ip_rate_limited` 且带 `Retry-After`（到下一个 UTC 0 点的秒数）；同一 IP 一分钟内第 51 次返回 `429 guest_ip_rate_limited`（分钟窗口秒数） |
-| G7 | `NODE_ENV=production` 且 `REDIS_URL` 指向不可达端口：游客请求返回 `503 guest_quota_unavailable`（不是 200），服务端日志有 error 记录（含 `requestId` 与 `guestKey`，不含问题原文）；同条件下登录用户仍可正常发问（沿用 §4.5 现状） |
+| G7 | `NODE_ENV=production` 且 `REDIS_URL` 指向不可达端口：游客请求返回 `503 guest_quota_unavailable`（不是 200），服务端日志有 error 记录（含 `requestId` 与 `guestKey`，不含问题原文）；同条件下登录用户请求返回 `409 busy`，这是既有 `acquireChatLock` 在途锁获取失败的行为（`acquireLockKv` 经 `safeRedisOp` 降级为 `false`，见 §4.6），本特性不改该行为（原「仍可正常发问」与实测冲突，见 §15 v3） |
 | G8 | 游客完成一轮问答后：`SELECT count(*) FROM galrc_chat_conversations` 与 `galrc_chat_messages` 为 0；用该问题文本对三张新表做 `ILIKE` 搜索无命中；服务端日志全文 `grep` 该问题文本无命中 |
 | G9 | `CHAT_GUEST_ENABLED=false` 时，无会话 cookie 的 `POST /chat/stream` 返回 `401 unauthenticated`，页面输入区是「登录后提问」按钮（等同修订前的 V3.3） |
 | G10 | 游客第一轮问答后刷新页面：会话与消息仍在（来自 localStorage），`history` 可直接接着追问；对同一游客再发一条追问，服务端以同一 `(browserId, ipHash)` 计到 `used=2` |
@@ -1030,3 +1030,4 @@ chat-page.tsx                 容器：身份（useAuthSession）、会话列表
 |---|---|---|
 | 2026-12-19 | v1 | 初稿：三张新表与迁移流程、游客 cookie 身份、硬配额（PostgreSQL）与 IP 维度限流（Redis）、会话 CRUD 与 `/chat/stream` 增量、侧栏/抽屉与本地存储、失败降级、安全与日志、假设清单、与现有 chat 规格的冲突与改法、迭代计划、验收清单（M/G/U/S/F）、三个待拍板问题 |
 | 2026-12-19 | v2 | 按任务 #28 的用户确认定稿：每分钟上限 10 → 50（`CHAT_RATE_LIMIT_PER_MIN` 与 `CHAT_GUEST_IP_PER_MIN`；§4.1、§4.8、§5.6、§5.7、§12 G6/U10）；游客身份确认为 `(browserId, ipHash)` 组合键、不引入浏览器指纹（§1.1.5、§3、§9 A11）；Q1–Q3 确认为 A，§13 改为已确认的决策记录（§1.1.6–1.1.8） |
+| 2026-12-20 | v3 | 按任务 #29 的用户拍板与 #26 验收 N5 的实测纠正 Redis 不可达（`NODE_ENV=production` 且 `REDIS_URL` 指向不可达端口）时的登录用户结果：§12 G7 由「仍可正常发问（沿用 §4.5 现状）」改为返回 409 `busy`；§4.6 表登录用户列由「`safeRedisOp` 返回 0，放行」改为实际链路（`incrKv` 降级为 0 不触发 429，`acquireLockKv` 降级为 false → 409 `busy`）。该行为是既有 `acquireChatLock` 行为，本特性不改。游客仍为 503 `guest_quota_unavailable` |
