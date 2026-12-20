@@ -66,6 +66,13 @@ export const adminKeys = {
 	usersRoot: () => [...root, "users"] as const,
 	users: (filters: ListFilters) => [...root, "users", "list", filters] as const,
 
+	/* ── Chat 用量统计 ────────────────────────────────────────── */
+	chatStatsRoot: () => [...root, "chat-stats"] as const,
+	chatStatsSeries: (filters: ListFilters) =>
+		[...root, "chat-stats", "series", filters] as const,
+	chatStatsUsers: (filters: ListFilters) =>
+		[...root, "chat-stats", "users", filters] as const,
+
 	/* ── 任务队列 ─────────────────────────────────────────────── */
 	tasksRoot: () => [...root, "tasks"] as const,
 	/** 任务列表键前缀：乐观更新/失效都按它批量命中所有分页与筛选组合。 */

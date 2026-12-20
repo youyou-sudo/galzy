@@ -1,5 +1,6 @@
 import "@teyik0/furin/server-only";
 import * as admin_adverts from "@web/server/impl/admin/adverts";
+import * as admin_chat from "@web/server/impl/admin/chat";
 import * as admin_collections from "@web/server/impl/admin/collections";
 import * as admin_comments from "@web/server/impl/admin/comments";
 import * as admin_friend_links from "@web/server/impl/admin/friend-links";
@@ -38,6 +39,8 @@ export const bffRegistry: Record<string, BffImplLike> = {
 	"admin.adverts.adminUpdateAdvert": admin_adverts.adminUpdateAdvert,
 	"admin.adverts.adminDeleteAdvert": admin_adverts.adminDeleteAdvert,
 	"admin.adverts.adminReorderAdverts": admin_adverts.adminReorderAdverts,
+	"admin.chat.adminGetChatUsageSeries": admin_chat.adminGetChatUsageSeries,
+	"admin.chat.adminGetChatUsageUsers": admin_chat.adminGetChatUsageUsers,
 	"admin.collections.adminGetCollections": admin_collections.adminGetCollections,
 	"admin.collections.adminCreateCollection": admin_collections.adminCreateCollection,
 	"admin.collections.adminUpdateCollection": admin_collections.adminUpdateCollection,

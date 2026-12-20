@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import {
+	ChartColumnIcon,
 	DatabaseIcon,
 	HeartHandshakeIcon,
 	LayoutDashboardIcon,
@@ -47,6 +48,13 @@ export const adminNav: AdminNavSection[] = [
 				icon: LayoutDashboardIcon,
 				exact: true,
 				keywords: ["dashboard", "home", "overview", "yibiaopan"],
+			},
+			{
+				to: "/admin/chat-stats",
+				label: "Chat 统计",
+				description: "Chat 请求量与 token 用量",
+				icon: ChartColumnIcon,
+				keywords: ["chat", "usage", "token", "统计", "tongji"],
 			},
 		],
 	},

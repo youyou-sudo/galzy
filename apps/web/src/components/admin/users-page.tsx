@@ -221,6 +221,19 @@ function UsersTable({ onCreate }: { onCreate: () => void }) {
 	const [banTarget, setBanTarget] = useState<AdminUser | null>(null);
 	const [deleteTarget, setDeleteTarget] = useState<AdminUser | null>(null);
 
+	// 支持从 Chat 统计排行行链接跳转（/admin/users?searchField=email&searchValue=…）
+	useEffect(() => {
+		if (typeof window === "undefined") return;
+		const params = new URLSearchParams(window.location.search);
+		const value = params.get("searchValue") ?? "";
+		const field = params.get("searchField") === "name" ? "name" : "email";
+		setSearchField(field);
+		if (value) {
+			setSearchInput(value);
+			setSearch(value);
+		}
+	}, []);
+
 	const table = useAdminTableState({
 		storageKey: "users",
 		defaultPageSize: USERS_PAGE_SIZE,

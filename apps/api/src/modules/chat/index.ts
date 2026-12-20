@@ -1,3 +1,4 @@
+import { betterAuth } from '@api/modules/auth'
 import { auth } from '@api/modules/auth/service'
 import { Elysia } from 'elysia'
 import {
@@ -24,6 +25,7 @@ import {
   readGuestQuotaUsed,
   refundGuestQuota,
 } from './guest-quota'
+import { ChatStatsModel } from './model'
 import {
   type ChatConfig,
   type ChatPrincipal,
@@ -31,6 +33,11 @@ import {
   getChatConfig,
   handleChatStream,
 } from './service'
+import {
+  ChatStatsValidationError,
+  getUsageSeries,
+  getUsageUsers,
+} from './stats'
 import { recordChatUsage } from './usage'
 
 let requestCounter = 0
@@ -153,6 +160,7 @@ function logRouteError(
 }
 
 export const chat = new Elysia({ prefix: '/chat' })
+  .use(betterAuth)
   .post('/stream', async ({ body, request, server, set }) => {
     const requestId = requestIdOf(request)
     const cfg = getChatConfig()
@@ -496,3 +504,56 @@ export const chat = new Elysia({ prefix: '/chat' })
       )
     }
   })
+  // ── 管理：Chat 用量统计（docs/chat-page-spec.md §13.1.3） ─────────────
+  .get(
+    '/admin/usage/series',
+    async ({ query, request }) => {
+      const requestId = requestIdOf(request)
+      try {
+        const result = await getUsageSeries(query ?? {})
+        return Response.json(result, {
+          headers: { 'cache-control': 'no-store' },
+        })
+      } catch (error) {
+        if (error instanceof ChatStatsValidationError) {
+          return chatErrorResponse(400, 'bad_request', error.message, requestId)
+        }
+        logRouteError(requestId, error, {
+          errorCode: 'chat_usage_series_failed',
+        })
+        return chatErrorResponse(
+          500,
+          'internal_error',
+          '出了点问题，请稍后再试',
+          requestId,
+        )
+      }
+    },
+    { isAdmin: true, query: ChatStatsModel.seriesQuery },
+  )
+  .get(
+    '/admin/usage/users',
+    async ({ query, request }) => {
+      const requestId = requestIdOf(request)
+      try {
+        const result = await getUsageUsers(query ?? {})
+        return Response.json(result, {
+          headers: { 'cache-control': 'no-store' },
+        })
+      } catch (error) {
+        if (error instanceof ChatStatsValidationError) {
+          return chatErrorResponse(400, 'bad_request', error.message, requestId)
+        }
+        logRouteError(requestId, error, {
+          errorCode: 'chat_usage_users_failed',
+        })
+        return chatErrorResponse(
+          500,
+          'internal_error',
+          '出了点问题，请稍后再试',
+          requestId,
+        )
+      }
+    },
+    { isAdmin: true, query: ChatStatsModel.usersQuery },
+  )
