@@ -2,10 +2,10 @@
 
 | 项 | 值 |
 |---|---|
-| 状态 | 已定稿 v3（2026-12-20）：Q1–Q3 与游客身份已由用户确认（见 §13），每分钟上限默认 50；v3 按任务 #29 的用户拍板与 #26 验收 N5 的实测，把 Redis 不可达时登录用户的结果改为 409 `busy`（既有行为，见 §4.6、§12 G7、§15）；评审签字后进入迭代 1（照旧不进入实现直至签字） |
+| 状态 | 已定稿 v4（2026-12-20）：v3 的 Q1–Q3 与游客身份结论不变（见 §13）；v4 按任务 #30 用户拍板的 D1–D5 增补 R1–R4 的数据层部分（新表 `galrc_chat_usage`、`galrc_ai_chat_settings`、迁移 0040 与删除置空、悬浮入口的会话/配额口径、移除 ChatHeader），见 §2.8–§2.9 与 §15；评审签字后进入迭代 1（照旧不进入实现直至签字） |
 | 作者角色 | 规划师 |
 | 适用仓库 | galzy（apps/api、apps/web、docs） |
-| 依据 | 任务 #24 的用户已定决策；任务 #28 的用户确认（§13 Q1–Q3、游客身份）；`docs/chat-page-spec.md` v1；PR #57（eta/task-21）现状代码，提交 `f05fa73`；仓库内 Drizzle 迁移流程（`AGENTS.md`、`apps/api/src/db/up.ts`） |
+| 依据 | 任务 #24 的用户已定决策；任务 #28 的用户确认（§13 Q1–Q3、游客身份）；任务 #30 的用户拍板（2026-12-20，D1–D5，§15）；`docs/chat-page-spec.md` v1 与 v5；PR #57（eta/task-21）现状代码，提交 `f05fa73`；仓库内 Drizzle 迁移流程（`AGENTS.md`、`apps/api/src/db/up.ts`） |
 | 交付物 | 本文档（`docs/chat-history-spec.md`），并在 `docs/chat-page-spec.md` 中引用与修订冲突条目 |
 | 关系 | 本文是 `docs/chat-page-spec.md` 的增补与修订：不改该文档的接口形态、数据流与交互约定，只增会话存储、游客身份、限额计数、会话 CRUD、前端会话列表与相应验收点 |
 
@@ -23,6 +23,7 @@
 | 6 安全：游客输入不进库、日志隐私、XSS、越权 | §7（7.1–7.6） |
 | 7 §11 风格验收清单：游客与登录用户两条路径、限额边界（第 20 次成功、第 21 次拒绝、并发） | §12（M、G、U、S、F 五组） |
 | 8 本期不做的事与已确认的决策 | §8、§13（Q1–Q3 与游客身份，已确认） |
+| 9 任务 #30（2026-12-20）R1–R4：Chat 用量统计、大模型 API 配置入 DB、悬浮客服入口、移除顶部 ChatHeader | §2.8–§2.9、§15（数据模型、迁移、隐私）；`docs/chat-page-spec.md` §13（接口、页面、交互） |
 
 ---
 
@@ -68,7 +69,7 @@
 
 ## 2. 数据模型（需求 1）
 
-三张新表，全部在 `apps/api/src/db/schema/chat.ts`（新增文件，并在 `apps/api/src/db/schema/index.ts` 追加 `export * from './chat'`）。表名沿用 `galrc_` 前缀，列名沿用仓库现有表的 camelCase 写法（如 `galrc_comments.userId`、`createdAt`）。
+三张 v1 表（§2.1–§2.3）与两张 v4 新表（§2.8 `galrc_chat_usage`、§2.9 `galrc_ai_chat_settings`），全部在 `apps/api/src/db/schema/chat.ts`（并在 `apps/api/src/db/schema/index.ts` 导出 `export * from './chat'`）。表名沿用 `galrc_` 前缀，列名沿用仓库现有表的 camelCase 写法（如 `galrc_comments.userId`、`createdAt`）；`galrc_ai_chat_settings` 沿用 `galrc_ai_moderation_settings` 的 snake_case 列名（`api_base`、`api_key`、`chat_model`、`embedding_model`、`updated_at`），接口字段用 camelCase。
 
 ### 2.1 `galrc_chat_conversations`（登录用户会话）
 
@@ -137,11 +138,21 @@ galrc_chat_conversations (id, userId, title, createdAt, updatedAt)
 galrc_chat_messages (id, conversationId, seq, role, content, ...)
 
 galrc_chat_guest_quota (browserId, ipHash, used, ...)   独立，无外键
+
+galrc_chat_usage (id, userId NULL, conversationId NULL, guestKeyHash, model,
+                  promptTokens, completionTokens, totalTokens, finishReason, createdAt)
+   userId         → galrc_user(id)                    ON DELETE SET NULL（删用户行保留）
+   conversationId → galrc_chat_conversations(id)      ON DELETE SET NULL（删会话行保留）
+
+galrc_ai_chat_settings (id 恒为 1, enabled, api_base, api_key, chat_model,
+                        embedding_model, updated_at)   单行配置表，独立，无外键
 ```
 
-- 删除一个会话：`galrc_chat_messages` 的行随之删除（外键 CASCADE）。应用层只删会话行，不再手工删消息。
-- 删除一个用户：会话与消息全部随之删除（两级 CASCADE）。
+- 删除一个会话：`galrc_chat_messages` 的行随之删除（外键 CASCADE）；v4 起该会话的 `galrc_chat_usage` 行保留，`conversationId` 置 NULL（删除会话不丢统计）。应用层只删会话行，不再手工删消息。
+- 删除一个用户：会话与消息全部随之删除（两级 CASCADE）；`galrc_chat_usage` 行保留，`userId` 置 NULL（后台排行归入「游客/已删除」，见 §15.1.2）。
 - `galrc_chat_guest_quota` 与用户无关：游客登录或注册不会带走它，也不受用户删除影响（这是「累计不重置」的一部分）。
+- `galrc_chat_usage` 的游客行没有会话外键（`conversationId` 恒为 NULL），与 `galrc_chat_guest_quota` 也无外键关系。
+- `galrc_ai_chat_settings` 是单行配置表，不与任何表关联，删除用户或会话不影响它。
 
 ### 2.5 消息与模型的映射（存什么、不存什么）
 
@@ -152,11 +163,12 @@ galrc_chat_guest_quota (browserId, ipHash, used, ...)   独立，无外键
 | Meilisearch 内部消息（`_meiliAppendConversationMessage`） | 存（`role` 与 `tool_calls`/`tool_call_id`） | 下一轮的 `history` 需要它们才能保持上下文；它们本身就出现在现有 `done.nextHistory` 里 |
 | 来源卡片（`sources`） | 存（`sources` jsonb） | 重开会话要重新显示来源卡片；只存 §3.3 归一化后的 7 个字段 |
 | 模型名 | 存（`model`） | 换模型后能看出某条回答由哪个模型生成 |
-| token 用量 | 存（`usage` jsonb） | 上游给出就存，没有为 NULL；供后续统计与排查 |
+| token 用量 | 存（`usage` jsonb），并另写一行 `galrc_chat_usage` | 上游给出就存，没有为 NULL（§2.8 同口径）；`galrc_chat_usage` 覆盖登录与游客，供后台统计（§15.1） |
+| 游客 token 用量 | 存（`galrc_chat_usage`，`userId` NULL、`guestKeyHash`） | 只含模型名、三个 token 数、结束原因与浏览器 ID 哈希；不含问题/回答文本、来源、原始 IP（§2.8） |
 | 结束原因 | 存（`finishReason`） | `stop` / `length` / `aborted` |
 | 检索参数与进度（`_meiliSearchProgress` 的 `q`、`index_uid`、`call_id`） | 不存 | 临时状态：`call_id` 是上游一次性标识；搜索词可从用户消息复现；`status` 事件只是过程提示。少一份用户输入副本也少一份隐私面 |
 | `status` / `sources` 的 `callId` / 上游原始文档 | 不存 | 与 §3.3 一致：只保留归一化字段 |
-| 系统提示词、`NEWAPI_*`、上游请求体与响应头、`MEILISEARCH_*` | 不存 | 配置与密钥不入库、不进响应 |
+| 系统提示词、上游请求体与响应头、`MEILISEARCH_*` | 不存 | 不入库、不进响应。`NEWAPI_BASE_URL` / `NEWAPI_API_KEY` 的 DB 覆盖值只存在 `galrc_ai_chat_settings`（§2.9），读取永不回显 apiKey |
 | 用户对会话的标题（用户改过的） | 存（`title`） | 重命名覆盖自动标题 |
 
 ### 2.6 每轮的落库内容（写入规则）
@@ -279,6 +291,121 @@ export const chatGuestQuota = pgTable(
 ```
 
 迁移产物里必须能读到 `PRIMARY KEY ("browserId", "ipHash")`。
+
+### 2.7.1 v4 增补的两张表与迁移 0040（2026-12-20）
+
+1. 在 `apps/api/src/db/schema/chat.ts` 增 `chatUsage`（`galrc_chat_usage`，§2.8）与 `aiChatSettings`（`galrc_ai_chat_settings`，§2.9），import 补 `boolean`、`serial`；`schema/index.ts` 已导出 `./chat`，无需改动。
+2. `bun --cwd apps/api db:generate`，产物 `apps/api/drizzle/0040_<随机名>.sql`（连同 `meta/0040_snapshot.json` 与 `meta/_journal.json` 新条目）。
+3. 人工检查 SQL：
+   - `galrc_chat_usage`：`id serial PRIMARY KEY`；`userId` 与 `conversationId` 两处 `REFERENCES ... ON DELETE SET NULL`；`ck_galrc_chat_usage_finish_reason` CHECK 含 `stop` / `length` / `aborted` / `error` 四值；`createdAt` 为 `timestamp with time zone NOT NULL DEFAULT now()`；索引 `idx_galrc_chat_usage_created (createdAt)` 与 `idx_galrc_chat_usage_user_created (userId, createdAt)`。
+   - `galrc_ai_chat_settings`：`id integer PRIMARY KEY`，`enabled boolean NOT NULL DEFAULT false`，`api_base text NOT NULL DEFAULT ''`，`api_key text`（可空），`chat_model varchar(128) NOT NULL DEFAULT ''`，`embedding_model varchar(128) NOT NULL DEFAULT ''`，`updated_at timestamptz NOT NULL DEFAULT now()`。
+4. `bun --cwd apps/api db:up`（幂等）→ `bun --cwd apps/api db:check` 无差异。
+5. 回滚策略同 §2.7 第 7 步：两张表只被新代码读写，回滚部署保留表与数据，不写删表迁移。
+6. 单行约束由服务层保证（保存用 `INSERT ... ON CONFLICT (id) DO UPDATE`，`id` 恒为 1），迁移不写数据语句；`updated_at` 由服务层写入 `now()`。
+
+两张表的 Drizzle 定义草稿（落地时写入 `apps/api/src/db/schema/chat.ts`；import 补 `boolean`、`serial`）：
+
+```ts
+export const chatUsage = pgTable(
+  'galrc_chat_usage',
+  {
+    id: serial('id').primaryKey(),
+    userId: varchar('userId', { length: 255 }).references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    guestKeyHash: varchar('guestKeyHash', { length: 64 }),
+    conversationId: varchar('conversationId', { length: 64 }).references(
+      () => chatConversations.id,
+      { onDelete: 'set null' },
+    ),
+    model: varchar('model', { length: 128 }).notNull().default(''),
+    promptTokens: integer('promptTokens'),
+    completionTokens: integer('completionTokens'),
+    totalTokens: integer('totalTokens'),
+    finishReason: varchar('finishReason', { length: 16 }).notNull(),
+    createdAt: timestamp('createdAt', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    createdIdx: index('idx_galrc_chat_usage_created').on(table.createdAt),
+    userCreatedIdx: index('idx_galrc_chat_usage_user_created').on(
+      table.userId,
+      table.createdAt,
+    ),
+    finishReasonCheck: check(
+      'ck_galrc_chat_usage_finish_reason',
+      sql`${table.finishReason} in ('stop', 'length', 'aborted', 'error')`,
+    ),
+  }),
+)
+
+export const aiChatSettings = pgTable('galrc_ai_chat_settings', {
+  id: integer('id').primaryKey(),
+  enabled: boolean('enabled').notNull().default(false),
+  apiBase: text('api_base').notNull().default(''),
+  apiKey: text('api_key'),
+  chatModel: varchar('chat_model', { length: 128 }).notNull().default(''),
+  embeddingModel: varchar('embedding_model', { length: 128 })
+    .notNull()
+    .default(''),
+  updatedAt: timestamp('updated_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+})
+```
+
+---
+
+### 2.8 `galrc_chat_usage`（Chat 用量统计，R1.1）
+
+每次提问一行，登录用户与游客都写。表结构：
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| `id` | serial | PRIMARY KEY | 自增代理键 |
+| `userId` | varchar(255) | NULL，外键 → `galrc_user(id)` ON DELETE SET NULL | 登录用户行的用户 id；游客行为 NULL；删除用户后置 NULL，行保留 |
+| `guestKeyHash` | varchar(64) | NULL | 游客行的浏览器 ID 哈希：`sha256(browserId)` 的 64 位 hex（与 §7.2 日志 `guestKey` 同一哈希，这里取全长 64 位）；登录用户行为 NULL。不存原始 browserId 与 IP |
+| `conversationId` | varchar(64) | NULL，外键 → `galrc_chat_conversations(id)` ON DELETE SET NULL | 登录用户行的会话 id；删除会话后置 NULL，统计不丢。游客行为 NULL（游客 conversationId 只在浏览器本地，不落库） |
+| `model` | varchar(128) | NOT NULL，DEFAULT '' | 本轮实际使用的对话模型（DB `chatModel` 回落 `CHAT_MODEL` 的生效值，见 `chat-page-spec.md` §13.2.2） |
+| `promptTokens` | integer | NULL | 上游 `done.usage.promptTokens`；上游未给为 NULL |
+| `completionTokens` | integer | NULL | 上游 `done.usage.completionTokens`；上游未给为 NULL |
+| `totalTokens` | integer | NULL | `promptTokens` 与 `completionTokens` 都有时为两者之和；上游单独给 total 时取上游值；都没有为 NULL |
+| `finishReason` | varchar(16) | NOT NULL，CHECK `finishReason IN ('stop','length','aborted','error')` | 结束原因，映射见 `chat-page-spec.md` §13.1.2 |
+| `createdAt` | timestamptz | NOT NULL，DEFAULT now() | 带时区；取请求受理时刻（提问发生时间），不是写行时刻 |
+
+索引：
+
+- 主键 `(id)`。
+- `idx_galrc_chat_usage_created`：`(createdAt)`。时间段统计的范围过滤与按日分桶走这条索引。
+- `idx_galrc_chat_usage_user_created`：`(userId, createdAt)`。用户排行的分组与时间范围过滤走这条索引。
+
+规则：
+
+- 写入时机与结束方式映射见 `chat-page-spec.md` §13.1.2；通过全部门禁的每一轮在结束时写 1 行（含 `done`、`aborted`、`error`），门禁拒绝的请求不写。
+- 与 `galrc_chat_guest_quota` 独立：不参与配额扣减或退回；游客配额退回的那一轮仍记 1 行 `finishReason='error'`。
+- 写入不绑在会话落库事务上，独立 INSERT；若会话已被删导致 `conversationId` 外键冲突，降级为 `conversationId = NULL` 重试一次。写入失败只记 `chat_usage_write_failed` 日志（含 `requestId`），不改变已完成的响应。
+- 不含问题文本、回答文本、来源、原始 IP 或原始 browserId；`guestKeyHash` 不可逆。
+- 不设读缓存（仓库规则），统计查询直连 PostgreSQL；本期不做清理任务，行不删。
+- 删除用户 / 会话不删行（两处 `ON DELETE SET NULL`），后台排行把 `userId IS NULL` 的行统一归入「游客/已删除」（§15.1.2）。
+
+### 2.9 `galrc_ai_chat_settings`（大模型 API 配置，R2.1）
+
+单行表，`id` 恒为 1，形状沿用 `galrc_ai_moderation_settings`（列 snake_case、接口 camelCase）：
+
+| 列 | 接口字段 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|---|
+| `id` | — | integer | PRIMARY KEY，恒为 1 | 单行；保存用 `INSERT ... ON CONFLICT (id) DO UPDATE`，重复保存不产生第二行 |
+| `enabled` | `enabled` | boolean | NOT NULL，DEFAULT false | 聊天总开关；行存在时生效值取行（不回落到 env），见 `chat-page-spec.md` §13.2.2 |
+| `api_base` | `apiBase` | text | NOT NULL，DEFAULT '' | 大模型网关基址（占位示例 `https://<your-newapi-host>/v1`）；空串回落 `NEWAPI_BASE_URL` |
+| `api_key` | `apiKey`（只写） | text | NULL | 网关密钥；NULL 或空串回落 `NEWAPI_API_KEY`；读取接口与方法返回的视图都不含明文，只回 `hasApiKey` |
+| `chat_model` | `chatModel` | varchar(128) | NOT NULL，DEFAULT '' | 对话模型；空串回落 `CHAT_MODEL` |
+| `embedding_model` | `embeddingModel` | varchar(128) | NOT NULL，DEFAULT '' | 嵌入模型；空串回落 `CHAT_EMBED_MODEL`（默认 `BAAI/bge-m3`） |
+| `updated_at` | `updatedAt` | timestamptz | NOT NULL，DEFAULT now() | 每次保存更新 |
+
+- 无额外索引（主键查询单行）；不与其它表关联，删除用户或会话不影响它。
+- `apiKey` 三态保存、回显规则、`getChatConfig()` 合并与 Meilisearch 推送见 `chat-page-spec.md` §13.2；API 与迁移操作口径见 §15.2。
+- `api_key` 明文存库（与 `galrc_ai_moderation_settings.api_key` 同级别），数据库备份包含密钥，运维须知悉（§7.6）。
 
 ---
 
@@ -467,6 +594,8 @@ RETURNING used;
 | web | `POST /api/chat/stream` | 透传 cookie + 补游客 cookie + `x-client-ip` | 现有中继，见 §5.5 |
 | web | `GET /api/chat/quota` | 同上 | 游客剩余次数中继 |
 | web BFF | `chat/conversations.*`（`bffFn`） | 透传 cookie | 会话 CRUD 的同源入口（§5.5） |
+| API | `GET /chat/admin/usage/series`、`GET /chat/admin/usage/users` | 仅管理员（`isAdmin`） | 用量统计（`chat-page-spec.md` §13.1.3） |
+| API | `GET /chat/admin/settings`、`PUT /chat/admin/settings` | 仅管理员（`isAdmin`） | 模型与网关配置读写（`chat-page-spec.md` §13.2.1） |
 
 API 模块位置：`apps/api/src/modules/chat/`（现有 `index.ts` / `model.ts` / `service.ts`）；会话 CRUD 可以拆到 `apps/api/src/modules/chat/conversations.ts` 并在 `index.ts` 里挂到同一个 `/chat` 前缀下，避免 `service.ts` 继续膨胀。
 
@@ -787,9 +916,9 @@ chat-page.tsx                 容器：身份（useAuthSession）、会话列表
 
 ### 7.1 游客输入不进数据库
 
-- 游客路径只写 `galrc_chat_guest_quota` 一张表，列里没有消息文本、问题文本、回答文本、会话 ID 或历史；`galrc_chat_conversations` 与 `galrc_chat_messages` 的写入只在「第 1 步身份判定为登录用户」时发生（§5.3）。
+- 游客路径只写 `galrc_chat_guest_quota` 与（v4 起）`galrc_chat_usage` 两张表；两张表都没有消息文本、问题文本、回答文本、会话 ID 或历史（`galrc_chat_usage` 只有模型名、token 数、结束原因与 `sha256(browserId)` 哈希，见 §2.8）；`galrc_chat_conversations` 与 `galrc_chat_messages` 的写入只在「第 1 步身份判定为登录用户」时发生（§5.3）。
 - 游客消息原文只存在于浏览器 localStorage。
-- 验证方式见 §12 的 G8（游客提问一轮后按 `ILIKE` 搜索问题文本，三张表都无命中）。
+- 验证方式见 §12 的 G8（游客提问一轮后按 `ILIKE` 搜索问题文本，三张表都无命中）与 T3（`galrc_chat_usage` 有 1 行、按问题文本搜索无命中）。
 
 ### 7.2 日志
 
@@ -828,7 +957,7 @@ chat-page.tsx                 容器：身份（useAuthSession）、会话列表
 ### 7.6 内容与运营约束
 
 - 游客与登录用户的对话内容都不送现有 `moderation` 模块审核（本期不做，见 §8）；模型输出仍受系统提示词约束。
-- 存储的内容不做加密（与站内评论、帖子同级别）；数据库备份包含会话内容，运维须知悉。
+- 存储的内容不做加密（与站内评论、帖子同级别）；数据库备份包含会话内容，运维须知悉。v4 起 `galrc_ai_chat_settings.api_key` 同样明文存库：读取接口永不明文回显（只回 `hasApiKey`），日志与错误信息不出现密钥（`chat-page-spec.md` §13.2）。
 - 删除会话是硬删除；用户要求「删除后不可恢复」在 UI 上明示。
 
 ---
@@ -851,6 +980,8 @@ chat-page.tsx                 容器：身份（useAuthSession）、会话列表
 | 记录检索参数（`q`、`index_uid`）与重新展示检索过程 | 落库只有来源、模型、用量、结束原因（§2.5） |
 | 给游客提示「IP 维度剩余次数」 | 只显示「(browserId, ipHash) 硬配额」的剩余 |
 | 全局日预算 / 总花费熔断 | 沿用 `chat-page-spec.md` §8.3，靠 newapi 侧额度 |
+| 用量统计的文本维度（问题/回答原文、来源）与导出、清理 | `galrc_chat_usage` 只存模型、token、结束原因与哈希标识（§2.8）；不做导出与清理任务 |
+| 在悬浮客服面板里展示会话列表 | 面板无会话列表与侧栏（`chat-page-spec.md` §13.3.6） |
 
 ---
 
@@ -894,7 +1025,7 @@ chat-page.tsx                 容器：身份（useAuthSession）、会话列表
 | §8.1 非目标第 1 条 | 「多会话持久化、会话列表、跨设备同步、分享链接（刷新即清空…）」 | 本期做会话列表（游客本地 + 登录入库） | 改为「游客跨设备同步、导出与分享」；会话列表移出非目标 |
 | §11 V3.3 | 「直接 POST `/api/chat/stream` 返回 401」 | 游客现在可以发问 | 改为：`CHAT_GUEST_ENABLED=false` 时返回 401；默认游客返回 200 并计入配额（本文 G2/G9） |
 | §11 V6.1 | 「刷新 `/chat` 后对话清空；DB 无新增表」 | 与新行为直接矛盾 | 改为：游客刷新后会话仍在本地；登录用户刷新后会话从 API 恢复；DB 新增 §2 的三张表 |
-| §13 变更记录 | v1 | 本分支修订 | 追加 v2 行，列出本次修订点 |
+| §14 变更记录（原 §13） | v1 | 本分支修订 | 追加 v2 行，列出本次修订点 |
 
 未冲突、保持原样的部分：§2 接口形态、§3.2–§3.3 检索与来源归一化、§4.3 上游请求、§4.6 超时重试、§4.7 兼容规则、§5.1–§5.2 路由与导航、§5.5 安全 Markdown、§6.2–§6.5 输入/流式/停止/引用、§7.2 Meilisearch 一次性配置、§12 参考资料。
 
@@ -919,6 +1050,7 @@ chat-page.tsx                 容器：身份（useAuthSession）、会话列表
 - 迭代 2 结束即冻结 `/chat/stream` 的事件与错误码增量（只增不改，沿用 `chat-page-spec.md` §4.7）。
 - 迭代 3 与迭代 5 可以并行开发，共用 `chat-history-store` 接口与侧栏组件。
 - 迭代 4 的 BFF handler 新增后必须重建注册表，否则浏览器调用 404。
+- v4 增量（任务 #30 的 R1–R4）的迭代 7–12 见 `chat-page-spec.md` §13.7：迭代 7 迁移与两表（`galrc_chat_usage`、`galrc_ai_chat_settings`、`0040_*.sql`）、迭代 8 用量写入与两个统计接口、迭代 9 配置接口与 Meilisearch 推送、迭代 10 后台页面、迭代 11 悬浮入口、迭代 12 移除 ChatHeader 与验收；负责人角色与前置依赖见该表。
 
 ---
 
@@ -945,7 +1077,7 @@ chat-page.tsx                 容器：身份（useAuthSession）、会话列表
 | G4 | 打开 `/chat`、刷新 10 次，切换会话 10 次，点「新对话」10 次，`GET /api/chat/quota` 10 次：`galrc_chat_guest_quota.used` 不变（仍是之前的值） |
 | G5 | 把上游 mock 成 502 / 首字节超时各一次：请求返回既有错误码（`upstream_unavailable` / `upstream_timeout`），且 `used` 回到请求前的值（每次退回 1）。再 mock 一条「发出一个 `delta` 后断流」：`used` 不退回 |
 | G6 | 清掉 cookie 后再次提问：`galrc_chat_guest_quota` 出现 `browserId` 不同的新行；同一 IP 累计第 61 次游客请求返回 `429 guest_ip_rate_limited` 且带 `Retry-After`（到下一个 UTC 0 点的秒数）；同一 IP 一分钟内第 51 次返回 `429 guest_ip_rate_limited`（分钟窗口秒数） |
-| G7 | `NODE_ENV=production` 且 `REDIS_URL` 指向不可达端口：游客请求返回 `503 guest_quota_unavailable`（不是 200），服务端日志有 error 记录（含 `requestId` 与 `guestKey`，不含问题原文）；同条件下登录用户请求返回 `409 busy`，这是既有 `acquireChatLock` 在途锁获取失败的行为（`acquireLockKv` 经 `safeRedisOp` 降级为 `false`，见 §4.6），本特性不改该行为（原「仍可正常发问」与实测冲突，见 §15 v3） |
+| G7 | `NODE_ENV=production` 且 `REDIS_URL` 指向不可达端口：游客请求返回 `503 guest_quota_unavailable`（不是 200），服务端日志有 error 记录（含 `requestId` 与 `guestKey`，不含问题原文）；同条件下登录用户请求返回 `409 busy`，这是既有 `acquireChatLock` 在途锁获取失败的行为（`acquireLockKv` 经 `safeRedisOp` 降级为 `false`，见 §4.6），本特性不改该行为（原「仍可正常发问」与实测冲突，见 §16 v3） |
 | G8 | 游客完成一轮问答后：`SELECT count(*) FROM galrc_chat_conversations` 与 `galrc_chat_messages` 为 0；用该问题文本对三张新表做 `ILIKE` 搜索无命中；服务端日志全文 `grep` 该问题文本无命中 |
 | G9 | `CHAT_GUEST_ENABLED=false` 时，无会话 cookie 的 `POST /chat/stream` 返回 `401 unauthenticated`，页面输入区是「登录后提问」按钮（等同修订前的 V3.3） |
 | G10 | 游客第一轮问答后刷新页面：会话与消息仍在（来自 localStorage），`history` 可直接接着追问；对同一游客再发一条追问，服务端以同一 `(browserId, ipHash)` 计到 `used=2` |
@@ -987,6 +1119,21 @@ chat-page.tsx                 容器：身份（useAuthSession）、会话列表
 | F5 | 两个标签页同时打开游客会话：A 标签完成一轮问答后，B 标签在未流式时列表出现该会话（`storage` 事件）；B 标签正在流式时延后到本轮结束再刷新 |
 | F6 | 登录用户首屏列表加载中显示骨架；断网时侧栏显示「会话列表加载失败」+「重试」，聊天区仍可点「新对话」发问（发问失败会走现有网络错误卡片） |
 
+### T：v4 增量（用量统计与模型配置的数据层，任务 #30）
+
+| 编号 | 判定 |
+|---|---|
+| T1 | `bun --cwd apps/api db:generate` 生成 `apps/api/drizzle/0040_*.sql`：含 `galrc_chat_usage`（两处 `ON DELETE SET NULL`、CHECK 含 `stop`/`length`/`aborted`/`error`、`createdAt` 为 timestamptz、两条索引）与 `galrc_ai_chat_settings`（7 列、`id` 主键）；`db:up` 连续两次退出码 0；`db:check` 无差异 |
+| T2 | 登录用户完成一轮（`done` 且上游给 usage）→ `galrc_chat_usage` 新增 1 行：`userId`、`conversationId` 为对应用户与会话，`guestKeyHash` 为 NULL，`model` 为该轮生效模型，`promptTokens`/`completionTokens`/`totalTokens` 与 `done.usage` 及求和一致，`finishReason` 为 `stop` 或 `length`，`createdAt` 落在请求开始与结束之间 |
+| T3 | 游客完成一轮 → 1 行：`userId` 为 NULL、`conversationId` 为 NULL、`guestKeyHash` = `sha256(cookie galzy_guest_id)` 的 64 位 hex；对 `galrc_chat_usage` 按问题文本 `ILIKE` 搜索无命中 |
+| T4 | 删除该会话 → 该 usage 行仍在且 `conversationId` 为 NULL；删除该用户 → 行仍在且 `userId` 为 NULL；后台用户排行把它并入一行「游客/已删除」 |
+| T5 | 点停止 → `finishReason='aborted'`；mock 上游 502 与首字节超时 → 各写 1 行 `finishReason='error'`，三个 token 列全为 NULL；写入失败时响应仍正常结束并出现 `chat_usage_write_failed` 日志 |
+| T6 | 配置三态：不传 `apiKey` 后 DB `api_key` 不变；传 `""` 后为 NULL（env 也空时 GET `hasApiKey=false`）；传 `your-newapi-api-key` 后写入且 GET、响应与日志均无该明文；每次保存 `updated_at` 更新；重复保存后表里只有 `id=1` 一行 |
+| T7 | `getChatConfig()` 异步合并单测（env 基线用 `readEnvChatConfig(env)`）：DB 行有值优先、DB 字段为空回落 env（`CHAT_ENABLED`、`NEWAPI_BASE_URL`、`NEWAPI_API_KEY`、`CHAT_MODEL`、`CHAT_EMBED_MODEL`）；`enabled` 在行存在时取行值；超时、限流、配额、salt、检索参数不读 DB |
+| T8 | 保存后查 Meilisearch：workspace `baseUrl` = 生效 `apiBase`、`apiKey` 不回显；default embedder `url` = 生效 `apiBase` + `/embeddings`、`request.model` = 生效 `embeddingModel`；模拟推送失败时 DB 值保留且 PUT 响应 `sync.ok=false` 带原因 |
+| T9 | 同一游客 cookie 先在悬浮面板发 1 次、再在 `/chat` 发 1 次 → `galrc_chat_guest_quota.used` 恰好 +2；两处共用 localStorage 的 `activeId`（`galzy.chat.guest.v1`） |
+| T10 | R4 无数据层变化：对应提交的 `git diff` 不含 schema、`drizzle/` 或 API 路由文件（仅前端组件与测试） |
+
 ---
 
 ## 13. 已确认的决策记录（原 Q1–Q3 与游客身份）
@@ -1021,13 +1168,112 @@ chat-page.tsx                 容器：身份（useAuthSession）、会话列表
 - `apps/web/src/api/index.ts`、`apps/web/src/lib/bff/`：web 路由与 BFF 出口
 - `docker-compose.local.yml`：本地 Postgres/Redis/Meilisearch 版本与 Redis AOF 配置
 - `AGENTS.md`：Drizzle 迁移规则、Redis 使用约定、BFF 注册表生成命令
+- v4 增量依据：`apps/api/scripts/chat-setup.ts`（现有 workspace / default embedder 推送写法）；`apps/api/src/modules/moderation/{service,model}.ts`（`galrc_ai_moderation_settings` 单行表、`hasApiKey` 与 apiKey 三态写法）；`apps/api/src/modules/search/embedders.ts`（嵌入器扁平形状）；`apps/web/src/components/admin/meilisearch/embedders-tab.tsx` 与 `apps/web/src/pages/admin/meilisearch.tsx`（模型配置 tab 与主从说明落点）；`apps/web/src/components/chat/chat-header.tsx`（v4 删除对象）；`apps/web/src/pages/__root.tsx` 的 AppChrome（悬浮入口挂载点）
 
 ---
 
-## 15. 变更记录
+## 15. 增量规格 v4（2026-12-20，任务 #30）：R1–R4 的数据层、迁移与隐私
+
+任务 #30 拍板 D1–D5 后，本文承担四项需求中与表结构、迁移、身份键、配额与隐私相关的部分；接口、页面、推送与交互见 `docs/chat-page-spec.md` §13。编号对应：
+
+| 原始需求 | 本文落点 |
+|---|---|
+| R1.1 `galrc_chat_usage` 表结构、写入、删除保留 | §2.8、§15.1 |
+| R1.2 统计查询的聚合、分组与权限口径 | §15.1.2、`chat-page-spec.md` §13.1.3–§13.1.4 |
+| R1.3 Asia/Shanghai 自然日与 `to_char` | §15.1.3、`chat-page-spec.md` §13.1.5 |
+| R2.1 `galrc_ai_chat_settings` 单行表、apiKey 不回显与三态 | §2.9、§15.2.1 |
+| R2.2 运行期 DB 优先回落 env | §15.2.2 |
+| R2.3 写库后推送 Meilisearch、失败保留 DB 值 | §15.2.3 |
+| R3.1–R3.3 悬浮入口与游客会话、配额共用 | §15.3 |
+| R4.1–R4.2 移除 ChatHeader（无数据模型变更） | §15.4 |
+
+### 15.1 R1 用量统计
+
+#### 15.1.1 表与写入（R1.1）
+
+- 表定义见 §2.8；迁移见 §2.7.1。每次通过门禁的提问一行，登录与游客都写；`userId` 与 `conversationId` 两处外键 `ON DELETE SET NULL`，删除用户或会话不丢统计行。
+- 游客行：`userId = NULL`、`conversationId = NULL`、`guestKeyHash = sha256(browserId)` 的 64 位 hex；不存原始 browserId、IP、问题或回答文本。
+- `model` 必填（生效模型名）；`promptTokens`/`completionTokens`/`totalTokens` 可空且不把「上游没给」写成 0；`finishReason` 四值 CHECK；`createdAt` 为 timestamptz，取请求受理时刻。
+- 与 `galrc_chat_guest_quota` 独立：不参与配额扣减或退回；配额被退回的一轮仍记 1 行 `finishReason='error'`。
+
+#### 15.1.2 聚合口径（R1.2）
+
+- 请求数 = 行数（含 `finishReason='error'` 的失败尝试）；token 合计对 NULL 按 0 累加（`SUM(COALESCE(col,0))`）。
+- 按日分桶、区间合计、可选按 `model` 拆分由 SQL 聚合完成，无读缓存（仓库规则）。
+- 用户排行分组：`userId` 非空按用户聚合（昵称与邮箱取自 `galrc_user`）；`userId IS NULL` 的全部行（游客 + 已删除用户，后者由 `ON DELETE SET NULL` 保留）合并为一行「游客/已删除」。昵称/邮箱搜索只匹配 `galrc_user.name` / `email`，带搜索词时不含该汇总行。
+- 权限：统计接口与配置接口均为 admin（`isAdmin: true`）；未登录 401、非管理员 403。
+
+#### 15.1.3 时区（R1.3）
+
+- 日界按 Asia/Shanghai；范围过滤转成 UTC 时间戳：`createdAt >= (from::date)::timestamp AT TIME ZONE 'Asia/Shanghai'` 且 `createdAt < ((to::date + 1)::timestamp AT TIME ZONE 'Asia/Shanghai')`（左闭右开），走 `idx_galrc_chat_usage_created`。
+- 日期标签一律由 `to_char("createdAt" AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD')` 生成固定字符串；禁止 `::text` 转换（不依赖服务器或会话 DateStyle）。
+- 「今天」由 `to_char(now() AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD')` 取得；无请求的日期桶由 API 层补 0，日期串仍由同一 `to_char` 或日期算术产生。
+
+### 15.2 R2 配置表（R2.1–R2.3）
+
+#### 15.2.1 表与保存三态（R2.1）
+
+- 单行 `galrc_ai_chat_settings`（§2.9），`id` 恒为 1（`INSERT ... ON CONFLICT (id) DO UPDATE`）；列 snake_case，接口 camelCase。
+- `api_key` 为 NULL 或空串时回落 env `NEWAPI_API_KEY`；任何 GET 与 PUT 响应、日志、错误信息都不含明文，只回 `hasApiKey`（DB 非空或回落 env 非空）。
+- 保存三态：不传 = 保留；空串 = 清空（DB 写 NULL）；非空 = 覆盖（trim，去粘贴的 `Bearer ` 前缀）。`apiBase` / `chatModel` / `embeddingModel` 传空串 = 清空并回落 env。
+
+#### 15.2.2 与 env 的关系（R2.2）
+
+- 运行期 `getChatConfig()` 改为异步并做 DB 优先合并（env 基线纯函数 `readEnvChatConfig(env)`）：行存在取行值（`api_base` / `api_key` / `chat_model` / `embedding_model` 为空则回落 env），行不存在全部取 env；`enabled` 在行存在时取行值、不回落。
+- 仅 `enabled`、`apiBase`、`apiKey`、`chatModel`、`embeddingModel` 入 DB；超时、重试、限流、配额、salt、历史与检索参数留 env，DB 无对应列（全表见 `chat-page-spec.md` §13.2.2）。
+- `chat-setup.ts` 读取同一生效值，后台保存过的值不会被脚本用 env 覆盖。
+
+#### 15.2.3 推送与失败（R2.3）
+
+- 保存顺序：DB upsert（事务）→ PATCH Meilisearch workspace（`source: "openAi"`、`baseUrl`、`apiKey`）→ PATCH default embedder（`url` = 生效 `apiBase` + `/embeddings`、`apiKey`、`request.model` = 生效 `embeddingModel`，其余字段保留）→ 等任务终态（单任务超时 30s）。
+- 推送失败不回滚 DB；PUT 仍返回 200 且 `sync.ok=false` 带原因（`issues`），刷新后 GET 比对 Meilisearch 当前值复现同一结论。
+- `embeddingModel` 变更需二次确认：未带 `confirmEmbeddingModelChange: true` 时 409 `embedding_model_change_unconfirmed`，不写 DB、不推送；保存后不自动重建索引，提示需全量重建（已知嵌入限流 429）。
+- 测试与文档一律用占位 `https://<your-newapi-host>/v1` 与 `your-newapi-api-key`；真实域名与密钥不入仓库。
+
+### 15.3 R3 悬浮入口与本规格的关系（R3.1–R3.3）
+
+- 无新增表、无接口变更：面板复用 `POST /api/chat/stream`、`GET /api/chat/quota` 与 `chat/conversations.*` BFF；游客会话仍是 localStorage 键 `galzy.chat.guest.v1`（§6.4），面板与 `/chat` 共享同一份会话结构与 `activeId`；登录用户仍走服务端会话。
+- 游客配额仍按 `(browserId cookie, ipHash)` 单一口径（§3.1、§4.1）：面板与 `/chat` 发问扣同一条 `galrc_chat_guest_quota`，20 次上限、IP 限流与配额不可用的错误码沿用 §4、§5.4，不新增错误码。
+- 游客用量写入仍是一行 `galrc_chat_usage`（§2.8），与入口无关。
+
+### 15.4 R4 移除 ChatHeader（R4.1–R4.2）
+
+- 纯前端展示变更：数据模型、迁移、接口、配额都不变。
+- R18 与 AI 免责文案不迁移到任何位置；不新增替代字段或接口。
+
+### 15.5 v4 在本规格内修订的既有条目
+
+| 条目 | 改动 |
+|---|---|
+| 状态行 | v3 → v4，指向 §2.8–§2.9 与 §15 |
+| §0 对应关系 | 增任务 #30 第 9 行 |
+| §2 引言 | 三张表 → 三张 v1 表 + 两张 v4 表 |
+| §2.4 关系图与说明 | 增 `galrc_chat_usage` 两处 SET NULL 保留行、`galrc_ai_chat_settings` 单行表 |
+| §2.5 映射表 | token 用量另写 usage 表、游客用量行、apiKey 只存配置表 |
+| §2.7 | 增 §2.7.1：0040 迁移与两张表的 Drizzle 草稿 |
+| §5.1 路由总览 | 增两个统计接口与两个配置接口（admin） |
+| §7.1 游客输入不进数据库 | 游客写 quota 与 usage 两表，两表都无文本 |
+| §7.6 内容与运营约束 | 增 `api_key` 明文存库与不回显说明 |
+| §8 本期不做 | 增用量文本维度/导出/清理、悬浮面板会话列表 |
+| §11 迭代计划 | 指向 `chat-page-spec.md` §13.7 的迭代 7–12 |
+| §12 验收清单 | 增 T 组（T1–T10） |
+| §14 参考资料 | 增 v4 依据 |
+| §16 变更记录 | 原 §15 改为 §16，追加 v4 行 |
+
+### 15.6 假设（v4）
+
+| 编号 | 假设 | 依据 | 验证方法 | 不成立时 |
+|---|---|---|---|---|
+| A12 | `to_char("createdAt" AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD')` 的分桶查询在现有数据量下可接受，范围过滤走 `idx_galrc_chat_usage_created` | 每轮 1 行，月级到十万级行数 | 用 30 天范围对 10 万行样本 EXPLAIN 两条统计 SQL | 增加按日预聚合表或物化视图 |
+| A13 | GET 返回生效值 + `hasApiKey` 足以让管理员判断 DB 值与环境变量值的来源 | 表单初值取生效值，`hasApiKey` 合并 DB 与 env | 评审确认 + T7 单测 | GET 为每个字段增加 `source: "db" \| "env"` 标记 |
+
+---
+
+## 16. 变更记录
 
 | 日期 | 版本 | 变更 |
 |---|---|---|
 | 2026-12-19 | v1 | 初稿：三张新表与迁移流程、游客 cookie 身份、硬配额（PostgreSQL）与 IP 维度限流（Redis）、会话 CRUD 与 `/chat/stream` 增量、侧栏/抽屉与本地存储、失败降级、安全与日志、假设清单、与现有 chat 规格的冲突与改法、迭代计划、验收清单（M/G/U/S/F）、三个待拍板问题 |
 | 2026-12-19 | v2 | 按任务 #28 的用户确认定稿：每分钟上限 10 → 50（`CHAT_RATE_LIMIT_PER_MIN` 与 `CHAT_GUEST_IP_PER_MIN`；§4.1、§4.8、§5.6、§5.7、§12 G6/U10）；游客身份确认为 `(browserId, ipHash)` 组合键、不引入浏览器指纹（§1.1.5、§3、§9 A11）；Q1–Q3 确认为 A，§13 改为已确认的决策记录（§1.1.6–1.1.8） |
 | 2026-12-20 | v3 | 按任务 #29 的用户拍板与 #26 验收 N5 的实测纠正 Redis 不可达（`NODE_ENV=production` 且 `REDIS_URL` 指向不可达端口）时的登录用户结果：§12 G7 由「仍可正常发问（沿用 §4.5 现状）」改为返回 409 `busy`；§4.6 表登录用户列由「`safeRedisOp` 返回 0，放行」改为实际链路（`incrKv` 降级为 0 不触发 429，`acquireLockKv` 降级为 false → 409 `busy`）。该行为是既有 `acquireChatLock` 行为，本特性不改。游客仍为 503 `guest_quota_unavailable` |
+| 2026-12-20 | v4 | 按任务 #30 用户拍板的 D1–D5 写入 R1–R4 数据层增量（§15）：§2 增 `galrc_chat_usage`（§2.8）与 `galrc_ai_chat_settings`（§2.9）及 §2.7.1 的 0040 迁移草稿；§2.4 补删除置空不删统计行；§2.5/§7.1/§7.6 更新游客写入与 apiKey 存库边界；§5.1 增 admin 接口；§8/§11/§12 增排除项、迭代指向与 T 组验收（T1–T10）；§14 增依据；状态行改 v4 |
