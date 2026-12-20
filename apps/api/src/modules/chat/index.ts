@@ -31,6 +31,7 @@ import {
   getChatConfig,
   handleChatStream,
 } from './service'
+import { recordChatUsage } from './usage'
 
 let requestCounter = 0
 
@@ -230,6 +231,8 @@ export const chat = new Elysia({ prefix: '/chat' })
                 assistant: payload.assistant,
               })
           : undefined,
+      // 用量明细：登录与游客的每一轮通过门禁的提问都写 1 行（规格 §2.8 / §13.1.2）
+      recordUsage: recordChatUsage,
     })
     // 让反代/中间层不要缓冲 SSE（Elysia Response 直接返回响应头）
     if (response.headers.get('content-type')?.includes('text/event-stream')) {
