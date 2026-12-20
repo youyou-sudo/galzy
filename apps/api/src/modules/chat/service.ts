@@ -6,6 +6,7 @@ import {
   isRedisEnabled,
   releaseLockKv,
 } from '../../libs/redis/kv'
+import { DEFAULT_CHAT_MODEL } from './ai-settings'
 import {
   checkGuestIpRateLimit,
   fullKey,
@@ -85,6 +86,15 @@ export type ChatConfig = {
   maxConversationsPerUser: number
 }
 
+/**
+ * DB（galrc_ai_chat_settings）来的运行期覆盖：DB 有值用 DB，DB 空回落 env。
+ * 只在每次请求实时读 DB（resolveChatConfig）后传入，不缓存进程启动值。
+ */
+export type ChatConfigOverrides = {
+  enabled?: boolean
+  chatModel?: string
+}
+
 const numEnv = (value: string | undefined, fallback: number): number => {
   const n = Number(value)
   return Number.isFinite(n) ? n : fallback
@@ -92,14 +102,21 @@ const numEnv = (value: string | undefined, fallback: number): number => {
 
 export function getChatConfig(
   env: Record<string, string | undefined> = process.env,
+  overrides: ChatConfigOverrides | null = null,
 ): ChatConfig {
   return {
-    enabled: env.CHAT_ENABLED === 'true',
+    // enabled：DB 行存在 → 用行的值（即使 false）；否则回落 CHAT_ENABLED
+    enabled: overrides?.enabled ?? env.CHAT_ENABLED === 'true',
     host: (env.MEILISEARCH_HOST ?? 'http://localhost:7700').replace(/\/+$/, ''),
     chatKey: env.MEILISEARCH_CHAT_KEY || env.MEILISEARCH_MASTER || '',
     indexName: env.MEILISEARCH_INDEXNAME || 'galzy_games',
     workspace: env.CHAT_WORKSPACE || 'galzy',
-    model: env.CHAT_MODEL || 'deepseek-v4.1-flash-1214',
+    // 模型：DB chat_model 非空 → 用 DB；否则回落 CHAT_MODEL / NEWAPI_CHAT_MODEL
+    model:
+      (overrides?.chatModel ?? '').trim() ||
+      env.CHAT_MODEL ||
+      env.NEWAPI_CHAT_MODEL ||
+      DEFAULT_CHAT_MODEL,
     temperature: numEnv(env.CHAT_TEMPERATURE, 0.2),
     maxTokens: numEnv(env.CHAT_MAX_TOKENS, 800),
     maxHistoryMessages: Math.max(1, numEnv(env.CHAT_MAX_HISTORY_MESSAGES, 12)),

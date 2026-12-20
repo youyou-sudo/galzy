@@ -1,6 +1,12 @@
 /**
  * chat 页面的一次性（幂等）Meilisearch 配置脚本，对应 docs/chat-page-spec.md §7.2。
  *
+ * ⚠️ 已弃用（模型配置已入库）：baseUrl / apiKey / chat_model / embedding_model 现在
+ * 由数据库 galrc_ai_chat_settings 维护（后台「Meilisearch 管理 → 模型配置」tab），
+ * 保存时由 API 自动推送 Meilisearch workspace 设置与 default embedder（见
+ * apps/api/src/modules/chat/ai-settings-service.ts）。本脚本只保留用于首次搭建
+ * 或应急参考；.env 的 NEWAPI_* 仅作 DB 空时的回落，不再作为日常配置来源。
+ *
  * 用法：`bun --cwd apps/api run scripts/chat-setup.ts`（在 apps/api 下：`bun scripts/chat-setup.ts`）
  *
  * 所有步骤都是幂等 PATCH/GET，可重复执行：

@@ -71,6 +71,8 @@ export const bffRegistry: Record<string, BffImplLike> = {
 	"admin.meilisearch.getPropertyList": admin_meilisearch.getPropertyList,
 	"admin.meilisearch.getSearchableAttributes": admin_meilisearch.getSearchableAttributes,
 	"admin.meilisearch.updateSearchableAttributes": admin_meilisearch.updateSearchableAttributes,
+	"admin.meilisearch.getChatAiSettings": admin_meilisearch.getChatAiSettings,
+	"admin.meilisearch.updateChatAiSettings": admin_meilisearch.updateChatAiSettings,
 	"admin.meilisearch.triggerGameIndexRebuild": admin_meilisearch.triggerGameIndexRebuild,
 	"admin.meilisearch.triggerTagIndexRebuild": admin_meilisearch.triggerTagIndexRebuild,
 	"admin.meilisearch.triggerProducerIndexRebuild": admin_meilisearch.triggerProducerIndexRebuild,

@@ -1,4 +1,4 @@
-import type { AdSlotPayload } from "@web/lib/adverts";
+import { type AdSlotPayload, isTopAdSlotHiddenPath } from "@web/lib/adverts";
 import { requestStorage } from "@web/lib/request-context";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -79,6 +79,36 @@ describe("loadTopAdSlot", () => {
 
 		await expect(loadTopAdSlot(undefined)).resolves.toEqual(payload);
 	});
+
+	it("/chat 不展示顶部横幅：直接跳过取数（D6：Chat 页顶部不要 AI 广告）", async () => {
+		await expect(loadTopAdSlot(requestFor("/chat"))).resolves.toBeNull();
+		await expect(loadTopAdSlot(requestFor("/chat/"))).resolves.toBeNull();
+		// 根布局 loader 只传 pathname（不带 request）时同样跳过
+		await expect(loadTopAdSlot(undefined, "/chat")).resolves.toBeNull();
+		expect(getAdSlotMock).not.toHaveBeenCalled();
+	});
+
+	it("其他页面的横幅照常取数（/chat 外不受影响）", async () => {
+		getAdSlotMock.mockResolvedValueOnce(payload);
+
+		await expect(loadTopAdSlot(requestFor("/games"))).resolves.toEqual(
+			payload,
+		);
+		getAdSlotMock.mockResolvedValueOnce(payload);
+		await expect(loadTopAdSlot(requestFor("/"))).resolves.toEqual(payload);
+		expect(getAdSlotMock).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe("isTopAdSlotHiddenPath", () => {
+	it("只命中 /chat（含尾斜杠）", () => {
+		for (const p of ["/chat", "/chat/"]) {
+			expect(isTopAdSlotHiddenPath(p)).toBe(true);
+		}
+		for (const p of ["/", "/chatx", "/games", "/tools"]) {
+			expect(isTopAdSlotHiddenPath(p)).toBe(false);
+		}
+	});
 });
 
 describe("loadNavAdSlot", () => {
@@ -98,5 +128,12 @@ describe("loadNavAdSlot", () => {
 		getAdSlotMock.mockRejectedValueOnce(new Error("502 Bad Gateway"));
 
 		await expect(loadNavAdSlot(requestFor("/"))).resolves.toBeNull();
+	});
+
+	it("/chat 只跳过横幅位，顶栏导航推广位照常取数", async () => {
+		getAdSlotMock.mockResolvedValueOnce(payload);
+
+		await expect(loadNavAdSlot(requestFor("/chat"))).resolves.toEqual(payload);
+		expect(getAdSlotMock).toHaveBeenCalledWith({ data: { key: "header_nav" } });
 	});
 });

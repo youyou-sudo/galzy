@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import {
+  boolean,
   check,
   index,
   integer,
@@ -13,6 +14,33 @@ import {
   varchar,
 } from 'drizzle-orm/pg-core'
 import { users } from './auth'
+
+/**
+ * galrc_ai_chat_settings — Chat / Meilisearch 用的大模型 API 配置（单行表，id 恒为 1）。
+ *
+ * 形状沿用 galrc_ai_moderation_settings：单行强类型表，apiKey 只在服务端使用，
+ * 读取接口永不返回明文（只回 hasApiKey）。空值语义 = 「未配置」→ 运行期回落环境变量
+ * （NEWAPI_BASE_URL / NEWAPI_API_KEY / CHAT_MODEL / CHAT_EMBED_MODEL），这样 DB 为空时
+ * 旧行为完全不变，管理员上线后在后台表单填一次即可切换为 DB 为准。
+ *
+ * enabled 是「启用 AI 问答」总开关：行存在时覆盖环境变量 CHAT_ENABLED；行不存在时
+ * 回落 CHAT_ENABLED。
+ */
+export const aiChatSettings = pgTable('galrc_ai_chat_settings', {
+  id: integer('id').primaryKey(),
+  enabled: boolean('enabled').notNull().default(false),
+  /** OpenAI 兼容接口的 base URL（如 https://<newapi-host>/v1）。 */
+  apiBase: text('api_base').notNull().default(''),
+  /** API Key；三态保存：不传=保留、空串=清空、非空=覆盖。 */
+  apiKey: text('api_key'),
+  chatModel: varchar('chat_model', { length: 128 }).notNull().default(''),
+  embeddingModel: varchar('embedding_model', { length: 128 })
+    .notNull()
+    .default(''),
+  updatedAt: timestamp('updated_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+})
 
 // galrc_chat_conversations — 登录用户的 chat 会话（见 docs/chat-history-spec.md §2.1）
 export const chatConversations = pgTable(
