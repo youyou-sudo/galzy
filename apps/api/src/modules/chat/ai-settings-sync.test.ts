@@ -12,6 +12,8 @@ describe('checkChatConfigStatus（与 Meilisearch Embedders 解耦）', () => {
       apiBase: 'https://gateway.example.com/v1',
       apiKey: 'sk-test-api-key',
       chatModel: 'db-chat-model',
+      systemPrompt: '',
+      siteKnowledge: '',
     })
     expect(res).toEqual({ ok: true, issues: [] })
   })
@@ -22,6 +24,8 @@ describe('checkChatConfigStatus（与 Meilisearch Embedders 解耦）', () => {
       apiBase: '',
       apiKey: 'sk-secret',
       chatModel: 'db-chat-model',
+      systemPrompt: '',
+      siteKnowledge: '',
     })
     expect(noBase).toEqual({ ok: false, issues: ['未配置网关地址'] })
     expect(JSON.stringify(noBase)).not.toContain('sk-secret')
@@ -31,6 +35,8 @@ describe('checkChatConfigStatus（与 Meilisearch Embedders 解耦）', () => {
       apiBase: 'https://gateway.example.com/v1',
       apiKey: '',
       chatModel: 'db-chat-model',
+      systemPrompt: '',
+      siteKnowledge: '',
     })
     expect(noKey).toEqual({ ok: false, issues: ['未配置 API Key'] })
   })
