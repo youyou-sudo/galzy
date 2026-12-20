@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import {
+	ChartColumnIcon,
 	DatabaseIcon,
 	HeartHandshakeIcon,
 	LayoutDashboardIcon,
@@ -114,6 +115,13 @@ export const adminNav: AdminNavSection[] = [
 				description: "账号、角色、封禁与权限",
 				icon: UsersIcon,
 				keywords: ["users", "账号", "yonghu", "封禁"],
+			},
+			{
+				to: "/admin/chat-stats",
+				label: "问答统计",
+				description: "Chat 请求量与 token 用量",
+				icon: ChartColumnIcon,
+				keywords: ["chat", "usage", "token", "统计", "tongji"],
 			},
 			{
 				to: "/admin/meilisearch",

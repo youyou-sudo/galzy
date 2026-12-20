@@ -36,3 +36,22 @@ export namespace ChatModel {
   })
   export type aiSettingsUpdate = typeof aiSettingsUpdate.static
 }
+
+/** 后台 Chat 用量统计查询参数（docs/chat-page-spec.md §13.1.3）。 */
+export namespace ChatStatsModel {
+  export const seriesQuery = t.Object({
+    from: t.Optional(t.String({ maxLength: 32 })),
+    to: t.Optional(t.String({ maxLength: 32 })),
+    splitBy: t.Optional(t.String({ maxLength: 16 })),
+  })
+
+  export const usersQuery = t.Object({
+    from: t.Optional(t.String({ maxLength: 32 })),
+    to: t.Optional(t.String({ maxLength: 32 })),
+    sort: t.Optional(t.String({ maxLength: 32 })),
+    order: t.Optional(t.String({ maxLength: 8 })),
+    search: t.Optional(t.String({ maxLength: 200 })),
+    limit: t.Optional(t.String({ maxLength: 8 })),
+    offset: t.Optional(t.String({ maxLength: 12 })),
+  })
+}
