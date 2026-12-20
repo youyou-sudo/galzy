@@ -11,7 +11,12 @@ import { buildGameSearchHitsByDisplayIds } from '@api/modules/cron/service'
 import type { SQL } from 'drizzle-orm'
 import { status } from 'elysia'
 import { t } from 'try'
-import { buildRestEmbedders } from './embedders'
+import {
+  buildRestEmbedders,
+  EMBEDDERS_TASK_TIMEOUT_MS,
+  normalizeEmbedders,
+  waitForEmbeddersTask,
+} from './embedders'
 import type { SearchModel } from './model'
 
 // Backfill imageUrl: vndb 文档按 image id 构建 CDN 地址；kungal 文档 id 为空、
@@ -438,16 +443,27 @@ export const Search = {
   async meilisearchEmbeddersUpdate(
     input: SearchModel.meilisearchEmbeddersUpdate,
   ) {
-    const indexdata = await MeiliClient.index(
+    const index = MeiliClient.index(
       process.env.MEILISEARCH_INDEXNAME || 'galzy_games',
-    ).updateEmbedders(buildRestEmbedders(input))
-    return indexdata
+    )
+    const enqueued = await index.updateEmbedders(buildRestEmbedders(input))
+    try {
+      // 等待任务真正完成：设置更新是异步任务，failed/canceled 时要报错而不是假成功。
+      // 超时 20s 低于 web→API 的 30s FETCH_TIMEOUT_MS，保证错误消息先返回。
+      return await waitForEmbeddersTask(MeiliClient.tasks, enqueued.taskUid, {
+        timeout: EMBEDDERS_TASK_TIMEOUT_MS,
+        interval: 100,
+      })
+    } catch (error) {
+      throw status(422, error instanceof Error ? error.message : String(error))
+    }
   },
   async meilisearchEmbeddersGet() {
     const indexdata = await MeiliClient.index(
       process.env.MEILISEARCH_INDEXNAME || 'galzy_games',
     ).getEmbedders()
-    return indexdata
+    // 归一化为前端表单使用的扁平形状（apiKey / model），兼容历史 headers 写入
+    return normalizeEmbedders(indexdata)
   },
   async meilisearchPropertylist(indexName?: string) {
     const name = indexName || process.env.MEILISEARCH_INDEXNAME || 'galzy_games'
