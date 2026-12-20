@@ -49,6 +49,12 @@ export interface ChatAiSettingsData {
 	enabled: boolean;
 	apiBase: string;
 	chatModel: string;
+	/** 后台自定义系统提示词（为空时使用系统内置默认提示词） */
+	systemPrompt: string;
+	/** 后台维护的站点资料与补充知识（如解压码、下载说明等） */
+	siteKnowledge: string;
+	/** 系统内置默认系统提示词（供后台查看或一键填入） */
+	defaultSystemPrompt?: string;
 	hasApiKey: boolean;
 	/** false = 当前显示的是环境变量回落值（DB 尚无配置行） */
 	configured: boolean;

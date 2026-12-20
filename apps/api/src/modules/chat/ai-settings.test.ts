@@ -14,7 +14,8 @@ import {
   toSettingsView,
   validateSettingsUpdate,
 } from './ai-settings'
-import { getChatConfig } from './service'
+import { buildUpstreamPayload, getChatConfig } from './service'
+import { buildChatSystemPrompt, DEFAULT_CHAT_SYSTEM_PROMPT } from './tool-defs'
 
 function row(over: Partial<ChatAiSettingsRow> = {}): ChatAiSettingsRow {
   return {
@@ -24,6 +25,8 @@ function row(over: Partial<ChatAiSettingsRow> = {}): ChatAiSettingsRow {
     apiKey: null,
     chatModel: '',
     embeddingModel: '',
+    systemPrompt: '',
+    siteKnowledge: '',
     updatedAt: new Date('2026-01-01T00:00:00.000Z'),
     ...over,
   }
@@ -44,6 +47,9 @@ describe('Chat 配置视图（与 Embedders 独立，GET 只回 hasApiKey 不回
       enabled: true,
       apiBase: 'https://gateway.example.com/v1',
       chatModel: 'env-chat-model',
+      systemPrompt: '',
+      siteKnowledge: '',
+      defaultSystemPrompt: DEFAULT_CHAT_SYSTEM_PROMPT,
       hasApiKey: true,
       configured: false,
       updatedAt: null,
@@ -202,5 +208,45 @@ describe('PUT 门禁与运行期配置合并', () => {
     expect(cfg.apiBase).toBe('https://gateway.example.com/v1')
     expect(cfg.apiKey).toBe('sk-chat-1')
     expect(cfg.model).toBe('deepseek-chat')
+  })
+
+  test('自定义系统提示词与站点资料（如解压码）可独立配置并拼入 system prompt', () => {
+    // 1. 全空：使用内置默认提示词，不追加站点资料段落
+    expect(buildChatSystemPrompt()).toBe(DEFAULT_CHAT_SYSTEM_PROMPT)
+
+    // 2. 仅配置站点资料：保留默认提示词 + 追加站点资料
+    const withKnowledge = buildChatSystemPrompt({
+      siteKnowledge: '本站通用解压密码：玖辞',
+    })
+    expect(withKnowledge).toContain(DEFAULT_CHAT_SYSTEM_PROMPT)
+    expect(withKnowledge).toContain('【站点资料与补充知识】')
+    expect(withKnowledge).toContain('本站通用解压密码：玖辞')
+
+    // 3. 同时配置自定义提示词 + 站点资料：走完整配置链路并注入上游 payload
+    const overrides = toConfigOverrides(
+      row({
+        enabled: true,
+        apiBase: 'https://gateway.example.com/v1',
+        apiKey: 'sk-test',
+        chatModel: 'deepseek-chat',
+        systemPrompt: '你是 GalZY 专属客服喵。',
+        siteKnowledge: '解压码：玖辞',
+      }),
+    )
+    expect(overrides?.systemPrompt).toBe('你是 GalZY 专属客服喵。')
+    expect(overrides?.siteKnowledge).toBe('解压码：玖辞')
+
+    const cfg = getChatConfig({}, overrides)
+    const payload = buildUpstreamPayload(
+      [{ role: 'user', content: '解压码是多少' }],
+      cfg,
+    )
+    const sysMsg = (
+      payload.messages as Array<{ role: string; content: string }>
+    )[0]
+    expect(sysMsg.role).toBe('system')
+    expect(sysMsg.content).toContain('你是 GalZY 专属客服喵。')
+    expect(sysMsg.content).not.toContain(DEFAULT_CHAT_SYSTEM_PROMPT)
+    expect(sysMsg.content).toContain('解压码：玖辞')
   })
 })

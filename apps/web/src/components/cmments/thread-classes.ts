@@ -12,16 +12,16 @@
  */
 
 /** 线程根：挂 --comment-* 几何变量，评论列表最外层容器使用。 */
-export const commentThread = 'comment-thread'
+export const commentThread = "comment-thread";
 
 /** 一级评论行：头像 + --comment-gap + 正文列（正文列左缘 = --comment-inset）。 */
-export const commentPrimaryRow = 'flex gap-(--comment-gap)'
+export const commentPrimaryRow = "flex gap-(--comment-gap)";
 
 /** 一级评论头像：宽高 = --comment-avatar。 */
-export const commentPrimaryAvatar = 'size-(--comment-avatar)'
+export const commentPrimaryAvatar = "size-(--comment-avatar)";
 
 /** 二级回复头像：宽高 = --comment-reply-avatar。 */
-export const commentReplyAvatar = 'size-(--comment-reply-avatar)'
+export const commentReplyAvatar = "size-(--comment-reply-avatar)";
 
 /**
  * 二级回复容器（只给 depth === 0 用）：左内边距缩进到上级正文列，1px 引导线
@@ -34,4 +34,4 @@ export const commentReplyAvatar = 'size-(--comment-reply-avatar)'
  * divide-border/60 的分隔线亮度一致，深浅主题都跟随。
  */
 export const commentReplyRail =
-  'relative mt-1 pl-(--comment-inset) before:absolute before:inset-y-0 before:left-(--comment-rail) before:w-px before:-translate-x-1/2 before:bg-border before:opacity-60'
+	"relative mt-3 pl-(--comment-inset) before:absolute before:inset-y-0 before:left-(--comment-rail) before:w-px before:-translate-x-1/2 before:bg-border before:opacity-60";

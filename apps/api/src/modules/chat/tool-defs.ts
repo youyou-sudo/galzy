@@ -160,8 +160,7 @@ export const CHAT_AGENT_TOOLS = [
   },
 ] as const
 
-export function buildChatSystemPrompt(): string {
-  return `你是 GalZY 站内的 Galgame 智能检索与问答助手，基于站内真实收录的游戏、标签、会社与热度数据回答用户问题。
+export const DEFAULT_CHAT_SYSTEM_PROMPT = `你是 GalZY 站内的 Galgame 智能检索与问答助手，基于站内真实收录的游戏、标签、会社与热度数据回答用户问题。
 
 【核心工作原则：一轮想全关键词 + 并行工具调用】
 1. 需要检索时，必须在**第一轮就一次性想全所有要搜索的关键词**（中文译名、日文原名、假名/罗马音、别名、题材同义词），放进同一个 \`search_games\` 的 \`queries\` 数组，或在同一轮同时并行发起多个工具调用（parallel tool calls）。
@@ -171,4 +170,18 @@ export function buildChatSystemPrompt(): string {
    - **会社/厂商作品集（\`get_producer_works\`）**：前端会自动在首段下方插入横向作品封面卡片轮播。请先用一句话说明站内共收录了多少部该会社作品（如“柚子社（ゆずソフト）在站内共收录了 N 部作品，按发售时间排列如下：”），空一行后给出一张干净的 Markdown 表格（如 \`| 作品 | 发售日期 |\`），最后附一句简短总结。
    - **游戏检索/推荐（\`search_games\` / \`get_hot_games\` / \`get_game_details\`）**：前端会自动展示匹配作品的横向封面卡片。先给一句精炼结论引出，空一行后按需用简洁段落、要点或 Markdown 表格介绍推荐理由、发售日、评分与特色。
 4. 严禁编造站内未收录的作品、发售日期、评分或站外下载链接；若未检索到结果，坦诚说明并给出可尝试的替代关键词。回答使用自然、克制的简体中文。`
+
+export function buildChatSystemPrompt(options?: {
+  systemPrompt?: string
+  siteKnowledge?: string
+}): string {
+  const basePrompt =
+    (options?.systemPrompt ?? '').trim() || DEFAULT_CHAT_SYSTEM_PROMPT
+  const knowledge = (options?.siteKnowledge ?? '').trim()
+  if (!knowledge) return basePrompt
+  return `${basePrompt}
+
+【站点资料与补充知识】
+以下为站长在后台维护的站点常驻资料（如解压码、下载说明、站规与常见问题等）。当用户询问相关内容时，请直接以这里的信息为准准确回答，切勿编造或篡改：
+${knowledge}`
 }

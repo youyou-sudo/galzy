@@ -11,6 +11,7 @@ import {
 } from "@web/components/ui/field";
 import { Input } from "@web/components/ui/input";
 import { Separator } from "@web/components/ui/separator";
+import { Textarea } from "@web/components/ui/textarea";
 import { Toggle } from "@web/components/ui/toggle";
 import { adminKeys } from "@web/lib/admin/query-keys";
 import { cn } from "@web/lib/utils";
@@ -36,6 +37,9 @@ import {
 } from "./shared";
 import type { ChatAiSettingsData, ChatAiSettingsSync } from "./types";
 
+const MAX_SYSTEM_PROMPT_LENGTH = 16_000;
+const MAX_SITE_KNOWLEDGE_LENGTH = 32_000;
+
 /** 提交给服务端的部分更新载荷（与 Embedders 完全独立）。 */
 type ChatAiSettingsPayload = {
 	enabled: boolean;
@@ -43,6 +47,8 @@ type ChatAiSettingsPayload = {
 	/** undefined = 保留已保存密钥；"" = 清空；非空 = 覆盖。 */
 	apiKey?: string;
 	chatModel: string;
+	systemPrompt: string;
+	siteKnowledge: string;
 };
 
 function parseSync(raw: unknown): ChatAiSettingsSync | undefined {
@@ -63,6 +69,14 @@ function parseSettings(raw: unknown): ChatAiSettingsData | null {
 		enabled: Boolean(value.enabled),
 		apiBase: value.apiBase,
 		chatModel: typeof value.chatModel === "string" ? value.chatModel : "",
+		systemPrompt:
+			typeof value.systemPrompt === "string" ? value.systemPrompt : "",
+		siteKnowledge:
+			typeof value.siteKnowledge === "string" ? value.siteKnowledge : "",
+		defaultSystemPrompt:
+			typeof value.defaultSystemPrompt === "string"
+				? value.defaultSystemPrompt
+				: undefined,
 		hasApiKey: Boolean(value.hasApiKey),
 		configured: Boolean(value.configured),
 		updatedAt: value.updatedAt ?? null,
@@ -82,6 +96,8 @@ export function ModelConfigTab() {
 	const [apiKey, setApiKey] = useState("");
 	const [clearKey, setClearKey] = useState(false);
 	const [chatModel, setChatModel] = useState("");
+	const [systemPrompt, setSystemPrompt] = useState("");
+	const [siteKnowledge, setSiteKnowledge] = useState("");
 	const [lastSync, setLastSync] = useState<ChatAiSettingsSync | null>(null);
 
 	const serverConfig = useMemo(() => parseSettings(data), [data]);
@@ -93,6 +109,8 @@ export function ModelConfigTab() {
 			enabled: serverConfig?.enabled ?? false,
 			apiBase: serverConfig?.apiBase ?? "",
 			chatModel: serverConfig?.chatModel ?? "",
+			systemPrompt: serverConfig?.systemPrompt ?? "",
+			siteKnowledge: serverConfig?.siteKnowledge ?? "",
 		}),
 		[serverConfig],
 	);
@@ -110,6 +128,8 @@ export function ModelConfigTab() {
 		setApiKey("");
 		setClearKey(false);
 		setChatModel(baseline.chatModel);
+		setSystemPrompt(baseline.systemPrompt);
+		setSiteKnowledge(baseline.siteKnowledge);
 	}, [baseline, dataFingerprint]);
 
 	const isDirty = useMemo(
@@ -118,8 +138,19 @@ export function ModelConfigTab() {
 			apiBase !== baseline.apiBase ||
 			apiKey !== "" ||
 			clearKey ||
-			chatModel !== baseline.chatModel,
-		[enabled, apiBase, apiKey, clearKey, chatModel, baseline],
+			chatModel !== baseline.chatModel ||
+			systemPrompt !== baseline.systemPrompt ||
+			siteKnowledge !== baseline.siteKnowledge,
+		[
+			enabled,
+			apiBase,
+			apiKey,
+			clearKey,
+			chatModel,
+			systemPrompt,
+			siteKnowledge,
+			baseline,
+		],
 	);
 
 	const handleReset = useCallback(() => {
@@ -128,6 +159,8 @@ export function ModelConfigTab() {
 		setApiKey("");
 		setClearKey(false);
 		setChatModel(baseline.chatModel);
+		setSystemPrompt(baseline.systemPrompt);
+		setSiteKnowledge(baseline.siteKnowledge);
 		toast.info(serverConfig ? "已还原至服务端配置" : "已清空表单");
 	}, [baseline, serverConfig]);
 
@@ -167,16 +200,36 @@ export function ModelConfigTab() {
 			toast.error("API 地址必须以 http:// 或 https:// 开头");
 			return null;
 		}
+		const cleanPrompt = systemPrompt.trim();
+		if (cleanPrompt.length > MAX_SYSTEM_PROMPT_LENGTH) {
+			toast.error(`系统提示词不能超过 ${MAX_SYSTEM_PROMPT_LENGTH} 字`);
+			return null;
+		}
+		const cleanKnowledge = siteKnowledge.trim();
+		if (cleanKnowledge.length > MAX_SITE_KNOWLEDGE_LENGTH) {
+			toast.error(`站点资料不能超过 ${MAX_SITE_KNOWLEDGE_LENGTH} 字`);
+			return null;
+		}
 		const payload: ChatAiSettingsPayload = {
 			enabled,
 			apiBase: base,
 			chatModel: chatModel.trim(),
+			systemPrompt: cleanPrompt,
+			siteKnowledge: cleanKnowledge,
 		};
 		const cleanKey = apiKey.trim();
 		if (clearKey) payload.apiKey = "";
 		else if (cleanKey) payload.apiKey = cleanKey;
 		return payload;
-	}, [enabled, apiBase, apiKey, clearKey, chatModel]);
+	}, [
+		enabled,
+		apiBase,
+		apiKey,
+		clearKey,
+		chatModel,
+		systemPrompt,
+		siteKnowledge,
+	]);
 
 	const handleSave = () => {
 		const payload = buildPayload();
@@ -365,6 +418,87 @@ export function ModelConfigTab() {
 							/>
 							<FieldDescription>
 								保存后下一次提问立即使用新值，无需重启 API；清空即回落环境变量。
+							</FieldDescription>
+						</FieldContent>
+					</Field>
+				</Panel>
+
+				<Panel className="flex flex-col gap-4">
+					<Field orientation="vertical">
+						<div className="flex flex-wrap gap-2 justify-between items-center">
+							<FieldLabel>
+								<FieldTitle>自定义系统提示词（systemPrompt）</FieldTitle>
+							</FieldLabel>
+							<div className="flex gap-1.5 items-center">
+								{serverConfig?.defaultSystemPrompt && (
+									<Button
+										type="button"
+										variant="ghost"
+										size="sm"
+										onClick={() =>
+											setSystemPrompt(serverConfig.defaultSystemPrompt ?? "")
+										}
+										className="h-7 px-2 text-xs text-muted-foreground"
+									>
+										填入默认提示词
+									</Button>
+								)}
+								{systemPrompt.trim() !== "" && (
+									<Button
+										type="button"
+										variant="ghost"
+										size="sm"
+										onClick={() => setSystemPrompt("")}
+										className="h-7 px-2 text-xs text-muted-foreground"
+									>
+										清空（用默认）
+									</Button>
+								)}
+							</div>
+						</div>
+						<FieldContent>
+							<Textarea
+								value={systemPrompt}
+								onChange={(event) => setSystemPrompt(event.target.value)}
+								rows={7}
+								maxLength={MAX_SYSTEM_PROMPT_LENGTH}
+								placeholder="留空则使用系统内置默认提示词（包含站内检索与并行工具调用规范）。如需调整人设、口吻或回答规则，可点右上角「填入默认提示词」再按需修改。"
+								className="font-mono text-xs leading-relaxed"
+							/>
+							<FieldDescription className="flex flex-wrap gap-2 justify-between">
+								<span>
+									留空自动使用内置默认提示词；填写后将替换基础系统提示词，保存后下一次提问立即生效。
+								</span>
+								<span className="tabular-nums">
+									{systemPrompt.length} / {MAX_SYSTEM_PROMPT_LENGTH}
+								</span>
+							</FieldDescription>
+						</FieldContent>
+					</Field>
+
+					<Field orientation="vertical">
+						<FieldLabel>
+							<FieldTitle>站点资料与补充知识（siteKnowledge）</FieldTitle>
+						</FieldLabel>
+						<FieldContent>
+							<Textarea
+								value={siteKnowledge}
+								onChange={(event) => setSiteKnowledge(event.target.value)}
+								rows={8}
+								maxLength={MAX_SITE_KNOWLEDGE_LENGTH}
+								placeholder={
+									"可填写站点常驻资料，例如：\n- 本站通用解压码：玖辞\n- 常用网盘下载与 7-Zip / WinRAR 解压说明\n- 补丁使用方法、站点公告或常见 FAQ"
+								}
+								className="text-sm leading-relaxed"
+							/>
+							<FieldDescription className="flex flex-wrap gap-2 justify-between">
+								<span>
+									无论是否自定义系统提示词，这里填写的内容都会作为【站点资料与补充知识】自动附加给
+									AI，方便用户直接问解压码、下载说明等站内常驻信息。
+								</span>
+								<span className="tabular-nums">
+									{siteKnowledge.length} / {MAX_SITE_KNOWLEDGE_LENGTH}
+								</span>
 							</FieldDescription>
 						</FieldContent>
 					</Field>

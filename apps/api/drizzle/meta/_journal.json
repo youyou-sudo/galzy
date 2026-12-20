@@ -295,6 +295,13 @@
       "when": 1797762355367,
       "tag": "0041_tiny_marrow",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797800000000,
+      "tag": "0042_chat_prompt_and_knowledge",
+      "breakpoints": true
     }
   ]
 }

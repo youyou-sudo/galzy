@@ -682,6 +682,9 @@ interface KaomojiPickerProps {
 	onKaomojiSelect: (kaomoji: string) => void;
 	trigger?: React.ReactNode;
 	maxRecentKaomojis?: number;
+	side?: "top" | "bottom";
+	align?: "start" | "center" | "end";
+	onOpenChange?: (open: boolean) => void;
 }
 
 const categoryIcons: Record<
@@ -776,9 +779,16 @@ export default function KaomojiPicker({
 	onKaomojiSelect,
 	trigger,
 	maxRecentKaomojis = 24,
+	side = "bottom",
+	align = "end",
+	onOpenChange,
 }: KaomojiPickerProps) {
 	const [searchTerm, setSearchTerm] = useState("");
 	const [isOpen, setIsOpen] = useState(false);
+	const handleOpenChange = (nextOpen: boolean) => {
+		setIsOpen(nextOpen);
+		onOpenChange?.(nextOpen);
+	};
 	const [recentKaomojis, setRecentKaomojis] = useState<string[]>([]);
 	const [selectedIndex, setSelectedIndex] = useState(-1);
 	const searchInputRef = useRef<HTMLInputElement>(null);
@@ -870,7 +880,7 @@ export default function KaomojiPicker({
 		setRecentKaomojis(newRecent);
 		localStorage.setItem("recent-kaomojis", JSON.stringify(newRecent));
 
-		setIsOpen(false);
+		handleOpenChange(false);
 		setSearchTerm("");
 		setSelectedIndex(-1);
 	};
@@ -907,7 +917,7 @@ export default function KaomojiPicker({
 				}
 				break;
 			case "Escape":
-				setIsOpen(false);
+				handleOpenChange(false);
 				setSearchTerm("");
 				setSelectedIndex(-1);
 				break;
@@ -929,7 +939,7 @@ export default function KaomojiPicker({
 	}, [searchTerm]);
 
 	return (
-		<Popover open={isOpen} onOpenChange={setIsOpen}>
+		<Popover open={isOpen} onOpenChange={handleOpenChange}>
 			<PopoverTrigger
 				render={
 					React.isValidElement(trigger) ? (
@@ -951,8 +961,10 @@ export default function KaomojiPicker({
 				)}
 			</PopoverTrigger>
 			<PopoverContent
-				className="p-0 w-96"
-				align="end"
+				className="p-0 w-96 max-w-[calc(100vw-2rem)]"
+				align={align}
+				side={side}
+				sideOffset={10}
 				onKeyDown={handleKeyDown}
 			>
 				{/* 搜索头部 */}

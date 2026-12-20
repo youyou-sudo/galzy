@@ -43,6 +43,9 @@ const SERVER_SETTINGS = {
 	enabled: true,
 	apiBase: "https://gateway.example.com/v1",
 	chatModel: "db-chat-model",
+	systemPrompt: "",
+	siteKnowledge: "本站通用解压码：玖辞",
+	defaultSystemPrompt: "默认内置系统提示词内容",
 	hasApiKey: true,
 	configured: true,
 	updatedAt: "2026-01-01T00:00:00.000Z",
@@ -106,6 +109,44 @@ describe("Chat 对话模型配置（与 Embedders 分开）", () => {
 				enabled: true,
 				apiBase: "https://gateway.example.com/v1",
 				chatModel: "new-chat-model",
+				systemPrompt: "",
+				siteKnowledge: "本站通用解压码：玖辞",
+			},
+		});
+	});
+
+	it("可编辑自定义系统提示词与站点资料（如解压码），并支持一键填入默认提示词", async () => {
+		updateChatAiSettingsMock.mockResolvedValue({
+			...SERVER_SETTINGS,
+			systemPrompt: "默认内置系统提示词内容",
+			siteKnowledge: "本站解压码：玖辞\n备用解压码：galzy",
+			sync: { ok: true, issues: [] },
+		});
+		renderTab();
+
+		// 点击「填入默认提示词」填充内置提示词
+		const fillBtn = await screen.findByRole("button", {
+			name: "填入默认提示词",
+		});
+		fireEvent.click(fillBtn);
+		expect(screen.getByDisplayValue("默认内置系统提示词内容")).toBeTruthy();
+
+		// 编辑站点资料
+		const knowledgeInput = screen.getByDisplayValue("本站通用解压码：玖辞");
+		fireEvent.change(knowledgeInput, {
+			target: { value: "本站解压码：玖辞\n备用解压码：galzy" },
+		});
+
+		await waitFor(() => expect(saveButton()).toHaveProperty("disabled", false));
+		fireEvent.click(saveButton());
+		await waitFor(() => expect(updateChatAiSettingsMock).toHaveBeenCalled());
+		expect(updateChatAiSettingsMock).toHaveBeenCalledWith({
+			data: {
+				enabled: true,
+				apiBase: "https://gateway.example.com/v1",
+				chatModel: "db-chat-model",
+				systemPrompt: "默认内置系统提示词内容",
+				siteKnowledge: "本站解压码：玖辞\n备用解压码：galzy",
 			},
 		});
 	});

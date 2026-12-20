@@ -1,8 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { defineRoute, notFound } from "@teyik0/furin";
-import { t } from "elysia";
-import { ApiError } from "@web/lib";
-import { Link, useNavigate } from "@web/lib/nav";
 import { CommentActions } from "@web/components/cmments/comment-actions";
 import { CommentMarkdown } from "@web/components/cmments/comment-markdown";
 import { CommentPermalink } from "@web/components/cmments/comment-permalink";
@@ -16,6 +13,16 @@ import {
 	commentThread,
 } from "@web/components/cmments/thread-classes";
 import { RichContent } from "@web/components/RichContent";
+import {
+	Breadcrumb,
+	BreadcrumbItem,
+	BreadcrumbLink,
+	BreadcrumbList,
+	BreadcrumbPage,
+	BreadcrumbSeparator,
+} from "@web/components/shared/breadcrumb";
+import { EmptyState } from "@web/components/shared/empty-state";
+import { SectionHeader } from "@web/components/shared/section-header";
 import { SpotlightFrame } from "@web/components/shared/spotlight-frame";
 import { TopicDetailSkeleton } from "@web/components/topics/topic-detail-skeleton";
 import {
@@ -31,27 +38,19 @@ import {
 } from "@web/components/ui/alert-dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "@web/components/ui/avatar";
 import { Badge } from "@web/components/ui/badge";
-import {
-	Breadcrumb,
-	BreadcrumbItem,
-	BreadcrumbLink,
-	BreadcrumbList,
-	BreadcrumbPage,
-	BreadcrumbSeparator,
-} from "@web/components/shared/breadcrumb";
 import { Button } from "@web/components/ui/button";
 import { Card, CardContent, CardHeader } from "@web/components/ui/card";
-import { EmptyState } from "@web/components/shared/empty-state";
-import { SectionHeader } from "@web/components/shared/section-header";
 import { seoTemplate } from "@web/config/seoTemplate";
 import {
 	commentAnchorId,
 	useCommentAnchor,
 } from "@web/hooks/use-comment-anchor";
+import { ApiError } from "@web/lib";
 import { formatCount } from "@web/lib/format-count";
 import { formatRelativeTime } from "@web/lib/format-relative-time";
-import { cn } from "@web/lib/utils";
+import { Link, useNavigate } from "@web/lib/nav";
 import { seoMeta, truncateText } from "@web/lib/seo";
+import { cn } from "@web/lib/utils";
 import { authClient } from "@web/server/auth/auth-client";
 import { getCmments } from "@web/server/comments";
 import {
@@ -62,6 +61,7 @@ import {
 } from "@web/server/topics";
 import { recordTopicView } from "@web/server/views";
 import { replycardActions } from "@web/stores/reply-edit-input";
+import { t } from "elysia";
 import {
 	Bookmark,
 	Eye,
@@ -70,7 +70,7 @@ import {
 	Pencil,
 	Trash2,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 const byCreatedAtAsc = (a: any, b: any) =>
@@ -554,7 +554,7 @@ function TopicComments({
 	const comments = commentsData?.comments ?? [];
 
 	return (
-		<div className="space-y-4">
+		<div className={cn("space-y-4", !readOnly && "max-md:pb-24")}>
 			<SpotlightFrame
 				target={anchor.target}
 				shown={anchor.shown}
@@ -610,7 +610,7 @@ function CommentCard({
 	return (
 		// id 是一级评论的锚点（链接 #comment-<id> 靠它定位）。不加 scroll-mt-*：
 		// 滚动统一走 @web/lib/anchor-scroll，它自己让位 html 的 scroll-padding-top。
-		<div id={commentAnchorId(comment.id)} className="py-3 first:pt-0 last:pb-0">
+		<div id={commentAnchorId(comment.id)} className="py-4 first:pt-0 last:pb-0">
 			<div className={commentPrimaryRow}>
 				<Avatar className={commentPrimaryAvatar}>
 					<AvatarImage
@@ -626,41 +626,42 @@ function CommentCard({
 						<span className="text-sm font-medium text-foreground">
 							{comment.user?.name}
 						</span>
-						<span className="flex shrink-0 gap-2 items-center ml-auto text-xs text-muted-foreground">
-							<span className="tabular-nums">
-								{formatRelativeTime(comment.createdAt)}
-							</span>
-							{session && !readOnly && (
-								<button
-									type="button"
-									className="transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
-									onClick={() => {
-										replycardActions.openReId(comment.id, {
-											id: comment.id,
-											userId: comment.user?.id,
-											userName: comment.user?.name,
-										});
-									}}
-								>
-									回复
-								</button>
-							)}
-							<CommentPermalink id={comment.id} />
-							<CommentActions
-								comment={comment}
-								currentUserId={session?.user?.id}
-								targetType={targetType}
-								targetId={targetId}
-								disabled={readOnly}
-							/>
+						<span className="text-xs tabular-nums text-muted-foreground">
+							{formatRelativeTime(comment.createdAt)}
 						</span>
 					</div>
 
-					<div className="mt-0.5">
+					<div className="mt-1">
 						<CommentMarkdown content={comment.content} />
 					</div>
 
-					{!readOnly && (
+					<div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+						{session && !readOnly && (
+							<button
+								type="button"
+								className="transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+								onClick={() => {
+									replycardActions.openReId(comment.id, {
+										id: comment.id,
+										userId: comment.user?.id,
+										userName: comment.user?.name,
+										content: comment.content,
+									});
+								}}
+							>
+								回复
+							</button>
+						)}
+						<CommentPermalink id={comment.id} />
+						<CommentActions
+							comment={comment}
+							currentUserId={session?.user?.id}
+							targetType={targetType}
+							targetId={targetId}
+							disabled={readOnly}
+						/>
+					</div>
+					{session && !readOnly && (
 						<ReplyEidtInput
 							reId={comment.id}
 							targetType={targetType}
@@ -706,91 +707,90 @@ function ReplyList({
 }) {
 	const sorted = useMemo(() => [...replies].sort(byCreatedAtAsc), [replies]);
 
-	return (
-		<div className={depth === 0 ? commentReplyRail : ""}>
-			{sorted.map((reply) => (
-				// 每一层回复的锚点（回复扁平化渲染，每条只出现一次，id 唯一）
-				<div
-					className="py-1.5 first:pt-0 last:pb-0"
-					key={reply.id}
-					id={commentAnchorId(reply.id)}
-				>
-					<div className="flex gap-2">
-						<Avatar className={commentReplyAvatar}>
-							<AvatarImage
-								src={reply.user?.image || ""}
-								alt={reply.user?.name}
-							/>
-							<AvatarFallback className="text-[10px] text-muted-foreground bg-muted">
-								{reply.user?.name?.slice(0, 2).toUpperCase()}
-							</AvatarFallback>
-						</Avatar>
-						<div className="flex-1 min-w-0">
-							<div className="flex flex-wrap gap-x-2 gap-y-0.5 items-center">
-								<span className="text-[13px] font-medium text-foreground">
-									{reply.user?.name}
+	const content = sorted.map((reply) => (
+		<Fragment key={reply.id}>
+			{/* 每一层回复的锚点（回复扁平化渲染，每条只出现一次，id 唯一） */}
+			<div className="py-2 first:pt-0 last:pb-0" id={commentAnchorId(reply.id)}>
+				<div className="flex gap-2.5">
+					<Avatar className={commentReplyAvatar}>
+						<AvatarImage src={reply.user?.image || ""} alt={reply.user?.name} />
+						<AvatarFallback className="text-[10px] text-muted-foreground bg-muted">
+							{reply.user?.name?.slice(0, 2).toUpperCase()}
+						</AvatarFallback>
+					</Avatar>
+					<div className="flex-1 min-w-0">
+						<div className="flex flex-wrap gap-x-2 gap-y-0.5 items-center">
+							<span className="text-[13px] font-medium text-foreground">
+								{reply.user?.name}
+							</span>
+							{reply.reUser && (
+								<span className="text-xs text-primary">
+									回复 @{reply.reUser.name}
 								</span>
-								{reply.reUser && (
-									<span className="text-xs text-primary">
-										回复 @{reply.reUser.name}
-									</span>
-								)}
-								<span className="text-xs tabular-nums text-muted-foreground">
-									{formatRelativeTime(reply.createdAt)}
-								</span>
-								{session && !readOnly && (
-									<button
-										type="button"
-										className="text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
-										onClick={() => {
-											replycardActions.openReId(reply.id, {
-												id: reply.id,
-												userId: reply.user?.id,
-												userName: reply.user?.name,
-											});
-										}}
-									>
-										回复
-									</button>
-								)}
-								<CommentPermalink id={reply.id} />
-								<CommentActions
-									comment={reply}
-									currentUserId={session?.user?.id}
-									targetType={targetType}
-									targetId={targetId}
-									disabled={readOnly}
-								/>
-							</div>
-
-							<div className="mt-0.5 text-sm text-foreground/80">
-								<CommentMarkdown content={reply.content} />
-							</div>
-
-							{!readOnly && (
-								<ReplyEidtInput
-									reId={reply.id}
-									targetType={targetType}
-									targetId={targetId}
-									commentscomp={false}
-									showTypeSelector={false}
-								/>
 							)}
-
-							{reply.re?.length > 0 && (
-								<ReplyList
-									replies={reply.re}
-									targetType={targetType}
-									targetId={targetId}
-									session={session}
-									readOnly={readOnly}
-									depth={depth + 1}
-								/>
-							)}
+							<span className="text-xs tabular-nums text-muted-foreground">
+								{formatRelativeTime(reply.createdAt)}
+							</span>
 						</div>
+
+						<div className="mt-1 text-sm text-foreground/85">
+							<CommentMarkdown content={reply.content} />
+						</div>
+
+						<div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+							{session && !readOnly && (
+								<button
+									type="button"
+									className="transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+									onClick={() => {
+										replycardActions.openReId(reply.id, {
+											id: reply.id,
+											userId: reply.user?.id,
+											userName: reply.user?.name,
+											content: reply.content,
+										});
+									}}
+								>
+									回复
+								</button>
+							)}
+							<CommentPermalink id={reply.id} />
+							<CommentActions
+								comment={reply}
+								currentUserId={session?.user?.id}
+								targetType={targetType}
+								targetId={targetId}
+								disabled={readOnly}
+							/>
+						</div>
+						{session && !readOnly && (
+							<ReplyEidtInput
+								reId={reply.id}
+								targetType={targetType}
+								targetId={targetId}
+								commentscomp={false}
+								showTypeSelector={false}
+							/>
+						)}
 					</div>
 				</div>
-			))}
-		</div>
+			</div>
+			{reply.re?.length > 0 && (
+				<ReplyList
+					replies={reply.re}
+					targetType={targetType}
+					targetId={targetId}
+					session={session}
+					readOnly={readOnly}
+					depth={depth + 1}
+				/>
+			)}
+		</Fragment>
+	));
+
+	return depth === 0 ? (
+		<div className={commentReplyRail}>{content}</div>
+	) : (
+		content
 	);
 }

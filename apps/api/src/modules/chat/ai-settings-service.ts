@@ -94,6 +94,8 @@ export const ChatAiSettingsService = {
     apiBase?: string
     apiKey?: string
     chatModel?: string
+    systemPrompt?: string
+    siteKnowledge?: string
   } | null> {
     return toConfigOverrides(await readRow())
   },

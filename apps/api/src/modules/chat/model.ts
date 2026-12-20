@@ -30,6 +30,8 @@ export namespace ChatModel {
     apiBase: t.Optional(t.String({ maxLength: 500 })),
     apiKey: t.Optional(t.String({ maxLength: 500 })),
     chatModel: t.Optional(t.String({ maxLength: 128 })),
+    systemPrompt: t.Optional(t.String({ maxLength: 16_000 })),
+    siteKnowledge: t.Optional(t.String({ maxLength: 32_000 })),
   })
   export type aiSettingsUpdate = typeof aiSettingsUpdate.static
 }

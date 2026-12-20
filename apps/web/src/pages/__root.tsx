@@ -1,6 +1,5 @@
 import { defineRootRoute, HeadContent, Scripts } from "@teyik0/furin";
 import { TopAdSlot } from "@web/components/adverts/top-ad-slot";
-import { ChatWidget } from "@web/components/chat/chat-widget";
 import Errors from "@web/components/error";
 import RootError from "@web/components/root-error";
 import RootNotFound from "@web/components/root-not-found";
@@ -233,7 +232,6 @@ function AppChrome({
 				{children}
 			</main>
 			{isChatPage ? null : <Footer />}
-			<ChatWidget />
 		</>
 	);
 }

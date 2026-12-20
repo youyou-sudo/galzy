@@ -145,6 +145,8 @@ const CHAT_AI_SETTINGS_INPUT = z.object({
 	apiBase: z.optional(z.string().check(z.maxLength(500))),
 	apiKey: z.optional(z.string().check(z.maxLength(500))),
 	chatModel: z.optional(z.string().check(z.maxLength(128))),
+	systemPrompt: z.optional(z.string().check(z.maxLength(16_000))),
+	siteKnowledge: z.optional(z.string().check(z.maxLength(32_000))),
 });
 
 export const getChatAiSettings = defineBffNoInput(async () => {

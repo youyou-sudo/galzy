@@ -96,7 +96,7 @@ export function CommentPermalink({
 				void handleCopy();
 			}}
 		>
-			链接
+			分享
 		</button>
 	);
 }

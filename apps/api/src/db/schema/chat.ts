@@ -37,6 +37,10 @@ export const aiChatSettings = pgTable('galrc_ai_chat_settings', {
   embeddingModel: varchar('embedding_model', { length: 128 })
     .notNull()
     .default(''),
+  /** 自定义系统提示词；空串表示使用代码内置默认提示词。 */
+  systemPrompt: text('system_prompt').notNull().default(''),
+  /** 站点资料与补充知识（如解压码、下载说明、FAQ 等），非空时追加到系统提示词末尾。 */
+  siteKnowledge: text('site_knowledge').notNull().default(''),
   updatedAt: timestamp('updated_at', { withTimezone: true })
     .notNull()
     .defaultNow(),

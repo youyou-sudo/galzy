@@ -15,7 +15,7 @@ export const route = defineRoute("/admin/chat-settings")
 				icon={SparklesIcon}
 				eyebrow="系统"
 				title="AI 问答配置"
-				description="独立管理 Chat 对话大模型接口、密钥与启用状态（与 Meilisearch Embedders 分开配置）"
+				description="独立管理 Chat 对话大模型接口、系统提示词、站点资料与启用状态（与 Meilisearch Embedders 分开配置）"
 			/>
 			<ModelConfigTab />
 		</div>

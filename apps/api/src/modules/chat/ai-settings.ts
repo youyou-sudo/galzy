@@ -1,4 +1,5 @@
 import type { aiChatSettings } from '@api/db/schema/chat'
+import { DEFAULT_CHAT_SYSTEM_PROMPT } from './tool-defs'
 
 /**
  * Chat 对话大模型 API 配置 —— 纯函数层（不碰 db / 网络，与 Meilisearch Embedders 完全解耦）。
@@ -26,6 +27,8 @@ export type ChatAiSettingsInput = {
   apiBase?: string
   apiKey?: string
   chatModel?: string
+  systemPrompt?: string
+  siteKnowledge?: string
 }
 
 /** 合并 DB 与 env 后的生效配置（apiKey 为明文，只在服务端使用，永不进响应）。 */
@@ -34,6 +37,8 @@ export type ChatAiSettingsEffective = {
   apiBase: string
   apiKey: string
   chatModel: string
+  systemPrompt: string
+  siteKnowledge: string
 }
 
 /** GET/PUT 返回给前端的视图：永不包含明文 apiKey，只回 hasApiKey。 */
@@ -41,6 +46,10 @@ export type ChatAiSettingsView = {
   enabled: boolean
   apiBase: string
   chatModel: string
+  systemPrompt: string
+  siteKnowledge: string
+  /** 代码内置的默认系统提示词（供后台查看或一键填入作为编辑起点）。 */
+  defaultSystemPrompt: string
   hasApiKey: boolean
   /** DB 是否已保存过配置行（false = 当前显示的是环境变量回落值） */
   configured: boolean
@@ -67,6 +76,8 @@ export type ChatAiSettingsUpdateValues = {
   apiBase?: string
   apiKey?: string | null
   chatModel?: string
+  systemPrompt?: string
+  siteKnowledge?: string
 }
 
 type EnvLike = Record<string, string | undefined>
@@ -103,6 +114,8 @@ export function effectiveSettings(
       trimmed(env.CHAT_MODEL) ||
       trimmed(env.NEWAPI_CHAT_MODEL) ||
       DEFAULT_CHAT_MODEL,
+    systemPrompt: trimmed(row?.systemPrompt),
+    siteKnowledge: trimmed(row?.siteKnowledge),
   }
 }
 
@@ -116,6 +129,9 @@ export function toSettingsView(
     enabled: effective.enabled,
     apiBase: effective.apiBase,
     chatModel: effective.chatModel,
+    systemPrompt: effective.systemPrompt,
+    siteKnowledge: effective.siteKnowledge,
+    defaultSystemPrompt: DEFAULT_CHAT_SYSTEM_PROMPT,
     hasApiKey: effective.apiKey !== '',
     configured: row !== null,
     updatedAt: row?.updatedAt ?? null,
@@ -141,6 +157,12 @@ export function mergeSettingsValues(
     values.apiKey = normalizeApiKey(input.apiKey) || null
   }
   if (input.chatModel !== undefined) values.chatModel = input.chatModel.trim()
+  if (input.systemPrompt !== undefined) {
+    values.systemPrompt = input.systemPrompt.trim()
+  }
+  if (input.siteKnowledge !== undefined) {
+    values.siteKnowledge = input.siteKnowledge.trim()
+  }
   return values
 }
 
@@ -209,12 +231,14 @@ export function configSyncIssues(
   return issues
 }
 
-/** 运行期覆盖（给 getChatConfig）：DB 行存在时传它的 enabled / apiBase / apiKey / chatModel。 */
+/** 运行期覆盖（给 getChatConfig）：DB 行存在时传它的 enabled / apiBase / apiKey / chatModel / systemPrompt / siteKnowledge。 */
 export function toConfigOverrides(row: ChatAiSettingsRow | null): {
   enabled?: boolean
   apiBase?: string
   apiKey?: string
   chatModel?: string
+  systemPrompt?: string
+  siteKnowledge?: string
 } | null {
   if (!row) return null
   const overrides: {
@@ -222,6 +246,8 @@ export function toConfigOverrides(row: ChatAiSettingsRow | null): {
     apiBase?: string
     apiKey?: string
     chatModel?: string
+    systemPrompt?: string
+    siteKnowledge?: string
   } = {
     enabled: row.enabled,
   }
@@ -231,5 +257,9 @@ export function toConfigOverrides(row: ChatAiSettingsRow | null): {
   if (apiKey) overrides.apiKey = apiKey
   const chatModel = trimmed(row.chatModel)
   if (chatModel) overrides.chatModel = chatModel
+  const systemPrompt = trimmed(row.systemPrompt)
+  if (systemPrompt) overrides.systemPrompt = systemPrompt
+  const siteKnowledge = trimmed(row.siteKnowledge)
+  if (siteKnowledge) overrides.siteKnowledge = siteKnowledge
   return overrides
 }

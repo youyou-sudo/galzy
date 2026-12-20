@@ -112,6 +112,10 @@ export type ChatConfig = {
   indexName: string
   workspace: string
   model: string
+  /** 后台自定义系统提示词（为空时使用内置默认提示词） */
+  systemPrompt: string
+  /** 后台维护的站点资料与补充知识（如解压码、下载说明等） */
+  siteKnowledge: string
   temperature: number
   maxTokens: number
   /** 达到该 token 阈值（默认 300,000）时自动压缩较早上下文 */
@@ -138,6 +142,8 @@ export type ChatConfigOverrides = {
   apiBase?: string
   apiKey?: string
   chatModel?: string
+  systemPrompt?: string
+  siteKnowledge?: string
 }
 
 const numEnv = (value: string | undefined, fallback: number): number => {
@@ -173,6 +179,8 @@ export function getChatConfig(
       env.CHAT_MODEL ||
       env.NEWAPI_CHAT_MODEL ||
       DEFAULT_CHAT_MODEL,
+    systemPrompt: (overrides?.systemPrompt ?? '').trim(),
+    siteKnowledge: (overrides?.siteKnowledge ?? '').trim(),
     temperature: numEnv(env.CHAT_TEMPERATURE, 0.2),
     maxTokens: numEnv(env.CHAT_MAX_TOKENS, 4096),
     contextCompressThresholdTokens: Math.max(
@@ -672,7 +680,8 @@ function readWithTimeout(
 
 export function buildUpstreamPayload(
   messages: Array<Record<string, unknown>>,
-  cfg: Pick<ChatConfig, 'model' | 'temperature' | 'maxTokens'>,
+  cfg: Pick<ChatConfig, 'model' | 'temperature' | 'maxTokens'> &
+    Partial<Pick<ChatConfig, 'systemPrompt' | 'siteKnowledge'>>,
   includeTools = true,
 ) {
   const body: Record<string, unknown> = {
@@ -681,7 +690,13 @@ export function buildUpstreamPayload(
     stream_options: { include_usage: true },
     temperature: cfg.temperature,
     messages: [
-      { role: 'system', content: buildChatSystemPrompt() },
+      {
+        role: 'system',
+        content: buildChatSystemPrompt({
+          systemPrompt: cfg.systemPrompt,
+          siteKnowledge: cfg.siteKnowledge,
+        }),
+      },
       ...messages,
     ],
   }

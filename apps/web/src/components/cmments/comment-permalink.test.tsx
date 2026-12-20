@@ -117,11 +117,11 @@ describe("CommentPermalink", () => {
 		expect(toast.error).toHaveBeenCalledTimes(1);
 	});
 
-	it("按钮文案与无障碍名：可见「链接」，读屏念完整意图", () => {
+	it("按钮文案与无障碍名：可见「分享」，读屏念完整意图", () => {
 		render(<CommentPermalink id="abc-4" />);
 		const button = screen.getByRole("button", { name: "复制这条评论的链接" });
 
-		expect(button.textContent).toBe("链接");
+		expect(button.textContent).toBe("分享");
 		expect(button.getAttribute("title")).toBe("复制这条评论的链接");
 		// 与邻近的「回复 / 编辑」按钮同一套排版
 		expect(button.className).toContain("text-xs text-muted-foreground");

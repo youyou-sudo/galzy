@@ -42,7 +42,7 @@ export const route = defineRoute("/$id/comment")
 		],
 	}))
 	.page(({ id }) => (
-		<div>
+		<div className="max-md:pb-24">
 			<ReplyEidtInput targetId={id} commentscomp={true} targetType="game" />
 			<CommentItem targetType="game" />
 		</div>

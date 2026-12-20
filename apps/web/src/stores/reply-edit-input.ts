@@ -3,22 +3,33 @@
  */
 import { createStore } from "@tanstack/react-store";
 
-type ModalState<T = any> = {
+export type ReplyTargetData = {
+	id: string;
+	userId?: string;
+	userName?: string;
+	content?: string;
+};
+
+type ModalState<T = ReplyTargetData> = {
 	openReId: string | null;
 	data: T | null;
+	/** 每次触发回复时递增，用于通知底部悬浮输入框聚焦 */
+	focusSeq: number;
 };
 
 export const replyCardStore = createStore<ModalState>({
 	openReId: null,
 	data: null,
+	focusSeq: 0,
 });
 
 export const replycardActions = {
-	openReId(reId: string, data: any) {
+	openReId(reId: string, data: ReplyTargetData) {
 		replyCardStore.setState((s) => ({
 			...s,
-			openReId: reId === s.openReId ? null : reId,
-			data: data,
+			openReId: reId,
+			data,
+			focusSeq: s.focusSeq + 1,
 		}));
 	},
 
@@ -38,9 +49,7 @@ export const replycardActions = {
 		}));
 	},
 
-	updateData(
-		partial: Partial<{ id: string; userName?: string; userId?: string }>,
-	) {
+	updateData(partial: Partial<ReplyTargetData>) {
 		replyCardStore.setState((s) => ({
 			...s,
 			data: s.data ? { ...s.data, ...partial } : null,
