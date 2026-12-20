@@ -6,9 +6,15 @@ import {
 	CardHeader,
 	CardTitle,
 } from "@web/components/ui/card";
-import { ExternalLink, Wrench } from "lucide-react";
+import { ExternalLink, Sparkles, Wrench } from "lucide-react";
 
 const toolLinks = [
+	{
+		to: "/chat",
+		icon: Sparkles,
+		title: "AI 问答",
+		description: "用自然语言问站内游戏库，基于检索结果回答并给出来源条目",
+	},
 	{
 		to: "/tools/plate",
 		icon: ExternalLink,

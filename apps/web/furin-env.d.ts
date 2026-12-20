@@ -166,6 +166,12 @@ declare module "@teyik0/furin/routes" {
       parent: typeof import("./src/pages/__root").route;
       pathParams: {};
     };
+    "/chat/": {
+      kind: "page";
+      pattern: "/chat";
+      parent: typeof import("./src/pages/__root").route;
+      pathParams: {};
+    };
     "/collections/": {
       kind: "page";
       pattern: "/collections";
@@ -315,6 +321,7 @@ declare module "@teyik0/furin/routes" {
     "/auth/login": typeof import("./src/pages/auth/login").route;
     "/auth/signup": typeof import("./src/pages/auth/signup/index").route;
     "/auth/signup/Verification": typeof import("./src/pages/auth/signup/Verification").route;
+    "/chat": typeof import("./src/pages/chat/index").route;
     "/collections": typeof import("./src/pages/collections/index").route;
     "/collections/:id": typeof import("./src/pages/collections/$id").route;
     "/contact": typeof import("./src/pages/contact").route;

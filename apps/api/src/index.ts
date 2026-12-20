@@ -8,6 +8,7 @@ import {
   adverts,
   betterAuth,
   characters,
+  chat,
   collections,
   comments,
   cronServer,
@@ -87,6 +88,7 @@ async function buildApp() {
       .use(health)
       .use(adverts)
       .use(characters)
+      .use(chat)
       .use(game)
       .use(collections)
       .use(comments)

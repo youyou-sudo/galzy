@@ -8,6 +8,7 @@ import {
 	Mail,
 	Megaphone,
 	MessageSquare,
+	Sparkles,
 	Tags,
 	Wrench,
 } from "lucide-react";
@@ -93,6 +94,13 @@ const nav = {
 		icon: MessageSquare,
 		to: "/topics",
 	},
+	chat: {
+		type: "internal",
+		label: "AI 问答",
+		description: "用自然语言问站内游戏库",
+		icon: Sparkles,
+		to: "/chat",
+	},
 	tools: {
 		type: "internal",
 		label: "所有工具",
@@ -126,6 +134,7 @@ export const homeMenuKeys = [
 
 /** 「工具」下拉面板：所有工具 / 车牌号跳转 */
 export const toolMenuKeys = [
+	"chat",
 	"tools",
 	"plate",
 ] as const satisfies readonly HeaderNavKey[];

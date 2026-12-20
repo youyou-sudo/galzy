@@ -7,6 +7,20 @@ import { Elysia } from "elysia";
 export const port = Number(process.env.PORT ?? 3000);
 
 /**
+ * Bun.serve 默认 idleTimeout 是 10s：长推理时 SSE 中继可能十几秒没有新字节，
+ * 连接会被 Bun 直接掐断（日志 timed out after 10 seconds）。chat SSE 的 API
+ * 总超时是 90s，这里给 120s（Bun 单位秒，上限 255），并在中继里每 15s 发
+ * SSE 注释心跳；`/chat` 以外的普通请求不受影响（只是 keep-alive 空闲更久）。
+ * furin 生产入口会读取本模块导出的 idleTimeout 传给 startProductionServer。
+ */
+const WEB_IDLE_TIMEOUT_SECONDS = (() => {
+	const raw = Number(process.env.WEB_IDLE_TIMEOUT);
+	if (!Number.isFinite(raw) || raw < 0) return 120;
+	return Math.min(255, raw);
+})();
+export const idleTimeout = WEB_IDLE_TIMEOUT_SECONDS;
+
+/**
  * Container healthcheck entry used by the Dockerfile (the runtime image has no
  * shell or curl). Mirrors the previous Nitro binary healthcheck contract,
  * including Dokploy existing "healthcheck" spelling.
@@ -36,7 +50,7 @@ if (HEALTHCHECK) {
  * 用 `.wrap()` 把捕获放在最外层，`@web/lib/spa-request` 才能分辨
  * 「文档请求」和「站内切页数据请求」（后台切页不重跑鉴权/首屏取数全靠它）。
  */
-const app = new Elysia()
+const app = new Elysia({ serve: { idleTimeout } })
 	.wrap((fetch) => async (request: Request, ...rest: any[]) => {
 		// 捕获原始 Request（含 `_furin=data`）后原样转交给下游 fetch
 		enterRequestContext(request);
@@ -100,7 +114,7 @@ async function startDevServer(): Promise<void> {
 	if (app.server) return;
 	const hostname = process.env.HOST ?? "0.0.0.0";
 	bypassProxyForLocalOrigins(hostname);
-	const instance = app.listen({ port, hostname });
+	const instance = app.listen({ port, hostname, idleTimeout });
 	console.log(
 		"[web] furin server listening on http://localhost:" +
 			String(instance.server?.port),
