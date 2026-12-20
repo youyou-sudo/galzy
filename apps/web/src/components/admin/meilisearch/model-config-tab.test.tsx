@@ -39,6 +39,7 @@ const { ModelConfigTab } = await import(
 );
 
 const SERVER_SETTINGS = {
+	sync: { ok: true, issues: [] },
 	enabled: true,
 	apiBase: "https://gateway.example.com/v1",
 	chatModel: "db-chat-model",
@@ -48,7 +49,7 @@ const SERVER_SETTINGS = {
 	updatedAt: "2026-01-01T00:00:00.000Z",
 };
 
-function renderTab(seed = SERVER_SETTINGS) {
+function renderTab(seed: Record<string, unknown> = SERVER_SETTINGS) {
 	const client = new QueryClient({
 		defaultOptions: {
 			queries: { staleTime: Number.POSITIVE_INFINITY, retry: false },
@@ -76,9 +77,7 @@ afterEach(() => {
 describe("模型配置 tab", () => {
 	it("GET 只回 hasApiKey：密钥输入框为空并提示已保存，不显示明文", async () => {
 		renderTab();
-		const keyInput = await screen.findByPlaceholderText(
-			"已保存（留空保持不变）",
-		);
+		const keyInput = await screen.findByPlaceholderText("已配置，留空保持不变");
 		expect(keyInput).toHaveProperty("value", "");
 		expect(screen.getByText(/留空保存将沿用已保存的密钥/)).toBeTruthy();
 		expect(screen.getByDisplayValue("db-chat-model")).toBeTruthy();
@@ -141,6 +140,7 @@ describe("模型配置 tab", () => {
 				apiBase: "https://gateway.example.com/v1",
 				chatModel: "db-chat-model",
 				embeddingModel: "text-embedding-3-small",
+				confirmEmbeddingModelChange: true,
 			},
 		});
 	});
@@ -151,8 +151,6 @@ describe("模型配置 tab", () => {
 			chatModel: "new-chat-model",
 			sync: {
 				ok: false,
-				error:
-					"Meilisearch 未启用 chatCompletions（feature_not_enabled），workspace 设置 推送失败：feature_not_enabled",
 				issues: [
 					"Meilisearch 未启用 chatCompletions（feature_not_enabled），workspace 设置 推送失败：feature_not_enabled",
 				],
@@ -167,12 +165,46 @@ describe("模型配置 tab", () => {
 		fireEvent.click(saveButton());
 
 		expect(await screen.findByRole("alert")).toBeTruthy();
-		expect(screen.getByText(/未同步到 Meilisearch/)).toBeTruthy();
+		expect(screen.getAllByText(/未同步：/).length).toBeGreaterThan(0);
 		expect(screen.getAllByText(/feature_not_enabled/).length).toBeGreaterThan(
 			0,
 		);
 		// DB 两边的值保留（不回滚）：输入框仍是刚保存的新值
 		expect(screen.getByDisplayValue("new-chat-model")).toBeTruthy();
+	});
+
+	it("GET 的 sync.ok=false 也显示告警条（刷新后仍能看到不一致）", async () => {
+		renderTab({
+			...SERVER_SETTINGS,
+			sync: {
+				ok: false,
+				issues: ["workspace.baseUrl 与保存值不一致"],
+			},
+		});
+		expect(await screen.findByRole("alert")).toBeTruthy();
+		expect(screen.getAllByText(/未同步：/).length).toBeGreaterThan(0);
+		expect(
+			screen.getAllByText(/workspace\.baseUrl 与保存值不一致/).length,
+		).toBeGreaterThan(0);
+	});
+
+	it("改 embedding_model 成功：提示需在 Meilisearch 重建索引", async () => {
+		updateChatAiSettingsMock.mockResolvedValue({
+			...SERVER_SETTINGS,
+			embeddingModel: "text-embedding-3-small",
+			sync: { ok: true, issues: [] },
+		});
+		renderTab();
+		const embedInput = await screen.findByDisplayValue("BAAI/bge-m3");
+		fireEvent.change(embedInput, {
+			target: { value: "text-embedding-3-small" },
+		});
+		await waitFor(() => expect(saveButton()).toHaveProperty("disabled", false));
+		fireEvent.click(saveButton());
+		fireEvent.click(await screen.findByRole("button", { name: /继续保存/ }));
+		expect(
+			(await screen.findAllByText(/需要在 Meilisearch 重建/)).length,
+		).toBeGreaterThan(0);
 	});
 
 	it("三态保存：空串清空密钥（清空开关 → 提交 apiKey=''）", async () => {
@@ -183,7 +215,7 @@ describe("模型配置 tab", () => {
 		});
 		renderTab();
 		const clearToggle = await screen.findByRole("button", {
-			name: /清空已保存的密钥/,
+			name: /清空密钥/,
 		});
 		fireEvent.click(clearToggle);
 		await waitFor(() => expect(saveButton()).toHaveProperty("disabled", false));
@@ -200,9 +232,7 @@ describe("模型配置 tab", () => {
 			sync: { ok: true },
 		});
 		renderTab();
-		const keyInput = await screen.findByPlaceholderText(
-			"已保存（留空保持不变）",
-		);
+		const keyInput = await screen.findByPlaceholderText("已配置，留空保持不变");
 		fireEvent.change(keyInput, { target: { value: "  sk-new-key  " } });
 		await waitFor(() => expect(saveButton()).toHaveProperty("disabled", false));
 		fireEvent.click(saveButton());

@@ -83,23 +83,57 @@ describe('配置三态保存（PostgreSQL 落库）', () => {
     expect(row.apiKey).toBe('sk-second')
   })
 
-  dtest('GET 视图只回 hasApiKey，序列化结果不含明文密钥', async () => {
-    await mod.saveChatAiSettingsRow({
-      enabled: true,
-      apiBase: 'https://gateway.example.com/v1',
-      apiKey: 'sk-view-secret',
-      chatModel: 'view-model',
-      embeddingModel: 'view-embed',
-    })
-    const view = await mod.ChatAiSettingsService.getView({})
-    expect(view.hasApiKey).toBe(true)
-    expect(view.configured).toBe(true)
-    expect(view.chatModel).toBe('view-model')
-    expect(JSON.stringify(view)).not.toContain('sk-view-secret')
-    expect(view).not.toHaveProperty('apiKey')
+  dtest(
+    'GET 视图只回 hasApiKey，序列化结果不含明文密钥，并带 sync',
+    async () => {
+      await mod.saveChatAiSettingsRow({
+        enabled: true,
+        apiBase: 'https://gateway.example.com/v1',
+        apiKey: 'sk-view-secret',
+        chatModel: 'view-model',
+        embeddingModel: 'view-embed',
+      })
+      const view = await mod.ChatAiSettingsService.getView({})
+      expect(view.hasApiKey).toBe(true)
+      expect(view.configured).toBe(true)
+      expect(view.chatModel).toBe('view-model')
+      expect(typeof view.sync?.ok).toBe('boolean')
+      expect(Array.isArray(view.sync?.issues)).toBe(true)
+      expect(JSON.stringify(view)).not.toContain('sk-view-secret')
+      expect(view).not.toHaveProperty('apiKey')
 
-    // 运行期覆盖读到 DB 值
-    const overrides = await mod.ChatAiSettingsService.loadConfigOverrides()
-    expect(overrides).toEqual({ enabled: true, chatModel: 'view-model' })
-  })
+      // 运行期覆盖读到 DB 值
+      const overrides = await mod.ChatAiSettingsService.loadConfigOverrides()
+      expect(overrides).toEqual({ enabled: true, chatModel: 'view-model' })
+    },
+  )
+
+  dtest(
+    '未带 confirmEmbeddingModelChange 改 embeddingModel：409 且 DB 未变、不推送',
+    async () => {
+      await mod.saveChatAiSettingsRow({
+        enabled: true,
+        apiBase: 'https://gateway.example.com/v1',
+        chatModel: 'model-before',
+        embeddingModel: 'embed-before',
+      })
+      let thrown: any = null
+      try {
+        await mod.ChatAiSettingsService.updateSettings(
+          { embeddingModel: 'embed-after' },
+          {},
+        )
+      } catch (error) {
+        thrown = error
+      }
+      expect(thrown).toBeInstanceOf(mod.ChatAiSettingsHttpError)
+      expect(thrown.status).toBe(409)
+      expect(thrown.code).toBe('embedding_model_change_unconfirmed')
+      expect(thrown.message).toBe('修改嵌入模型需要重建索引，请确认后保存')
+
+      const row = await readRow()
+      expect(row.embeddingModel).toBe('embed-before')
+      expect(row.chatModel).toBe('model-before')
+    },
+  )
 })

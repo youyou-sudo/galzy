@@ -28,7 +28,7 @@ import { users } from './auth'
  */
 export const aiChatSettings = pgTable('galrc_ai_chat_settings', {
   id: integer('id').primaryKey(),
-  enabled: boolean('enabled').notNull().default(true),
+  enabled: boolean('enabled').notNull().default(false),
   /** OpenAI 兼容接口的 base URL（如 https://<newapi-host>/v1）。 */
   apiBase: text('api_base').notNull().default(''),
   /** API Key；三态保存：不传=保留、空串=清空、非空=覆盖。 */
@@ -37,7 +37,9 @@ export const aiChatSettings = pgTable('galrc_ai_chat_settings', {
   embeddingModel: varchar('embedding_model', { length: 128 })
     .notNull()
     .default(''),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
 })
 
 // galrc_chat_conversations — 登录用户的 chat 会话（见 docs/chat-history-spec.md §2.1）

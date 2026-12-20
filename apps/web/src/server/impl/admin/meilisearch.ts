@@ -146,10 +146,11 @@ const CHAT_AI_SETTINGS_INPUT = z.object({
 	apiKey: z.optional(z.string().check(z.maxLength(500))),
 	chatModel: z.optional(z.string().check(z.maxLength(128))),
 	embeddingModel: z.optional(z.string().check(z.maxLength(128))),
+	confirmEmbeddingModelChange: z.optional(z.boolean()),
 });
 
 export const getChatAiSettings = defineBffNoInput(async () => {
-	const { data, error } = await api.chat.settings.get(cookiePass());
+	const { data, error } = await api.chat.admin.settings.get(cookiePass());
 	elysiaErrorF(error);
 	return data;
 });
@@ -157,7 +158,7 @@ export const getChatAiSettings = defineBffNoInput(async () => {
 export const updateChatAiSettings = defineBff(
 	CHAT_AI_SETTINGS_INPUT,
 	async ({ data }) => {
-		const { data: res, error } = await api.chat.settings.put(
+		const { data: res, error } = await api.chat.admin.settings.put(
 			data,
 			cookiePass(),
 		);

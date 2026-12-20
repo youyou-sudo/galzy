@@ -22,6 +22,7 @@ import {
 import {
 	AlertTriangleIcon,
 	CheckCircle2Icon,
+	InfoIcon,
 	RotateCcwIcon,
 	SaveIcon,
 } from "lucide-react";
@@ -45,7 +46,19 @@ type ChatAiSettingsPayload = {
 	apiKey?: string;
 	chatModel: string;
 	embeddingModel: string;
+	/** 改生效 embeddingModel 时必须为 true（服务端门禁，否则 409）。 */
+	confirmEmbeddingModelChange?: boolean;
 };
+
+function parseSync(raw: unknown): ChatAiSettingsSync | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const value = raw as { ok?: unknown; issues?: unknown };
+	if (typeof value.ok !== "boolean") return undefined;
+	return {
+		ok: value.ok,
+		issues: Array.isArray(value.issues) ? value.issues.map(String) : [],
+	};
+}
 
 function parseSettings(raw: unknown): ChatAiSettingsData | null {
 	if (!raw || typeof raw !== "object") return null;
@@ -60,6 +73,7 @@ function parseSettings(raw: unknown): ChatAiSettingsData | null {
 		hasApiKey: Boolean(value.hasApiKey),
 		configured: Boolean(value.configured),
 		updatedAt: value.updatedAt ?? null,
+		sync: parseSync(value.sync),
 	};
 }
 
@@ -78,14 +92,16 @@ export function ModelConfigTab() {
 	const [chatModel, setChatModel] = useState("");
 	const [embeddingModel, setEmbeddingModel] = useState("");
 
-	// 最近一次保存的同步结果（推送失败时显示「未同步 + 原因」）
-	const [syncState, setSyncState] = useState<ChatAiSettingsSync | null>(null);
+	// 最近一次保存返回的同步结果；GET 返回的 sync 也用于顶部告警条
+	const [lastSync, setLastSync] = useState<ChatAiSettingsSync | null>(null);
+	const [rebuildNotice, setRebuildNotice] = useState(false);
 	const [confirmOpen, setConfirmOpen] = useState(false);
 	const [pendingPayload, setPendingPayload] =
 		useState<ChatAiSettingsPayload | null>(null);
 
 	const serverConfig = useMemo(() => parseSettings(data), [data]);
 	const hasSavedApiKey = serverConfig?.hasApiKey ?? false;
+	const activeSync = lastSync ?? serverConfig?.sync ?? null;
 
 	// 密钥永不回填：服务端只回 hasApiKey，输入框始终为空
 	const baseline = useMemo(
@@ -141,15 +157,25 @@ export function ModelConfigTab() {
 			const res = await updateChatAiSettings({ data: payload });
 			return res as unknown as ChatAiSettingsData;
 		},
-		onSuccess: async (res) => {
-			const sync = res?.sync ?? null;
-			setSyncState(sync);
+		onSuccess: async (res, payload) => {
+			const sync = parseSync(res?.sync) ?? null;
+			setLastSync(sync);
 			if (sync && !sync.ok) {
 				toast.error(
-					`已保存到数据库，但同步 Meilisearch 失败：${sync.error ?? "未知原因"}`,
+					`已保存，但未同步到 Meilisearch：${sync.issues.join("；") || "未知原因"}`,
 				);
 			} else {
-				toast.success("模型配置已保存并同步到 Meilisearch");
+				toast.success("已保存并同步到 Meilisearch");
+			}
+			// 嵌入模型变更成功后提示需全量重建索引（不自动重建）
+			if (
+				payload.embeddingModel &&
+				payload.embeddingModel !== baseline.embeddingModel
+			) {
+				setRebuildNotice(true);
+				toast.info(
+					"嵌入模型已更改，需要在 Meilisearch 重建 galzy_games 索引后生效",
+				);
 			}
 			// 提交成功后清掉密钥输入与清空标记
 			setApiKey("");
@@ -169,6 +195,10 @@ export function ModelConfigTab() {
 			toast.error("请填写 API 地址");
 			return null;
 		}
+		if (!/^https?:\/\//i.test(base)) {
+			toast.error("API 地址必须以 http:// 或 https:// 开头");
+			return null;
+		}
 		const payload: ChatAiSettingsPayload = {
 			enabled,
 			apiBase: base,
@@ -186,7 +216,7 @@ export function ModelConfigTab() {
 		if (!payload) return;
 		// 改 embedding_model 需二次确认：换模型后 Meilisearch 需全量重建索引
 		if (payload.embeddingModel !== baseline.embeddingModel) {
-			setPendingPayload(payload);
+			setPendingPayload({ ...payload, confirmEmbeddingModelChange: true });
 			setConfirmOpen(true);
 			return;
 		}
@@ -196,6 +226,11 @@ export function ModelConfigTab() {
 	const handleRetrySync = () => {
 		const payload = buildPayload();
 		if (!payload) return;
+		// 表单里的 embeddingModel 可能仍与旧 baseline 不同（refetch 未到），补确认标记
+		if (payload.embeddingModel !== baseline.embeddingModel) {
+			saveMutation.mutate({ ...payload, confirmEmbeddingModelChange: true });
+			return;
+		}
 		saveMutation.mutate(payload);
 	};
 
@@ -266,7 +301,7 @@ export function ModelConfigTab() {
 					</p>
 				)}
 
-				{syncState && !syncState.ok && (
+				{activeSync && !activeSync.ok && (
 					<div
 						role="alert"
 						className="flex gap-3 items-start p-3 text-destructive bg-destructive/5 rounded-xl ring-1 ring-destructive/30"
@@ -274,29 +309,46 @@ export function ModelConfigTab() {
 						<AlertTriangleIcon className="mt-0.5 size-4 shrink-0" />
 						<div className="flex flex-col gap-1 min-w-0 text-sm">
 							<p className="font-medium">
-								未同步到 Meilisearch（数据库已保存，值未回滚）
+								未同步：与 Meilisearch 当前配置不一致
+								{lastSync
+									? "（数据库已保存，值未回滚）"
+									: "（重新保存可重新推送）"}
 							</p>
-							{syncState.issues && syncState.issues.length > 0 ? (
+							{activeSync.issues.length > 0 ? (
 								<ul className="flex flex-col gap-1 break-all list-disc list-inside text-destructive/90">
-									{syncState.issues.map((issue) => (
+									{activeSync.issues.map((issue) => (
 										<li key={issue}>{issue}</li>
 									))}
 								</ul>
 							) : (
-								<p className="break-all text-destructive/90">
-									{syncState.error ?? "未知原因"}
-								</p>
+								<p className="break-all text-destructive/90">未知原因</p>
 							)}
 						</div>
-						<Button
-							variant="outline"
-							size="sm"
-							className="ml-auto shrink-0"
-							disabled={isSaving}
-							onClick={handleRetrySync}
-						>
-							重试同步
-						</Button>
+						{lastSync && (
+							<Button
+								variant="outline"
+								size="sm"
+								className="ml-auto shrink-0"
+								disabled={isSaving}
+								onClick={handleRetrySync}
+							>
+								重新保存
+							</Button>
+						)}
+					</div>
+				)}
+
+				{rebuildNotice && (
+					<div
+						role="status"
+						className="flex gap-3 items-start p-3 text-sm rounded-xl bg-info/5 ring-1 ring-info/30"
+					>
+						<InfoIcon className="mt-0.5 size-4 shrink-0" />
+						<p>
+							嵌入模型已更改，需要在 Meilisearch 重建{" "}
+							<code className="text-xs">galzy_games</code>{" "}
+							索引后生效（重建期间请留意嵌入接口 429 限流）。
+						</p>
 					</div>
 				)}
 
@@ -334,7 +386,8 @@ export function ModelConfigTab() {
 								placeholder="https://your-gateway.example.com/v1"
 							/>
 							<FieldDescription>
-								OpenAI 兼容接口的基址；嵌入器地址为{" "}
+								OpenAI 兼容接口的基址，需以 https:// 或 http://
+								开头；嵌入器地址为{" "}
 								<code className="text-xs">{"{API 地址}"}/embeddings</code>
 							</FieldDescription>
 						</FieldContent>
@@ -350,9 +403,7 @@ export function ModelConfigTab() {
 								value={apiKey}
 								onChange={(event) => setApiKey(event.target.value)}
 								disabled={clearKey}
-								placeholder={
-									hasSavedApiKey ? "已保存（留空保持不变）" : "sk-..."
-								}
+								placeholder={hasSavedApiKey ? "已配置，留空保持不变" : "未配置"}
 							/>
 							<FieldDescription>
 								{hasSavedApiKey
@@ -367,7 +418,7 @@ export function ModelConfigTab() {
 										pressed={clearKey}
 										onPressedChange={setClearKey}
 									>
-										清空已保存的密钥
+										清空密钥
 									</Toggle>
 									{clearKey && (
 										<span className="text-xs text-warning">
@@ -381,7 +432,7 @@ export function ModelConfigTab() {
 
 					<Field orientation="vertical">
 						<FieldLabel>
-							<FieldTitle>对话模型（chat_model）</FieldTitle>
+							<FieldTitle>对话模型（chatModel）</FieldTitle>
 						</FieldLabel>
 						<FieldContent>
 							<Input
@@ -390,14 +441,14 @@ export function ModelConfigTab() {
 								placeholder="deepseek-v4.1-flash-1214"
 							/>
 							<FieldDescription>
-								保存后下一次提问立即使用新值，无需重启 API。
+								保存后下一次提问立即使用新值，无需重启 API；清空即回落环境变量。
 							</FieldDescription>
 						</FieldContent>
 					</Field>
 
 					<Field orientation="vertical">
 						<FieldLabel>
-							<FieldTitle>嵌入模型（embedding_model）</FieldTitle>
+							<FieldTitle>嵌入模型（embeddingModel）</FieldTitle>
 						</FieldLabel>
 						<FieldContent>
 							<Input
@@ -452,11 +503,12 @@ export function ModelConfigTab() {
 							。
 						</p>
 						<p className="font-medium">
-							修改后必须全量重建索引（重新计算所有文档的向量），否则语义检索结果会混乱。
+							修改嵌入模型将改变 galzy_games
+							的向量，需要全量重建索引；否则语义检索结果会混乱。
 						</p>
 						<p className="text-muted-foreground">
-							已知嵌入接口会限流（429）：约 2072 条文档按每次 10 条计约 208
-							个请求，重建期间请避免触发限流。
+							嵌入接口已知会限流（429）：约 2072 条文档按每次 10 条计约 208
+							个请求，重建耗时较长，期间语义检索质量可能下降。确认修改？
 						</p>
 					</div>
 				}

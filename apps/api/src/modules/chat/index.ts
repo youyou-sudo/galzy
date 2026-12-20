@@ -1,7 +1,10 @@
 import { betterAuth } from '@api/modules/auth'
 import { auth } from '@api/modules/auth/service'
 import { Elysia } from 'elysia'
-import { ChatAiSettingsService } from './ai-settings-service'
+import {
+  ChatAiSettingsHttpError,
+  ChatAiSettingsService,
+} from './ai-settings-service'
 import { resolveChatConfig } from './config'
 import {
   cleanTitleInput,
@@ -157,12 +160,27 @@ function logRouteError(
 
 export const chat = new Elysia({ prefix: '/chat' })
   .use(betterAuth)
-  .get('/settings', async () => await ChatAiSettingsService.getView(), {
+  .get('/admin/settings', async () => await ChatAiSettingsService.getView(), {
     isAdmin: true,
   })
   .put(
-    '/settings',
-    async ({ body }) => await ChatAiSettingsService.updateSettings(body),
+    '/admin/settings',
+    async ({ body, request }) => {
+      const requestId = requestIdOf(request)
+      try {
+        return await ChatAiSettingsService.updateSettings(body)
+      } catch (error) {
+        if (error instanceof ChatAiSettingsHttpError) {
+          return chatErrorResponse(
+            error.status,
+            error.code,
+            error.message,
+            requestId,
+          )
+        }
+        throw error
+      }
+    },
     { isAdmin: true, body: ChatModel.aiSettingsUpdate },
   )
   .post('/stream', async ({ body, request, server, set }) => {

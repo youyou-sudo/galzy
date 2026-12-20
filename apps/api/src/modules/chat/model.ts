@@ -24,6 +24,7 @@ export namespace ChatModel {
   /**
    * 大模型 API 配置更新（部分更新，缺省字段保持不变）。
    * apiKey 三态 —— 不传 = 保留；空串 = 清空；非空 = 覆盖。
+   * 生效 embeddingModel 变化时必须带 confirmEmbeddingModelChange: true（否则 409）。
    */
   export const aiSettingsUpdate = t.Object({
     enabled: t.Optional(t.Boolean()),
@@ -31,6 +32,7 @@ export namespace ChatModel {
     apiKey: t.Optional(t.String({ maxLength: 500 })),
     chatModel: t.Optional(t.String({ maxLength: 128 })),
     embeddingModel: t.Optional(t.String({ maxLength: 128 })),
+    confirmEmbeddingModelChange: t.Optional(t.Boolean()),
   })
   export type aiSettingsUpdate = typeof aiSettingsUpdate.static
 }

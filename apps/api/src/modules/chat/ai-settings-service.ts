@@ -12,37 +12,62 @@ import {
   buildEmbedderSyncInput,
   buildWorkspaceSettingsPayload,
   type ChatAiSettingsEffective,
+  type ChatAiSettingsGetResult,
+  type ChatAiSettingsHttpErrorInfo,
   type ChatAiSettingsInput,
   type ChatAiSettingsRow,
-  type ChatAiSettingsView,
+  type ChatAiSettingsUpdateResult,
   type CurrentEmbedderShape,
   combineSyncErrors,
+  compareEmbedderSync,
+  compareWorkspaceSync,
+  configSyncIssues,
   describeSyncError,
   effectiveSettings,
   isFeatureNotEnabled,
+  type MeiliEmbedderConfigView,
+  type MeiliWorkspaceSettingsView,
   mergeSettingsValues,
   toConfigOverrides,
   toSettingsView,
+  validateSettingsUpdate,
 } from './ai-settings'
 
 /**
- * Chat / Meilisearch 大模型配置：DB 读写 + 保存后推送 Meilisearch。
+ * Chat / Meilisearch 大模型配置：DB 读写 + 保存后推送 Meilisearch + GET 比对。
  *
- * 保存顺序（成败语义见下）：
+ * 保存顺序（§13.2.1 / §13.2.3）：
+ *   0. 门禁：apiBase 协议校验（400）；生效 embeddingModel 变化需 confirmEmbeddingModelChange: true（409）。
+ *      命中门禁时不写 DB、不推送。
  *   1. upsert galrc_ai_chat_settings（id = 1）；apiKey 三态：不传=保留 / 空串=清空 / 非空=覆盖。
  *   2. 读回 DB 行 + 环境变量合并出生效配置。
  *   3. 推送 Meilisearch：workspace 设置（source openAi 的 baseUrl/apiKey）与
  *      default embedder（url = api_base + /embeddings、apiKey、model = embedding_model）。
- *      推送失败不回滚 DB（DB 是配置的唯一真值，页面会显示「未同步 + 原因」），
- *      下一次保存（哪怕没有改字段）会重试同步。
+ *      推送失败不回滚 DB（DB 是配置的唯一真值），原因写进 sync.issues（HTTP 仍 200）。
+ *   4. 生效 apiBase / apiKey 缺失时跳过对应推送并写入 issues（「未配置网关地址」/
+ *      「未配置 API Key」），DB 值仍保存。
  *
- * 密钥规则：错误消息里出现的密钥一律替换成 [REDACTED]，日志不打印密钥。
+ * GET 读 DB 后同时读取 Meilisearch 当前 workspace 与 default embedder 与生效配置比较，
+ * 不可达时仍 200，把原因写进 sync.issues。
+ *
+ * 密钥规则：错误消息 / issues 里出现的密钥一律替换成 [REDACTED]，日志不打印密钥。
  */
 
-export type { AiSettingsSyncResult }
+/** 路由层用于把更新门禁错误映射成 400/409 JSON 响应。 */
+export class ChatAiSettingsHttpError extends Error {
+  readonly status: 400 | 409
+  readonly code: ChatAiSettingsHttpErrorInfo['code']
+  constructor(info: ChatAiSettingsHttpErrorInfo) {
+    super(info.message)
+    this.name = 'ChatAiSettingsHttpError'
+    this.status = info.status
+    this.code = info.code
+  }
+}
 
-export type ChatAiSettingsUpdateResult = ChatAiSettingsView & {
-  sync: AiSettingsSyncResult
+function errorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message
+  return String(error)
 }
 
 /**
@@ -81,11 +106,13 @@ async function pushWithFeatureRetry(push: () => Promise<void>): Promise<void> {
 export async function syncToMeilisearch(
   effective: ChatAiSettingsEffective,
 ): Promise<AiSettingsSyncResult> {
+  const configIssues = configSyncIssues(effective)
+  // 网关地址缺失：无法构造任何推送，跳过两步
   if (!effective.apiBase) {
-    return { ok: false, error: 'API 地址为空，未同步到 Meilisearch' }
+    return combineSyncErrors(configIssues, effective.apiKey)
   }
 
-  const errors: string[] = []
+  const issues: string[] = [...configIssues]
   const workspace = process.env.CHAT_WORKSPACE || 'galzy'
   const indexName = process.env.MEILISEARCH_INDEXNAME || 'galzy_games'
 
@@ -106,7 +133,7 @@ export async function syncToMeilisearch(
       )
     })
   } catch (error) {
-    errors.push(describeSyncError('workspace 设置', error))
+    issues.push(describeSyncError('workspace 设置', error))
   }
 
   // 2) default embedder：保留现有文档模板与最大字节数，只换 url / apiKey / model
@@ -134,13 +161,66 @@ export async function syncToMeilisearch(
   try {
     await pushWithFeatureRetry(pushEmbedder)
   } catch (error) {
-    errors.push(describeSyncError('default embedder', error))
+    issues.push(describeSyncError('default embedder', error))
   }
 
-  if (errors.length > 0) {
-    return combineSyncErrors(errors, effective.apiKey)
+  return combineSyncErrors(issues, effective.apiKey)
+}
+
+/**
+ * GET 的 sync：读取 Meilisearch 当前 workspace 设置与 default embedder，与生效配置比较。
+ * Meilisearch 不可达时仍返回结果（issues 写「Meilisearch 不可达：<原因>」），不抛错。
+ */
+export async function checkMeilisearchSync(
+  effective: ChatAiSettingsEffective,
+): Promise<AiSettingsSyncResult> {
+  const issues = [...configSyncIssues(effective)]
+  // 网关地址缺失：无从比较，直接用配置完整性 issues
+  if (!effective.apiBase) {
+    return combineSyncErrors(issues, effective.apiKey)
   }
-  return { ok: true }
+
+  const workspace = process.env.CHAT_WORKSPACE || 'galzy'
+  const indexName = process.env.MEILISEARCH_INDEXNAME || 'galzy_games'
+  let unreachable = false
+
+  let workspaceView: MeiliWorkspaceSettingsView | null = null
+  try {
+    const raw = await MeiliClient.chat(workspace).get()
+    workspaceView = {
+      source: raw.source,
+      baseUrl: raw.baseUrl,
+      apiKey: raw.apiKey,
+    }
+  } catch (error) {
+    unreachable = true
+    issues.push(`Meilisearch 不可达：${errorMessage(error)}`)
+  }
+
+  let embedderView: MeiliEmbedderConfigView | null | undefined
+  try {
+    const raw = await MeiliClient.index(indexName).getEmbedders()
+    const normalized = normalizeEmbedders(raw)[DEFAULT_EMBEDDER_NAME]
+    embedderView = normalized
+      ? {
+          url: normalized.url,
+          model: normalized.model,
+          hasApiKey: normalized.hasApiKey,
+        }
+      : null
+  } catch (error) {
+    if (!unreachable) issues.push(`Meilisearch 不可达：${errorMessage(error)}`)
+    unreachable = true
+    embedderView = undefined
+  }
+
+  if (workspaceView) {
+    issues.push(...compareWorkspaceSync(effective, workspaceView))
+  }
+  if (embedderView !== undefined) {
+    issues.push(...compareEmbedderSync(effective, embedderView))
+  }
+  return combineSyncErrors(issues, effective.apiKey)
 }
 
 async function readRow(): Promise<ChatAiSettingsRow | null> {
@@ -165,26 +245,32 @@ export async function saveChatAiSettingsRow(
 }
 
 export const ChatAiSettingsService = {
-  /** 后台读取：永不回显明文 apiKey，只回 hasApiKey；DB 空时显示 env 回落值。 */
+  /** 后台读取：永不回显明文 apiKey，只回 hasApiKey；附带与 Meilisearch 的比对结果。 */
   async getView(
     env: Record<string, string | undefined> = process.env,
-  ): Promise<ChatAiSettingsView> {
-    return toSettingsView(env, await readRow())
+  ): Promise<ChatAiSettingsGetResult> {
+    const row = await readRow()
+    const effective = effectiveSettings(env, row)
+    const sync = await checkMeilisearchSync(effective)
+    return { ...toSettingsView(env, row), sync }
   },
 
   /**
-   * 后台保存（部分更新）：写 DB 后推送 Meilisearch，返回视图 + 同步结果。
-   * 推送失败不影响已写入的 DB 值（不抛错，由 sync.ok/error 表达）。
+   * 后台保存（部分更新）：先过门禁再写 DB，然后推送 Meilisearch。
+   * 推送失败不影响已写入的 DB 值（不抛错，由 sync.ok/issues 表达）。
    */
   async updateSettings(
     input: ChatAiSettingsInput,
     env: Record<string, string | undefined> = process.env,
   ): Promise<ChatAiSettingsUpdateResult> {
+    const beforeRow = await readRow()
+    const guard = validateSettingsUpdate(input, beforeRow, env)
+    if (guard) throw new ChatAiSettingsHttpError(guard)
+
     const row = await saveChatAiSettingsRow(input)
-    const view = toSettingsView(env, row)
     const effective = effectiveSettings(env, row)
     const sync = await syncToMeilisearch(effective)
-    return { ...view, sync }
+    return { ...toSettingsView(env, row), sync }
   },
 
   /** 运行期覆盖：每次请求实时读 DB（不缓存），DB 无行返回 null（走 env 回落）。 */
