@@ -13,6 +13,10 @@ import {
 } from "@web/components/ui/popover";
 import { Spinner } from "@web/components/ui/spinner";
 import { elysiaErrorF } from "@web/lib";
+import {
+	computeVisualViewportMetrics,
+	isEditableElement,
+} from "@web/lib/mobile-viewport";
 import { useNavigate, usePathname } from "@web/lib/nav";
 import { cn } from "@web/lib/utils";
 import { authClient } from "@web/server/auth/auth-client";
@@ -35,7 +39,16 @@ import {
 	motion,
 	useReducedMotion,
 } from "motion/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	type CSSProperties,
+	type ReactNode,
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
+import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import * as z from "zod/mini";
 import KaomojiPicker from "../EmojiPicker/emoji-picker";
@@ -157,6 +170,10 @@ const ReplyEidtInputInner = ({
 	const [expanded, setExpanded] = useState(false);
 	const [typePopoverOpen, setTypePopoverOpen] = useState(false);
 	const [kaomojiOpen, setKaomojiOpen] = useState(false);
+	const [mobileViewportAnchor, setMobileViewportAnchor] = useState<{
+		visualBottom: number;
+		keyboardOpen: boolean;
+	} | null>(null);
 	const prefersReducedMotion = useReducedMotion();
 
 	const dockTransition = useMemo(
@@ -367,12 +384,120 @@ const ReplyEidtInputInner = ({
 		};
 	}, [isInlineReply, isDesktop, isPending, session]);
 
+	// 移动端跟踪 visualViewport：键盘弹出或页面滑动时把评论栏钉在输入法上沿，避免被页面滑动带走或留出过大留白。
+	useEffect(() => {
+		if (isInlineReply || isDesktop || isPending) {
+			setMobileViewportAnchor(null);
+			if (!isInlineReply) replycardActions.setMobileKeyboardOpen(false);
+			return;
+		}
+		const html = document.documentElement;
+		let baselineHeight = Math.max(window.innerHeight, html.clientHeight);
+		const timers = new Set<ReturnType<typeof setTimeout>>();
+
+		const syncViewport = () => {
+			const editableFocused = isEditableElement(document.activeElement);
+			const vv = window.visualViewport;
+			const visualHeight = vv ? vv.height : null;
+			if (!editableFocused) {
+				baselineHeight = Math.max(
+					baselineHeight,
+					window.innerHeight,
+					html.clientHeight,
+					visualHeight ?? 0,
+				);
+			}
+			const metrics = computeVisualViewportMetrics({
+				innerHeight: window.innerHeight,
+				clientHeight: html.clientHeight,
+				baselineHeight,
+				visualHeight,
+				visualOffsetTop: vv?.offsetTop ?? 0,
+				editableFocused,
+			});
+			replycardActions.setMobileKeyboardOpen(metrics.keyboardOpen);
+			setMobileViewportAnchor((prev) => {
+				if (
+					prev &&
+					prev.visualBottom === metrics.visualBottom &&
+					prev.keyboardOpen === metrics.keyboardOpen
+				) {
+					return prev;
+				}
+				return {
+					visualBottom: metrics.visualBottom,
+					keyboardOpen: metrics.keyboardOpen,
+				};
+			});
+		};
+
+		const scheduleSync = () => {
+			syncViewport();
+			for (const delay of [50, 150, 300]) {
+				const timer = setTimeout(() => {
+					timers.delete(timer);
+					syncViewport();
+				}, delay);
+				timers.add(timer);
+			}
+		};
+
+		const handleOrientationChange = () => {
+			baselineHeight = Math.max(window.innerHeight, html.clientHeight);
+			scheduleSync();
+		};
+
+		syncViewport();
+		const vv = window.visualViewport;
+		vv?.addEventListener("resize", syncViewport);
+		vv?.addEventListener("scroll", syncViewport);
+		window.addEventListener("resize", syncViewport);
+		window.addEventListener("scroll", syncViewport, { passive: true });
+		window.addEventListener("orientationchange", handleOrientationChange);
+		window.addEventListener("focusin", scheduleSync);
+		window.addEventListener("focusout", scheduleSync);
+
+		return () => {
+			for (const timer of timers) clearTimeout(timer);
+			timers.clear();
+			vv?.removeEventListener("resize", syncViewport);
+			vv?.removeEventListener("scroll", syncViewport);
+			window.removeEventListener("resize", syncViewport);
+			window.removeEventListener("scroll", syncViewport);
+			window.removeEventListener("orientationchange", handleOrientationChange);
+			window.removeEventListener("focusin", scheduleSync);
+			window.removeEventListener("focusout", scheduleSync);
+			replycardActions.setMobileKeyboardOpen(false);
+		};
+	}, [isInlineReply, isDesktop, isPending]);
+
 	// 登录态加载中先不占位，避免底部悬浮层或顶部卡片闪动。
 	if (isPending) return null;
 
-	// 定位说明：移动端底部悬浮，左右等距留白；桌面端内联展示在评论区最前方。
-	const mobileDockWrapperClass =
-		"pointer-events-none fixed inset-x-3 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-30";
+	const mobileKeyboardOpen = Boolean(mobileViewportAnchor?.keyboardOpen);
+	// 定位说明：移动端通过 Portal 挂到 body，键盘弹出时直接按 visualViewport 底边钉在输入法上方 6px；
+	// 未弹出但聚焦时去掉 safe-area 底部留白，避免与输入法之间留出过大空隙；桌面端内联展示在评论区最前方。
+	const mobileDockWrapperClass = cn(
+		"pointer-events-none fixed inset-x-3 z-30",
+		mobileKeyboardOpen
+			? ""
+			: isFocused
+				? "bottom-1.5"
+				: "bottom-[calc(1rem+env(safe-area-inset-bottom))]",
+	);
+	const mobileDockStyle: CSSProperties | undefined =
+		!isDesktop && mobileKeyboardOpen && mobileViewportAnchor
+			? {
+					top: `${Math.max(0, mobileViewportAnchor.visualBottom - 6)}px`,
+					bottom: "auto",
+					transform: "translate3d(0, -100%, 0)",
+				}
+			: undefined;
+
+	const renderMobilePortal = (node: ReactNode) =>
+		!isDesktop && !isInlineReply && typeof document !== "undefined"
+			? createPortal(node, document.body)
+			: node;
 
 	const glassSurfaceClass =
 		"bg-popover/90 text-foreground backdrop-blur-xl ring-1 ring-border/70 shadow-sm";
@@ -382,9 +507,14 @@ const ReplyEidtInputInner = ({
 
 	if (!session) {
 		if (isInlineReply) return null;
-		return (
+		return renderMobilePortal(
 			<div
 				ref={composerRef}
+				data-mobile-comment-dock={isDesktop ? undefined : "true"}
+				data-keyboard-open={
+					isDesktop ? undefined : mobileKeyboardOpen ? "true" : "false"
+				}
+				style={isDesktop ? undefined : mobileDockStyle}
 				className={isDesktop ? "mb-5" : mobileDockWrapperClass}
 			>
 				<div
@@ -441,7 +571,7 @@ const ReplyEidtInputInner = ({
 						</Button>
 					</div>
 				</div>
-			</div>
+			</div>,
 		);
 	}
 
@@ -770,8 +900,14 @@ const ReplyEidtInputInner = ({
 	}
 
 	// 移动端：底部固定悬浮胶囊，默认单行，聚焦/输入时弹簧动画过渡为双行布局
-	return (
-		<div ref={composerRef} className={mobileDockWrapperClass}>
+	return renderMobilePortal(
+		<div
+			ref={composerRef}
+			data-mobile-comment-dock="true"
+			data-keyboard-open={mobileKeyboardOpen ? "true" : "false"}
+			style={mobileDockStyle}
+			className={mobileDockWrapperClass}
+		>
 			<LayoutGroup id={`comment-dock-${targetType}-${targetId}`}>
 				<div className="flex flex-col items-start gap-2">
 					{replyCapsule}
@@ -972,6 +1108,6 @@ const ReplyEidtInputInner = ({
 					</form.Field>
 				</div>
 			</LayoutGroup>
-		</div>
+		</div>,
 	);
 };

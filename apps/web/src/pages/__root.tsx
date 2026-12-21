@@ -19,6 +19,10 @@ import {
 import { loadNavAdSlot, loadTopAdSlot } from "@web/lib/adverts-data";
 import { AUTH_QUERY_KEY } from "@web/lib/auth-session-key";
 import { isPersonalizedPath } from "@web/lib/is-personalized-path";
+import {
+	computeVisualViewportMetrics,
+	isEditableElement,
+} from "@web/lib/mobile-viewport";
 import { NavPathProvider, usePathname } from "@web/lib/nav";
 import { useSeedQueries } from "@web/lib/query-seed";
 import { isSpaDataRequest } from "@web/lib/spa-request";
@@ -223,21 +227,37 @@ function AppChrome({
 		body.style.overflow = "hidden";
 		body.style.overscrollBehavior = "none";
 
+		let baselineHeight = Math.max(window.innerHeight, html.clientHeight);
 		const resetTimers = new Set<ReturnType<typeof setTimeout>>();
 
 		const syncViewport = () => {
 			if (window.scrollY !== 0 || window.scrollX !== 0) {
 				window.scrollTo(0, 0);
 			}
+			const editableFocused = isEditableElement(document.activeElement);
 			const vv = window.visualViewport;
-			if (!vv) return;
-			const layoutHeight = Math.max(window.innerHeight, html.clientHeight);
-			const keyboardOpen =
-				vv.height > 0 && (vv.height < layoutHeight - 80 || vv.offsetTop > 1);
-			if (keyboardOpen) {
-				main.style.top = `${Math.max(0, Math.round(vv.offsetTop))}px`;
+			const visualHeight = vv ? vv.height : null;
+			if (!editableFocused) {
+				baselineHeight = Math.max(
+					baselineHeight,
+					window.innerHeight,
+					html.clientHeight,
+					visualHeight ?? 0,
+				);
+			}
+			const metrics = computeVisualViewportMetrics({
+				innerHeight: window.innerHeight,
+				clientHeight: html.clientHeight,
+				baselineHeight,
+				visualHeight,
+				visualOffsetTop: vv?.offsetTop ?? 0,
+				editableFocused,
+			});
+			main.dataset.keyboardOpen = metrics.keyboardOpen ? "true" : "false";
+			if (vv && metrics.keyboardOpen) {
+				main.style.top = `${metrics.offsetTop}px`;
 				main.style.bottom = "auto";
-				main.style.height = `${Math.round(vv.height)}px`;
+				main.style.height = `${metrics.height}px`;
 			} else {
 				main.style.top = "";
 				main.style.bottom = "";
@@ -247,7 +267,7 @@ function AppChrome({
 
 		const scheduleSync = () => {
 			syncViewport();
-			for (const delay of [80, 250]) {
+			for (const delay of [50, 150, 300]) {
 				const timer = setTimeout(() => {
 					resetTimers.delete(timer);
 					syncViewport();
@@ -256,12 +276,18 @@ function AppChrome({
 			}
 		};
 
+		const handleOrientationChange = () => {
+			baselineHeight = Math.max(window.innerHeight, html.clientHeight);
+			scheduleSync();
+		};
+
 		syncViewport();
 		const vv = window.visualViewport;
 		vv?.addEventListener("resize", syncViewport);
 		vv?.addEventListener("scroll", syncViewport);
 		window.addEventListener("resize", syncViewport);
-		window.addEventListener("orientationchange", scheduleSync);
+		window.addEventListener("orientationchange", handleOrientationChange);
+		window.addEventListener("focusin", scheduleSync);
 		window.addEventListener("focusout", scheduleSync);
 
 		return () => {
@@ -270,8 +296,10 @@ function AppChrome({
 			vv?.removeEventListener("resize", syncViewport);
 			vv?.removeEventListener("scroll", syncViewport);
 			window.removeEventListener("resize", syncViewport);
-			window.removeEventListener("orientationchange", scheduleSync);
+			window.removeEventListener("orientationchange", handleOrientationChange);
+			window.removeEventListener("focusin", scheduleSync);
 			window.removeEventListener("focusout", scheduleSync);
+			delete main.dataset.keyboardOpen;
 			main.style.top = "";
 			main.style.bottom = "";
 			main.style.height = "";

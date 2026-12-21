@@ -23,7 +23,7 @@ export const route = defineRoute("/chat/")
 			}) as never,
 	)
 	.page(() => (
-		<div className="flex flex-col flex-1 pt-2 pb-3 w-full min-h-0">
+		<div className="flex flex-col flex-1 pt-2 pb-0 md:pb-3 w-full min-h-0">
 			<Breadcrumb className="mb-2.5 w-full shrink-0">
 				<BreadcrumbList>
 					<BreadcrumbItem>

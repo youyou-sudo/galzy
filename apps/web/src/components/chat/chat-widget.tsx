@@ -69,6 +69,10 @@ export function ChatWidget() {
 		replyCardStore,
 		(s) => s.mobileDockHeight,
 	);
+	const mobileKeyboardOpen = useSelector(
+		replyCardStore,
+		(s) => s.mobileKeyboardOpen,
+	);
 
 	const [open, setOpen] = useState(false);
 	// 首次打开后保持挂载：关闭面板不丢会话与输入草稿（面板本身 hidden）
@@ -152,6 +156,7 @@ export function ChatWidget() {
 	if (hidden) return null;
 
 	const aboveCommentDock = isMobile && mobileDockHeight > 0;
+	const hideTriggerForKeyboard = isMobile && mobileKeyboardOpen;
 	const triggerStyle = aboveCommentDock
 		? {
 				bottom: `calc(1rem + env(safe-area-inset-bottom) + ${mobileDockHeight + 12}px)`,
@@ -160,7 +165,7 @@ export function ChatWidget() {
 
 	return (
 		<>
-			{!open ? (
+			{!open && !hideTriggerForKeyboard ? (
 				<button
 					ref={triggerRef}
 					type="button"

@@ -17,6 +17,8 @@ type ModalState<T = ReplyTargetData> = {
 	focusSeq: number;
 	/** 移动端底部评论悬浮栏当前高度（px），0 表示当前不在评论页或非移动端 */
 	mobileDockHeight: number;
+	/** 移动端评论输入法是否弹出（弹出时隐藏右下角 AI 悬浮按钮，避免与键盘上方输入栏重叠） */
+	mobileKeyboardOpen: boolean;
 };
 
 export const replyCardStore = createStore<ModalState>({
@@ -24,6 +26,7 @@ export const replyCardStore = createStore<ModalState>({
 	data: null,
 	focusSeq: 0,
 	mobileDockHeight: 0,
+	mobileKeyboardOpen: false,
 });
 
 export const replycardActions = {
@@ -63,6 +66,12 @@ export const replycardActions = {
 		const next = Math.max(0, Math.round(height));
 		replyCardStore.setState((s) =>
 			s.mobileDockHeight === next ? s : { ...s, mobileDockHeight: next },
+		);
+	},
+
+	setMobileKeyboardOpen(open: boolean) {
+		replyCardStore.setState((s) =>
+			s.mobileKeyboardOpen === open ? s : { ...s, mobileKeyboardOpen: open },
 		);
 	},
 };

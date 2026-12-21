@@ -766,3 +766,9 @@ html:active-view-transition .galzy-vt-no-blur {
     /* 正文列左缘：头像宽 + 头像与正文的间距，与 flex 行内正文起点同源。 */
     --comment-inset: calc(var(--comment-avatar) + var(--comment-gap));
 }
+
+/* 移动端 `/chat` 软键盘弹出时去掉 composer 底部 safe-area 留白，让输入框紧贴输入法上沿。 */
+main[data-keyboard-open='true'] [data-chat-composer] {
+    padding-top: 0.5rem;
+    padding-bottom: 0.375rem;
+}

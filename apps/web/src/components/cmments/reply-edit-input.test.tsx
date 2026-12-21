@@ -42,7 +42,9 @@ vi.mock("sonner", () => ({
 	},
 }));
 
-const { replycardActions } = await import("@web/stores/reply-edit-input");
+const { replyCardStore, replycardActions } = await import(
+	"@web/stores/reply-edit-input"
+);
 const { ReplyEidtInput, formatReplySnippet } = await import(
 	"./reply-edit-input"
 );
@@ -304,5 +306,84 @@ describe("悬浮固定评论输入框（ReplyEidtInput）", () => {
 
 		fireEvent.blur(mobileTextarea);
 		expect(mobileForm?.getAttribute("data-composing")).toBe("false");
+	});
+
+	it("移动端：通过 Portal 挂到 body，软键盘弹出及页面滑动时钉在输入法上方 6px 并同步 store", async () => {
+		mockDesktopViewport(false);
+		const originalInnerHeight = window.innerHeight;
+		const originalVisualViewport = window.visualViewport;
+		const listeners = new Map<string, Set<EventListener>>();
+		const fakeVV = {
+			height: 844,
+			offsetTop: 0,
+			addEventListener: (type: string, fn: EventListener) => {
+				if (!listeners.has(type)) listeners.set(type, new Set());
+				listeners.get(type)?.add(fn);
+			},
+			removeEventListener: (type: string, fn: EventListener) => {
+				listeners.get(type)?.delete(fn);
+			},
+			emit(type: string) {
+				for (const fn of listeners.get(type) ?? []) {
+					fn(new Event(type));
+				}
+			},
+		};
+		Object.defineProperty(window, "innerHeight", {
+			configurable: true,
+			value: 844,
+		});
+		Object.defineProperty(window, "visualViewport", {
+			configurable: true,
+			value: fakeVV,
+		});
+
+		try {
+			const view = renderInput();
+			const textarea = await view.findByLabelText("发布评论");
+			const dock = textarea.closest(
+				"[data-mobile-comment-dock='true']",
+			) as HTMLElement | null;
+			expect(dock).not.toBeNull();
+			expect(dock?.parentElement).toBe(document.body);
+			expect(dock?.getAttribute("data-keyboard-open")).toBe("false");
+			expect(replyCardStore.state.mobileKeyboardOpen).toBe(false);
+
+			// 模拟点击输入框 + 软键盘弹出 + 页面向上滑动 60px
+			fireEvent.focus(textarea);
+			fakeVV.height = 480;
+			fakeVV.offsetTop = 60;
+			act(() => {
+				fakeVV.emit("resize");
+				fakeVV.emit("scroll");
+			});
+
+			expect(dock?.getAttribute("data-keyboard-open")).toBe("true");
+			expect(dock?.style.top).toBe("534px");
+			expect(dock?.style.bottom).toBe("auto");
+			expect(dock?.style.transform).toContain("-100%");
+			expect(replyCardStore.state.mobileKeyboardOpen).toBe(true);
+
+			// 模拟软键盘收起
+			fireEvent.blur(textarea);
+			fakeVV.height = 844;
+			fakeVV.offsetTop = 0;
+			act(() => {
+				fakeVV.emit("resize");
+			});
+
+			expect(dock?.getAttribute("data-keyboard-open")).toBe("false");
+			expect(dock?.style.top).toBe("");
+			expect(replyCardStore.state.mobileKeyboardOpen).toBe(false);
+		} finally {
+			Object.defineProperty(window, "innerHeight", {
+				configurable: true,
+				value: originalInnerHeight,
+			});
+			Object.defineProperty(window, "visualViewport", {
+				configurable: true,
+				value: originalVisualViewport,
+			});
+		}
 	});
 });
