@@ -67,6 +67,93 @@ function parseJsonArgs(raw: string): Record<string, unknown> {
   }
 }
 
+/** 批量解析标签 ID → 站内展示名称，用于生成 `[标签名](/tags/<id>)` 链接。 */
+async function resolveTagNameMap(
+  tagIds: string[],
+): Promise<Map<string, string>> {
+  const unique = [...new Set(tagIds.filter(Boolean))]
+  if (unique.length === 0) return new Map()
+  const rows = await db
+    .select({ id: tags.id, name: tags.name, zhName: zhtags.name })
+    .from(tags)
+    .leftJoin(zhtags, eq(zhtags.id, tags.id))
+    .where(
+      and(
+        inArray(tags.id, unique),
+        or(isNull(zhtags.id), eq(zhtags.exhibition, true)),
+      ),
+    )
+    .catch(() => [])
+  return new Map(rows.map((r) => [r.id, r.zhName ?? r.name ?? r.id]))
+}
+
+/** 批量解析游戏展示 ID → 主要会社（开发商优先），用于生成 `[会社名](/producer/<pid>)` 链接。 */
+async function resolveGameProducerLinks(
+  displayIds: string[],
+): Promise<Map<string, Array<{ pid: string; name: string }>>> {
+  const unique = [...new Set(displayIds.filter(Boolean))]
+  if (unique.length === 0) return new Map()
+  const rows = (await db
+    .execute(sql`
+      SELECT
+        a.display_id AS display_id,
+        p.id AS pid,
+        COALESCE(NULLIF(TRIM(p.original), ''), NULLIF(TRIM(p.name), ''), p.id) AS name,
+        BOOL_OR(rp.developer) AS is_dev
+      FROM galrc_alistb a
+      INNER JOIN releases_vn rv ON rv.vid = a.vid
+      INNER JOIN releases_producers rp ON rp.id = rv.id
+      INNER JOIN producers p ON p.id = rp.pid
+      WHERE a.display_id = ANY(${sql.param(unique)}::text[])
+      GROUP BY a.display_id, p.id, p.original, p.name
+      ORDER BY BOOL_OR(rp.developer) DESC, p.id ASC
+    `)
+    .catch(() => [])) as unknown as Array<{
+    display_id: string
+    pid: string
+    name: string
+    is_dev: boolean
+  }>
+  const byGame = new Map<
+    string,
+    Array<{ pid: string; name: string; isDev: boolean }>
+  >()
+  for (const row of rows) {
+    const list = byGame.get(row.display_id) ?? []
+    list.push({ pid: row.pid, name: row.name, isDev: Boolean(row.is_dev) })
+    byGame.set(row.display_id, list)
+  }
+  const result = new Map<string, Array<{ pid: string; name: string }>>()
+  for (const [id, list] of byGame) {
+    const devs = list.filter((p) => p.isDev)
+    const chosen = (devs.length > 0 ? devs : list).slice(0, 3)
+    result.set(
+      id,
+      chosen.map(({ pid, name }) => ({ pid, name })),
+    )
+  }
+  return result
+}
+
+function formatTagLinks(
+  rawTagIds: unknown,
+  tagNameMap: Map<string, string>,
+  fallbackTagNames: unknown,
+  limit: number,
+): string {
+  if (Array.isArray(rawTagIds) && rawTagIds.length > 0) {
+    const linked = rawTagIds
+      .map((t) => String(t ?? '').trim())
+      .filter((id) => id && tagNameMap.has(id))
+      .slice(0, limit)
+      .map((id) => `[${tagNameMap.get(id)}](/tags/${id})`)
+    if (linked.length > 0) return linked.join('、')
+  }
+  return Array.isArray(fallbackTagNames)
+    ? fallbackTagNames.slice(0, limit).join('、')
+    : ''
+}
+
 async function runSearchGames(
   args: Record<string, unknown>,
   indexName: string,
@@ -124,6 +211,7 @@ async function runSearchGames(
         'images',
         'rating',
         'released_first',
+        'tags',
         'tag_names',
         'description',
       ],
@@ -147,7 +235,12 @@ async function runSearchGames(
 
   const seen = new Set<string>()
   const sources: ChatSourceItem[] = []
-  const lines: string[] = []
+  const collectedHits: Array<{
+    id: string
+    hit: Record<string, unknown>
+    src: ChatSourceItem | null
+  }> = []
+  const allTagIds: string[] = []
 
   for (let qi = 0; qi < results.length; qi++) {
     const hits = Array.isArray(results[qi]?.hits) ? results[qi].hits : []
@@ -160,26 +253,41 @@ async function runSearchGames(
 
       const src = normalizeSourceItem(hit)
       if (src) sources.push(src)
-
-      const title = src ? pickPreferredTitle(src.titles_obj, src.olang, id) : id
-      const rating =
-        typeof hit.rating === 'number' ? hit.rating.toFixed(2) : '暂无'
-      const released =
-        typeof hit.released_first === 'string' && hit.released_first
-          ? hit.released_first
-          : '未知'
-      const tagNames = Array.isArray(hit.tag_names)
-        ? hit.tag_names.slice(0, 8).join('、')
-        : ''
-      const descRaw =
-        typeof hit.description === 'string'
-          ? hit.description.replace(/\s+/g, ' ').trim()
-          : ''
-      const desc = descRaw.length > 160 ? `${descRaw.slice(0, 160)}…` : descRaw
-      lines.push(
-        `- [${id}] 《${title}》 | 发售: ${released} | 评分: ${rating}${tagNames ? ` | 标签: ${tagNames}` : ''}${desc ? ` | 简介: ${desc}` : ''}`,
-      )
+      if (Array.isArray(hit.tags)) {
+        for (const t of hit.tags.slice(0, 8)) {
+          if (typeof t === 'string' && t) allTagIds.push(t)
+        }
+      }
+      collectedHits.push({ id, hit, src })
     }
+  }
+
+  const [tagNameMap, producerMap] = await Promise.all([
+    resolveTagNameMap(allTagIds),
+    resolveGameProducerLinks(collectedHits.map((item) => item.id)),
+  ])
+
+  const lines: string[] = []
+  for (const { id, hit, src } of collectedHits) {
+    const title = src ? pickPreferredTitle(src.titles_obj, src.olang, id) : id
+    const rating =
+      typeof hit.rating === 'number' ? hit.rating.toFixed(2) : '暂无'
+    const released =
+      typeof hit.released_first === 'string' && hit.released_first
+        ? hit.released_first
+        : '未知'
+    const producerLinks = (producerMap.get(id) ?? [])
+      .map((p) => `[${p.name}](/producer/${p.pid})`)
+      .join('、')
+    const tagLinks = formatTagLinks(hit.tags, tagNameMap, hit.tag_names, 8)
+    const descRaw =
+      typeof hit.description === 'string'
+        ? hit.description.replace(/\s+/g, ' ').trim()
+        : ''
+    const desc = descRaw.length > 160 ? `${descRaw.slice(0, 160)}…` : descRaw
+    lines.push(
+      `- [${title}](/${id})（ID: ${id}） | 发售: ${released} | 评分: ${rating}${producerLinks ? ` | 会社: ${producerLinks}` : ''}${tagLinks ? ` | 标签: ${tagLinks}` : ''}${desc ? ` | 简介: ${desc}` : ''}`,
+    )
   }
 
   const joinedQueries = queries.filter(Boolean).join(' / ') || '全部作品'
@@ -225,7 +333,7 @@ async function runGetTagRankings(args: Record<string, unknown>): Promise<{
     }
     const summaryLines = items
       .slice(0, 10)
-      .map((i) => `${i.rank}. ${i.name}（${i.views}）`)
+      .map((i) => `${i.rank}. [${i.name}](/tags/${i.id})（${i.views}）`)
       .join('；')
     return {
       label: `查询热门标签（${periodLabel}）`,
@@ -273,7 +381,7 @@ async function runGetTagRankings(args: Record<string, unknown>): Promise<{
         items.length > 0
           ? `热门标签${periodLabel}（前 10 名）：${items
               .slice(0, 10)
-              .map((i) => `${i.rank}. ${i.name}（${i.views}）`)
+              .map((i) => `${i.rank}. [${i.name}](/tags/${i.id})（${i.views}）`)
               .join('；')}`
           : '暂无热门标签数据。',
       tagRanking: {
@@ -321,7 +429,7 @@ async function runGetTagRankings(args: Record<string, unknown>): Promise<{
     label: `查询热门标签（${periodLabel}）`,
     resultText: `热门标签${periodLabel}（共 ${items.length} 项，前端已自动渲染排行榜卡片）：前 10 名为 ${items
       .slice(0, 10)
-      .map((i) => `${i.rank}. ${i.name}（${i.views}）`)
+      .map((i) => `${i.rank}. [${i.name}](/tags/${i.id})（${i.views}）`)
       .join('；')}`,
     tagRanking,
   }
@@ -458,7 +566,7 @@ async function runGetProducerWorks(args: Record<string, unknown>): Promise<{
       query: joinedQ,
       resultText: `已找到会社（${[...producerMeta.values()]
         .slice(0, 3)
-        .map((p) => p.name || p.id)
+        .map((p) => `[${p.name || p.id}](/producer/${p.id})`)
         .join('、')}），但站内暂未收录其游戏条目。`,
       sources: [],
     }
@@ -584,7 +692,7 @@ async function runGetProducerWorks(args: Record<string, unknown>): Promise<{
 
     const title = pickPreferredTitle(titlesObj, row.olang, row.id)
     lines.push(
-      `- [${row.id}] ${title} | 发售日期: ${row.released_first || '未知'}${row.rating != null ? ` | 评分: ${row.rating}` : ''}`,
+      `- [${title}](/${row.id}) | 发售日期: ${row.released_first || '未知'}${row.rating != null ? ` | 评分: ${row.rating}` : ''}`,
     )
   }
 
@@ -598,7 +706,7 @@ async function runGetProducerWorks(args: Record<string, unknown>): Promise<{
   return {
     label: `查询会社收录作品：${producerTitle || joinedQ}`,
     query: producerTitle || joinedQ,
-    resultText: `会社「${producerTitle || chosenPid}」（ID: ${chosenPid}）在站内共收录了 ${sorted.length} 部作品（前端已自动渲染作品封面横向轮播）：\n${lines.join('\n')}`,
+    resultText: `会社 [${producerTitle || chosenPid}](/producer/${chosenPid})（ID: ${chosenPid}，站内链接: /producer/${chosenPid}）在站内共收录了 ${sorted.length} 部作品（前端已自动渲染作品封面横向轮播）：\n${lines.join('\n')}`,
     sources,
   }
 }
@@ -656,11 +764,25 @@ async function runGetGameDetails(
     ),
   )
 
+  const validDocs = hits.filter((doc): doc is Record<string, unknown> =>
+    Boolean(doc && typeof doc === 'object'),
+  )
+  const detailTagIds = validDocs.flatMap((doc) =>
+    Array.isArray(doc.tags)
+      ? doc.tags
+          .slice(0, 15)
+          .filter((t): t is string => typeof t === 'string' && Boolean(t))
+      : [],
+  )
+  const [tagNameMap, producerMap] = await Promise.all([
+    resolveTagNameMap(detailTagIds),
+    resolveGameProducerLinks(validDocs.map((doc) => String(doc.id ?? ''))),
+  ])
+
   const sources: ChatSourceItem[] = []
   const sections: string[] = []
 
-  for (const doc of hits) {
-    if (!doc || typeof doc !== 'object') continue
+  for (const doc of validDocs) {
     const src = normalizeSourceItem(doc)
     if (src) sources.push(src)
     const id = String(doc.id ?? '')
@@ -671,15 +793,17 @@ async function runGetGameDetails(
       typeof doc.released_first === 'string' && doc.released_first
         ? doc.released_first
         : '未知'
-    const tagNames = Array.isArray(doc.tag_names)
-      ? doc.tag_names.slice(0, 15).join('、')
-      : '无'
+    const producerLinks = (producerMap.get(id) ?? [])
+      .map((p) => `[${p.name}](/producer/${p.pid})`)
+      .join('、')
+    const tagLinks =
+      formatTagLinks(doc.tags, tagNameMap, doc.tag_names, 15) || '无'
     const desc =
       typeof doc.description === 'string'
         ? doc.description.replace(/\s+/g, ' ').trim().slice(0, 500)
         : '暂无简介'
     sections.push(
-      `### 《${title}》（ID: ${id}，站内链接: /${id}）\n- 发售日：${released} | 评分：${rating} | 原语言：${doc.olang ?? '未知'}\n- 标签：${tagNames}\n- 简介：${desc}`,
+      `### [${title}](/${id})（ID: ${id}，站内链接: /${id}）\n- 发售日：${released} | 评分：${rating} | 原语言：${doc.olang ?? '未知'}${producerLinks ? ` | 会社：${producerLinks}` : ''}\n- 标签：${tagLinks}\n- 简介：${desc}`,
     )
   }
 
@@ -716,7 +840,7 @@ async function runGetHotGames(args: Record<string, unknown>): Promise<{
 
   const lines = top.map(
     (g, idx) =>
-      `${idx + 1}. [${g.id}] 《${g.title ?? g.id}》（本周热度 ${g.total}）`,
+      `${idx + 1}. [${g.title ?? g.id}](/${g.id})（本周热度 ${g.total}）`,
   )
 
   return {

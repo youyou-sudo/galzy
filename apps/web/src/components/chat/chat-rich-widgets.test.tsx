@@ -68,7 +68,12 @@ describe("ChatAssistantMessage 富交互卡片与步骤折叠栏", () => {
 		expect(screen.getByText("热门标签")).toBeTruthy();
 		expect(screen.getByText("周榜")).toBeTruthy();
 		expect(screen.getByText("39,046")).toBeTruthy();
-		const tagLink = screen.getByRole("link", { name: /角色扮演游戏\(RPG\)/ });
-		expect(tagLink.getAttribute("href")).toBe("/tags/g2");
+		const tagLinks = screen.getAllByRole("link", {
+			name: /角色扮演游戏\(RPG\)/,
+		});
+		expect(tagLinks.length).toBe(2);
+		for (const link of tagLinks) {
+			expect(link.getAttribute("href")).toBe("/tags/g2");
+		}
 	});
 });

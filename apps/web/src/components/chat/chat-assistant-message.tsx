@@ -1,4 +1,5 @@
 import { Message, MessageContent } from "@web/components/ai-elements/message";
+import { linkifyChatEntities } from "./chat-entity-links";
 import { ChatErrorCard } from "./chat-error-card";
 import { ChatMarkdown } from "./chat-markdown";
 import { ChatMessageActions } from "./chat-message-actions";
@@ -54,6 +55,18 @@ export function ChatAssistantMessage({ item, question, onRetry }: Props) {
 	const hasRichWidget = showSources || showTagRanking;
 
 	const { intro, rest } = splitIntroAndRest(item.text, hasRichWidget);
+	const linkedIntro = intro
+		? linkifyChatEntities(intro, {
+				sources: item.sources,
+				tagRanking: item.tagRanking,
+			})
+		: "";
+	const linkedRest = rest
+		? linkifyChatEntities(rest, {
+				sources: item.sources,
+				tagRanking: item.tagRanking,
+			})
+		: "";
 
 	const widgetsBlock = hasRichWidget ? (
 		<>
@@ -84,11 +97,11 @@ export function ChatAssistantMessage({ item, question, onRetry }: Props) {
 					</p>
 				) : null}
 
-				{intro ? <ChatMarkdown>{intro}</ChatMarkdown> : null}
+				{linkedIntro ? <ChatMarkdown>{linkedIntro}</ChatMarkdown> : null}
 
 				{widgetsBlock}
 
-				{rest ? <ChatMarkdown>{rest}</ChatMarkdown> : null}
+				{linkedRest ? <ChatMarkdown>{linkedRest}</ChatMarkdown> : null}
 
 				{isStreaming && item.text ? (
 					<span className="inline-block ml-0.5 w-2 h-4 align-middle animate-pulse bg-foreground/70" />

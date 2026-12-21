@@ -57,7 +57,10 @@ export function ChatMarkdown({ children }: { children: string }) {
 					const target = typeof href === "string" ? href.trim() : "";
 					if (target.startsWith("/") && !target.startsWith("//")) {
 						return (
-							<Link to={target} className="underline text-primary">
+							<Link
+								to={target}
+								className="font-medium text-primary underline decoration-primary/40 underline-offset-4 transition-colors hover:decoration-primary"
+							>
 								{linkChildren}
 							</Link>
 						);
