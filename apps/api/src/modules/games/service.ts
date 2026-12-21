@@ -4,6 +4,7 @@ import {
   db,
   eventViewCountSql,
   gameDownloadCountSql,
+  getWriteWeekKey,
   kungalWorks,
   kungalWorkTitles,
   listCloudreveFiles,
@@ -160,6 +161,83 @@ function titleFromAlistbPath(path: unknown): string | null {
     if (title) return title
   }
   return null
+}
+
+type GameTimeNumberRow = {
+  label: string
+  total: number
+  grand_total: number
+}
+
+/**
+ * 构建作品下载统计趋势 SQL。
+ *
+ * `time = 'week'` 时仅生成截至上一周的近 6 个完整自然周（`currentWeekStart - 6 week`
+ * 至 `currentWeekStart - 1 week`），不展示尚未走完的本周下载量；`grand` 仍汇总全部
+ * 周窗口（含本周），保持「总下载量」与条目卡口径一致。
+ */
+export function buildGameTimeNumberSql({
+  id,
+  time,
+  now = new Date(),
+}: GameModel.gameTimeNumberGet & { now?: Date }) {
+  const mode = time === 'week' ? 'week' : time === 'month' ? 'month' : 'quarter'
+  const currentWeekStart = getWriteWeekKey(now)
+  return sql<GameTimeNumberRow>`
+  WITH series AS (
+    SELECT generate_series(
+      CASE
+        WHEN ${mode} = 'week' THEN ${currentWeekStart}::timestamp - interval '6 week'
+        ELSE date_trunc('year', CURRENT_DATE::timestamp)
+      END,
+      CASE
+        WHEN ${mode} = 'week' THEN ${currentWeekStart}::timestamp - interval '1 week'
+        WHEN ${mode} = 'month' THEN date_trunc('year', CURRENT_DATE::timestamp) + interval '11 month'
+        ELSE date_trunc('year', CURRENT_DATE::timestamp) + interval '9 month'
+      END,
+      CASE
+        WHEN ${mode} = 'week' THEN interval '1 week'
+        WHEN ${mode} = 'month' THEN interval '1 month'
+        ELSE interval '3 month'
+      END
+    ) AS start
+  ),
+  totals AS (
+    -- 时间桶：galrc_stat_windows 的 window_start 已是周一（date_trunc('week')），
+    -- 按月/季出图时把周桶再聚合到对应日期截断点即可。
+    SELECT
+      date_trunc(${mode}, d.window_start::timestamp) AS bucket,
+      SUM(d.total)::int AS total
+    FROM galrc_stat_windows d
+    WHERE d.kind = 'game_download'
+      AND d.target_id = ${id}
+      AND d.window_start >= (SELECT min(start)::date FROM series)
+      AND d.window_start <  (SELECT (max(start) + CASE ${mode}
+            WHEN 'week' THEN interval '1 week'
+            WHEN 'month' THEN interval '1 month'
+            ELSE interval '3 month'
+          END)::date FROM series)
+    GROUP BY bucket
+  ),
+  grand AS (
+    -- 累计下载数 = 全部周窗口求和（写时增量聚合，不再依赖明细表 TTL/rollup）
+    SELECT COALESCE(SUM(d.total), 0)::int AS total
+    FROM galrc_stat_windows d
+    WHERE d.kind = 'game_download' AND d.target_id = ${id}
+  )
+  SELECT
+    CASE
+      WHEN ${mode} = 'week' THEN to_char(s.start, 'IW') || '周'
+      WHEN ${mode} = 'month' THEN to_char(s.start, 'MM') || '月'
+      ELSE '第' || extract(quarter from s.start) || '季度'
+    END AS label,
+    COALESCE(t.total, 0) AS total,
+    g.total AS grand_total
+  FROM series s
+  LEFT JOIN totals t ON t.bucket = s.start
+  CROSS JOIN grand g
+  ORDER BY s.start ASC;
+`
 }
 
 export const Game = {
@@ -1154,68 +1232,8 @@ export const Game = {
     return otherId
   },
   async gameTimeNumberGet({ id, time }: GameModel.gameTimeNumberGet) {
-    const mode =
-      time === 'week' ? 'week' : time === 'month' ? 'month' : 'quarter'
-    const res = await db.execute(sql<any>`
-  WITH series AS (
-    SELECT generate_series(
-      CASE
-        WHEN ${mode} = 'week' THEN date_trunc('week', CURRENT_DATE) - interval '6 week'
-        ELSE date_trunc('year', CURRENT_DATE)
-      END,
-      CASE
-        WHEN ${mode} = 'week' THEN date_trunc('week', CURRENT_DATE)
-        WHEN ${mode} = 'month' THEN date_trunc('year', CURRENT_DATE) + interval '11 month'
-        ELSE date_trunc('year', CURRENT_DATE) + interval '9 month'
-      END,
-      CASE
-        WHEN ${mode} = 'week' THEN interval '1 week'
-        WHEN ${mode} = 'month' THEN interval '1 month'
-        ELSE interval '3 month'
-      END
-    ) AS start
-  ),
-  totals AS (
-    -- 时间桶：galrc_stat_windows 的 window_start 已是周一（date_trunc('week')），
-    -- 按月/季出图时把周桶再聚合到对应日期截断点即可。
-    SELECT
-      date_trunc(${mode}, d.window_start::timestamp) AS bucket,
-      SUM(d.total)::int AS total
-    FROM galrc_stat_windows d
-    WHERE d.kind = 'game_download'
-      AND d.target_id = ${id}
-      AND d.window_start >= (SELECT min(start) FROM series)
-      AND d.window_start <  (SELECT max(start) + CASE ${mode}
-            WHEN 'week' THEN interval '1 week'
-            WHEN 'month' THEN interval '1 month'
-            ELSE interval '3 month'
-          END FROM series)
-    GROUP BY bucket
-  ),
-  grand AS (
-    -- 累计下载数 = 全部周窗口求和（写时增量聚合，不再依赖明细表 TTL/rollup）
-    SELECT COALESCE(SUM(d.total), 0)::int AS total
-    FROM galrc_stat_windows d
-    WHERE d.kind = 'game_download' AND d.target_id = ${id}
-  )
-  SELECT
-    CASE
-      WHEN ${mode} = 'week' THEN to_char(s.start, 'IW') || '周'
-      WHEN ${mode} = 'month' THEN to_char(s.start, 'MM') || '月'
-      ELSE '第' || extract(quarter from s.start) || '季度'
-    END AS label,
-    COALESCE(t.total, 0) AS total,
-    g.total AS grand_total
-  FROM series s
-  LEFT JOIN totals t ON t.bucket = s.start
-  CROSS JOIN grand g
-  ORDER BY s.start ASC;
-`)
-    const rows = res as unknown as Array<{
-      label: string
-      total: number
-      grand_total: number
-    }>
+    const res = await db.execute(buildGameTimeNumberSql({ id, time }))
+    const rows = res as unknown as GameTimeNumberRow[]
     const total = rows.length > 0 ? rows[0].grand_total : 0
     return {
       total,
