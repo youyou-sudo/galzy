@@ -444,19 +444,89 @@ export function normalizeWork(
   const intro = pickIntro(item.intros)
 
   const titles: KungalTitleRow[] = []
-  if (localized && typeof localized === 'object') {
-    for (const [lang, t] of Object.entries(localized)) {
-      const value = t?.value?.trim()
-      if (!value) continue
-      titles.push({
-        workId: id,
-        lang,
-        official: t.kind === 'official',
-        title: value,
-        latin: null,
-        main: lang === olang,
+  const seen = new Set<string>()
+  const detailTitles = Array.isArray(item.titles) ? item.titles : []
+  // 先建 detail 索引，便于 localized 主标题复用详情里的 latin 与 official 标记
+  const detailByKey = new Map<
+    string,
+    { latin: string | null; official: boolean }
+  >()
+  for (const entry of detailTitles) {
+    const lang = textOrNull(entry?.lang)
+    const title = textOrNull(entry?.title)
+    if (!lang || !title) continue
+    const key = `${lang}\0${title}`
+    if (!detailByKey.has(key)) {
+      detailByKey.set(key, {
+        latin: textOrNull(entry?.latin),
+        official: entry?.title_kind === 'official',
       })
     }
+  }
+
+  let hasMain = false
+  const pushTitle = (row: KungalTitleRow) => {
+    const key = `${row.lang}\0${row.title}`
+    if (seen.has(key)) return
+    seen.add(key)
+    if (row.main) hasMain = true
+    titles.push(row)
+  }
+
+  // 1) 先写入 localized 主译名，保证前端 preferredTitleFrom 按语言取首条时命中标准主标题
+  if (localized && typeof localized === 'object') {
+    for (const [lang, t] of Object.entries(localized)) {
+      const cleanLang = textOrNull(lang)
+      const value = textOrNull(t?.value)
+      if (!cleanLang || !value) continue
+      const detail = detailByKey.get(`${cleanLang}\0${value}`)
+      const isMain = cleanLang === olang && !hasMain
+      pushTitle({
+        workId: id,
+        lang: cleanLang,
+        official:
+          detail?.official ??
+          (t?.kind === 'official' || t?.is_machine === false),
+        title: value,
+        latin: detail?.latin ?? null,
+        main: isMain,
+      })
+    }
+  }
+
+  // 2) 再补全单作品详情接口返回的全部多标题与别名（official 在前，alias 在后）
+  const orderedDetailTitles = [...detailTitles].sort((a, b) => {
+    const aOfficial = a?.title_kind === 'official' ? 0 : 1
+    const bOfficial = b?.title_kind === 'official' ? 0 : 1
+    return aOfficial - bOfficial
+  })
+  for (const entry of orderedDetailTitles) {
+    const lang = textOrNull(entry?.lang)
+    const title = textOrNull(entry?.title)
+    if (!lang || !title) continue
+    const official = entry?.title_kind === 'official'
+    const isMain = lang === olang && official && !hasMain
+    pushTitle({
+      workId: id,
+      lang,
+      official,
+      title,
+      latin: textOrNull(entry?.latin),
+      main: isMain,
+    })
+  }
+
+  // 3) 兜底 display_name（当 localized 与 titles 都漏掉主名时）
+  const displayName = textOrNull(item.display_name)
+  if (displayName && olang) {
+    pushTitle({
+      workId: id,
+      lang: olang,
+      official: true,
+      title: displayName,
+      latin: textOrNull(item.latin),
+      main: !hasMain,
+    })
   }
 
   return {

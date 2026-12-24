@@ -1186,19 +1186,29 @@ export const KungalSync = {
     let target = vids
     let kungalTarget = kungalOnlyIds
     if (type === 'delta') {
-      const existing = new Map(
-        (
-          await db
-            .select({
-              vndbId: kungalWorks.vndbId,
-              coverUrl: kungalWorks.coverUrl,
-              coverWidth: kungalWorks.coverWidth,
-              coverHeight: kungalWorks.coverHeight,
-              coverThumbhash: kungalWorks.coverThumbhash,
-            })
-            .from(kungalWorks)
-            .where(isNotNull(kungalWorks.vndbId))
-        ).map((r) => [r.vndbId as string, r]),
+      const [existingRows, titleCountRows] = await Promise.all([
+        db
+          .select({
+            id: kungalWorks.id,
+            vndbId: kungalWorks.vndbId,
+            coverUrl: kungalWorks.coverUrl,
+            coverWidth: kungalWorks.coverWidth,
+            coverHeight: kungalWorks.coverHeight,
+            coverThumbhash: kungalWorks.coverThumbhash,
+          })
+          .from(kungalWorks)
+          .where(isNotNull(kungalWorks.vndbId)),
+        db
+          .select({
+            workId: kungalWorkTitles.workId,
+            cnt: sql<number>`count(*)::int`,
+          })
+          .from(kungalWorkTitles)
+          .groupBy(kungalWorkTitles.workId),
+      ])
+      const existing = new Map(existingRows.map((r) => [r.vndbId as string, r]))
+      const titleCountByWorkId = new Map(
+        titleCountRows.map((r) => [r.workId, Number(r.cnt) || 0]),
       )
       target = vids.filter((v) => {
         const row = existing.get(v)
@@ -1210,14 +1220,18 @@ export const KungalSync = {
         const hasThumbhash =
           typeof row?.coverThumbhash === 'string' &&
           row.coverThumbhash.length > 0
+        // 标题行 ≤1 条的作品（早期只同步到单个中文名或漏标题）也纳入增量补拉
+        const hasMultipleTitles =
+          row !== undefined && (titleCountByWorkId.get(row.id) ?? 0) > 1
         return (
           !row ||
+          !hasMultipleTitles ||
           (row.coverUrl !== null && (!hasCoverDimensions || !hasThumbhash))
         )
       })
 
       // kungal-only 通道的增量口径：只要本地已有该 work 行且封面尺寸/thumbhash
-      // 齐全就跳过；缺行或数据不全才重新水合（避免每次 delta 全量重刷）。
+      // 与多语言标题齐全就跳过；缺行或数据不全才重新水合（避免每次 delta 全量重刷）。
       const existingKungal = new Map(
         (
           await db
@@ -1249,7 +1263,13 @@ export const KungalSync = {
           typeof row.coverThumbhash === 'string' &&
           row.coverThumbhash.length > 0
         const hasCover = row.coverUrl !== null
-        return !hasCover || !hasCoverDimensions || !hasThumbhash
+        const hasMultipleTitles = (titleCountByWorkId.get(row.id) ?? 0) > 1
+        return (
+          !hasCover ||
+          !hasCoverDimensions ||
+          !hasThumbhash ||
+          !hasMultipleTitles
+        )
       })
     }
     if (target.length === 0 && kungalTarget.length === 0) {
@@ -1344,9 +1364,20 @@ export const KungalSync = {
     for (let i = 0; i < entries.length; i += RESOLVE_BATCH) {
       const batch = entries.slice(i, i + RESOLVE_BATCH)
       try {
+        // 批量列表接口（refs= / ids=）不下发 titles 数组，补拉单作品详情的完整标题（含别名/同语言多标题）。
+        // 单条详情失败会在 fetchWorkTitlesByIds 内静默降级回退 localized，不打断整批入库。
+        const detailTitlesMap = await KungalClient.fetchWorkTitlesByIds(
+          batch.map(([, item]) => String(item.id)),
+        )
         // vid 为 null 的是 kungal-only 通道（网盘只有 [kungal-X] 目录）：
         // vndbId 只由 refs 裁定，接不到就是纯 kungal 条目。
-        const normalized = batch.map(([vid, item]) => normalizeWork(item, vid))
+        const normalized = batch.map(([vid, item]) => {
+          const detailTitles = detailTitlesMap.get(String(item.id))
+          return normalizeWork(
+            detailTitles ? { ...item, titles: detailTitles } : item,
+            vid,
+          )
+        })
 
         // galrc_kungal_works.vndb_id 上有唯一索引（见迁移 0021）：同一 VNDB 锚点
         // 只允许一行。若本批某个 work 与库中另一 work 共用锚点，直接 upsert 会抛

@@ -378,16 +378,21 @@ const gameMeiliDocBase = {
   dl_count: sql.raw(`${gameDownloadCountSql('vn.id')}::int`),
   vw_count: sql.raw(`${eventViewCountSql('game_view', 'vn.id')}::int`),
   titles: sql`COALESCE(
-    (SELECT json_agg(kt.title) FROM ${kungalWorkTitles} kt INNER JOIN ${kungalWorks} kw ON kw.id = kt.work_id WHERE kw.vndb_id = vn.id)::jsonb,
-    '[]'::jsonb
-  ) || COALESCE(
-    (SELECT json_agg(t.title) FROM ${vnTitles} t WHERE t.id = vn.id)::jsonb,
+    (SELECT json_agg(DISTINCT val) FROM (
+      SELECT kt.title AS val FROM ${kungalWorkTitles} kt INNER JOIN ${kungalWorks} kw ON kw.id = kt.work_id WHERE kw.vndb_id = vn.id AND kt.title IS NOT NULL AND kt.title <> ''
+      UNION
+      SELECT kt.latin AS val FROM ${kungalWorkTitles} kt INNER JOIN ${kungalWorks} kw ON kw.id = kt.work_id WHERE kw.vndb_id = vn.id AND kt.latin IS NOT NULL AND kt.latin <> ''
+      UNION
+      SELECT t.title AS val FROM ${vnTitles} t WHERE t.id = vn.id AND t.title IS NOT NULL AND t.title <> ''
+      UNION
+      SELECT t.latin AS val FROM ${vnTitles} t WHERE t.id = vn.id AND t.latin IS NOT NULL AND t.latin <> ''
+    ) all_titles)::jsonb,
     '[]'::jsonb
   )`,
   tag_names: sql`COALESCE((SELECT json_agg(DISTINCT z.name) FROM ${tagsVn} tv INNER JOIN ${zhtags} z ON tv.tag = z.id WHERE tv.vid = vn.id AND z.exhibition = TRUE), '[]'::json)`,
   tags: sql`COALESCE((SELECT json_agg(DISTINCT tv.tag) FROM ${tagsVn} tv INNER JOIN ${zhtags} z ON tv.tag = z.id WHERE tv.vid = vn.id AND z.exhibition = TRUE), '[]'::json)`,
   titles_obj: sql`COALESCE(
-    (SELECT json_agg(row_to_json(kt.*)) FROM (SELECT kt.title, kt.latin, kt.lang FROM ${kungalWorkTitles} kt INNER JOIN ${kungalWorks} kw ON kw.id = kt.work_id WHERE kw.vndb_id = vn.id) kt)::jsonb,
+    (SELECT json_agg(row_to_json(kt.*)) FROM (SELECT kt.title, kt.latin, kt.lang FROM ${kungalWorkTitles} kt INNER JOIN ${kungalWorks} kw ON kw.id = kt.work_id WHERE kw.vndb_id = vn.id ORDER BY kt.main DESC NULLS LAST, kt.official DESC NULLS LAST) kt)::jsonb,
     '[]'::jsonb
   ) || COALESCE(
     (SELECT json_agg(row_to_json(t.*)) FROM (
@@ -1454,10 +1459,17 @@ const kungalOnlyMeiliDoc = {
     `${eventViewCountSql('game_view', 'galrc_alistb.display_id')}::int`,
   ),
   // json_agg 返回 json（不是 jsonb），与 '[]'::jsonb 做 COALESCE 前必须显式转 jsonb
-  titles: sql`COALESCE((SELECT json_agg(kt.title) FROM galrc_kungal_work_titles kt WHERE kt.work_id = ${kungalWorks.id})::jsonb, '[]'::jsonb)`,
+  titles: sql`COALESCE(
+    (SELECT json_agg(DISTINCT val) FROM (
+      SELECT kt.title AS val FROM galrc_kungal_work_titles kt WHERE kt.work_id = ${kungalWorks.id} AND kt.title IS NOT NULL AND kt.title <> ''
+      UNION
+      SELECT kt.latin AS val FROM galrc_kungal_work_titles kt WHERE kt.work_id = ${kungalWorks.id} AND kt.latin IS NOT NULL AND kt.latin <> ''
+    ) all_titles)::jsonb,
+    '[]'::jsonb
+  )`,
   tag_names: sql`'[]'::json`,
   tags: sql`'[]'::json`,
-  titles_obj: sql`COALESCE((SELECT json_agg(row_to_json(kt.*)) FROM (SELECT kt.title, kt.latin, kt.lang FROM galrc_kungal_work_titles kt WHERE kt.work_id = ${kungalWorks.id}) kt)::jsonb, '[]'::jsonb)`,
+  titles_obj: sql`COALESCE((SELECT json_agg(row_to_json(kt.*)) FROM (SELECT kt.title, kt.latin, kt.lang FROM galrc_kungal_work_titles kt WHERE kt.work_id = ${kungalWorks.id} ORDER BY kt.main DESC NULLS LAST, kt.official DESC NULLS LAST) kt)::jsonb, '[]'::jsonb)`,
   // 封面直接由「当前 join 到的这一行」构造，不能再写子查询：
   // 子查询里 FROM galrc_kungal_works 会遮蔽外层同名表引用，
   // 变成"全表任意一条有封面的行"，等于给所有 kungal-only 文档贴错封面。

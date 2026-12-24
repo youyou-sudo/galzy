@@ -14,6 +14,7 @@ import type {
   KungalWorkCharacter,
   KungalWorkItem,
   KungalWorksListData,
+  KungalWorkTitle,
 } from './types'
 
 const BASE = 'https://api.nextmoe.dev/v2'
@@ -464,6 +465,65 @@ export async function hydrateWorksByIds(
 }
 
 /**
+ * 单作品完整标题列表：GET /catalog/works/{id}?include=titles&nsfw=true。
+ *
+ * NextMoe v2 的批量列表接口（/catalog/works?refs=... / ids=...）即使传了
+ * include=titles 也不会下发 titles 数组，只返回 localized（每语言 1 条）。
+ * 同语言多标题与别名只在单作品详情接口返回；404 返回 null。
+ */
+export async function fetchWorkTitles(
+  id: string,
+): Promise<KungalWorkTitle[] | null> {
+  try {
+    const data = await request<KungalWorkItem>(
+      `/catalog/works/${encodeURIComponent(id)}?include=titles&nsfw=true`,
+    )
+    return Array.isArray(data.titles) ? data.titles : null
+  } catch (err) {
+    if (err instanceof KungalApiError && err.status === 404) return null
+    throw err
+  }
+}
+
+/**
+ * 批量补拉作品完整标题（并发受 RESOLVE_CONCURRENCY 与全局令牌桶共同限速）。
+ * 单条失败记录日志并跳过（调用方回退到 localized），不拖垮整批同步。
+ */
+export async function fetchWorkTitlesByIds(
+  ids: string[],
+): Promise<Map<string, KungalWorkTitle[]>> {
+  const unique = [
+    ...new Set(
+      ids.map((id) => id?.trim()).filter((id): id is string => Boolean(id)),
+    ),
+  ]
+  const result = new Map<string, KungalWorkTitle[]>()
+  if (unique.length === 0) return result
+  let idx = 0
+  const worker = async () => {
+    while (idx < unique.length) {
+      const id = unique[idx++]
+      try {
+        const titles = await fetchWorkTitles(id)
+        if (titles && titles.length > 0) result.set(id, titles)
+      } catch (err) {
+        console.warn(
+          `⚠️ Kungal work ${id} 详情标题拉取失败，回退 localized:`,
+          err,
+        )
+      }
+    }
+  }
+  await Promise.all(
+    Array.from(
+      { length: Math.min(RESOLVE_CONCURRENCY, unique.length) },
+      worker,
+    ),
+  )
+  return result
+}
+
+/**
  * 作品名册：GET /catalog/works/{id}/characters 游标翻页取全。
  *
  * 名册行只有 nsfw/cursor/limit 三个参数（没有 view/include），行内只有
@@ -714,6 +774,8 @@ export const KungalClient = {
   resolveWorksByVndbIds,
   resolveWorksByKungalIds,
   hydrateWorksByIds,
+  fetchWorkTitles,
+  fetchWorkTitlesByIds,
   fetchWorkCharacters,
   hydrateCharactersByIds,
   fetchCharacter,

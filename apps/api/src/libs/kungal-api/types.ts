@@ -1,14 +1,27 @@
 // NextMoe·未萌 开放 API v2（Kungalapi / 鲲 Galgame 数据）wire 类型
 // 无信封：资源直接是 body；错误为 RFC 9457 application/problem+json。
 
+/** 作品标题行（单作品详情 /catalog/works/{id}?include=titles 返回；列表接口不下发） */
+export interface KungalWorkTitle {
+  lang?: string | null
+  title?: string | null
+  latin?: string | null
+  /** 'official' | 'alias' */
+  title_kind?: string | null
+  is_machine?: boolean | null
+}
+
 /** catalog works 行（include=titles,intros,covers,ratings,refs 之后的部分字段） */
 export interface KungalWorkItem {
   id: string
   display_name: string | null
+  latin?: string | null
   localized?: Record<
     string,
-    { value?: string; kind?: string; machine?: boolean }
+    { value?: string; kind?: string; machine?: boolean; is_machine?: boolean }
   > | null
+  /** 仅单作品详情（include=titles / view=full）返回，包含同语言多标题与别名 */
+  titles?: KungalWorkTitle[] | null
   intros?: Array<{ lang?: string; value?: string; intro?: string }> | null
   cover?: {
     url?: string
