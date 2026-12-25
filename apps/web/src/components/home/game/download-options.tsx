@@ -490,9 +490,9 @@ export const DownCardDialog = () => {
 			<DialogContent
 				className={cn(
 					"overflow-y-auto max-h-[85%]",
-					// 分卷列表里文件名很长（CJK + 宽字符 + 序号），窄弹窗会把它们挤成
-					// 竖条；分卷场景下放宽一档，配合更小的字号保证可读性。
-					data?.volumes && "sm:max-w-md",
+					// 电脑端将弹窗宽度放宽至原默认（sm:max-w-sm = 24rem）的两倍（48rem），
+					// 便于完整阅读展开的 .md 说明与长文件名，同时在较窄视口下保留左右留白。
+					"sm:max-w-[min(48rem,calc(100%-2rem))]",
 				)}
 			>
 				<DialogHeader>
@@ -704,7 +704,7 @@ export const DownCardDialog = () => {
 					</>
 				)}
 				{data?.redame && !isReadmeError && (
-					<div className="overflow-y-auto p-3 max-h-96 wrap-break-word bg-muted/20 rounded-xl ring-1 ring-border/60">
+					<div className="overflow-y-auto max-h-96 wrap-break-word">
 						{!mdReady && (
 							<div className="space-y-2">
 								{Array.from({ length: 3 }).map((_, i) => (
