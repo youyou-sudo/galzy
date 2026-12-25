@@ -1,4 +1,4 @@
-import { QueryClientContext } from "@tanstack/react-query";
+import { type QueryClient, QueryClientContext } from "@tanstack/react-query";
 import { ConfirmDialog } from "@web/components/admin/confirm-dialog";
 import {
 	Conversation,
@@ -15,8 +15,17 @@ import {
 	chatRenameConversation,
 } from "@web/server/chat/conversations";
 import { Maximize2Icon, MenuIcon, PlusIcon, XIcon } from "lucide-react";
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import {
+	type MutableRefObject,
+	useCallback,
+	useContext,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import { toast } from "sonner";
+import { useStickToBottomContext } from "use-stick-to-bottom";
 import { redirectToLogin } from "./chat-auth";
 import { ChatComposer, type GuestQuotaInfo } from "./chat-composer";
 import { ChatDeleteDialog, ChatRenameDialog } from "./chat-dialogs";
@@ -44,13 +53,16 @@ import {
 	CHAT_CONVERSATION_STALE_TIME,
 	CHAT_LIST_STALE_TIME,
 	type CachedConversationData,
+	type ConversationScrollAnchor,
 	chatQueryKeys,
 	clearUserChatQueries,
 	getCachedConversation,
 	getCachedConversations,
+	getCachedScrollAnchor,
 	removeCachedConversation,
 	setCachedConversation,
 	setCachedConversations,
+	setCachedScrollAnchor,
 } from "./chat-query-keys";
 import { ChatConversationList, type ConversationMeta } from "./chat-sidebar";
 import type {
@@ -224,6 +236,124 @@ function buildCachedConversationData(
 	};
 }
 
+const BOTTOM_THRESHOLD_PX = 72;
+
+function ChatScrollAnchorSync({
+	conversationId,
+	loading,
+	itemCount,
+	scrollScope,
+	queryClient,
+	fallbackAnchorsRef,
+}: {
+	conversationId: string | null;
+	loading: boolean;
+	itemCount: number;
+	scrollScope: string;
+	queryClient: QueryClient | undefined;
+	fallbackAnchorsRef: MutableRefObject<Map<string, ConversationScrollAnchor>>;
+}) {
+	const { scrollRef, scrollToBottom, stopScroll } = useStickToBottomContext();
+	const restoringRef = useRef(false);
+	const restoreRafRef = useRef(0);
+	const activeKeyRef = useRef<string | null>(null);
+	const lastRestoredKeyRef = useRef<string | null>(null);
+
+	useEffect(() => {
+		activeKeyRef.current = conversationId;
+		const el = scrollRef.current;
+		if (!el) return;
+
+		const onScroll = () => {
+			if (restoringRef.current || loading || !activeKeyRef.current) return;
+			const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+			const atBottom = maxScroll - el.scrollTop <= BOTTOM_THRESHOLD_PX;
+			const anchor: ConversationScrollAnchor = {
+				scrollTop: el.scrollTop,
+				atBottom,
+			};
+			const id = activeKeyRef.current;
+			if (queryClient) {
+				setCachedScrollAnchor(queryClient, scrollScope, id, anchor);
+			} else {
+				fallbackAnchorsRef.current.set(id, anchor);
+			}
+		};
+
+		el.addEventListener("scroll", onScroll, { passive: true });
+		return () => {
+			el.removeEventListener("scroll", onScroll);
+		};
+	}, [
+		conversationId,
+		fallbackAnchorsRef,
+		loading,
+		queryClient,
+		scrollRef,
+		scrollScope,
+	]);
+
+	useLayoutEffect(() => {
+		if (loading) {
+			lastRestoredKeyRef.current = null;
+			return;
+		}
+		const el = scrollRef.current;
+		if (!el) return;
+		if (!conversationId) {
+			lastRestoredKeyRef.current = null;
+			return;
+		}
+		const restoreKey = `${scrollScope}:${conversationId}:${itemCount > 0 ? "ready" : "empty"}`;
+		if (lastRestoredKeyRef.current === restoreKey) return;
+		lastRestoredKeyRef.current = restoreKey;
+
+		if (itemCount === 0) {
+			el.scrollTop = 0;
+			return;
+		}
+
+		const saved = queryClient
+			? getCachedScrollAnchor(queryClient, scrollScope, conversationId)
+			: (fallbackAnchorsRef.current.get(conversationId) ?? null);
+
+		restoringRef.current = true;
+		if (restoreRafRef.current) cancelAnimationFrame(restoreRafRef.current);
+
+		const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+		if (saved && !saved.atBottom) {
+			stopScroll();
+			el.scrollTop = Math.min(saved.scrollTop, maxScroll);
+		} else {
+			el.scrollTop = maxScroll;
+			void scrollToBottom("instant");
+		}
+
+		restoreRafRef.current = requestAnimationFrame(() => {
+			restoreRafRef.current = 0;
+			restoringRef.current = false;
+		});
+	}, [
+		conversationId,
+		fallbackAnchorsRef,
+		itemCount,
+		loading,
+		queryClient,
+		scrollRef,
+		scrollScope,
+		scrollToBottom,
+		stopScroll,
+	]);
+
+	useEffect(() => {
+		return () => {
+			if (restoreRafRef.current) cancelAnimationFrame(restoreRafRef.current);
+		};
+	}, []);
+
+	return null;
+}
+
 export type ChatSurfaceProps = {
 	variant?: "page" | "widget";
 	onClose?: () => void;
@@ -304,6 +434,9 @@ export function ChatSurface({
 	const itemsConvIdRef = useRef<string | null>(initialHydration.activeId);
 	const conversationsRef = useRef<ConversationMeta[]>(
 		initialHydration.conversations,
+	);
+	const fallbackScrollAnchorsRef = useRef(
+		new Map<string, ConversationScrollAnchor>(),
 	);
 	const openRequestSeqRef = useRef(0);
 	const prevUserIdRef = useRef<string | null>(userId);
@@ -1636,6 +1769,7 @@ export function ChatSurface({
 			const previousList = conversations;
 			updateUserConversations((prev) => prev.filter((c) => c.id !== conv.id));
 			removeCachedConversation(queryClient, userId, conv.id);
+			fallbackScrollAnchorsRef.current.delete(conv.id);
 			if (wasActive) {
 				openRequestSeqRef.current += 1;
 				itemsConvIdRef.current = null;
@@ -1798,8 +1932,17 @@ export function ChatSurface({
 
 				<Conversation
 					data-chat-conversation
+					resize={isGenerating ? "smooth" : "instant"}
 					className="relative flex-1 min-h-0"
 				>
+					<ChatScrollAnchorSync
+						conversationId={activeId}
+						loading={conversationLoading}
+						itemCount={items.length}
+						scrollScope={userId ?? "guest"}
+						queryClient={queryClient}
+						fallbackAnchorsRef={fallbackScrollAnchorsRef}
+					/>
 					<ConversationContent
 						className={
 							isWidget
