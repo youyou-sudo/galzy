@@ -562,7 +562,7 @@ export const DownCardDialog = () => {
 										<Button
 											onClick={() => handleDownload(item?.id, game_id)}
 											disabled={downloadingMap[item?.id] || false}
-											variant="outline"
+											variant="default"
 											size="sm"
 										>
 											{downloadingMap[item?.id] ? (
@@ -668,7 +668,7 @@ export const DownCardDialog = () => {
 								<Button
 									onClick={() => handleDownload(data?.id || "", game_id)}
 									disabled={downloadingMap[data?.id || ""] || false}
-									variant="outline"
+									variant="default"
 								>
 									{downloadingMap[data?.id || ""] ? (
 										<span className="flex gap-2 items-center">
