@@ -1,6 +1,7 @@
 import { defineRootRoute, HeadContent, Scripts } from "@teyik0/furin";
 import { TopAdSlot } from "@web/components/adverts/top-ad-slot";
 import { ChatWidget } from "@web/components/chat/chat-widget";
+import { PageFreezeLoader } from "@web/components/effects/page-freeze-loader";
 import Errors from "@web/components/error";
 import RootError from "@web/components/root-error";
 import RootNotFound from "@web/components/root-not-found";
@@ -320,6 +321,7 @@ function AppChrome({
 				跳到主内容
 			</a>
 			<DeferredBackground />
+			<PageFreezeLoader />
 			<Header />
 			<main
 				ref={mainRef}
