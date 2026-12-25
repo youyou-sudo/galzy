@@ -27,14 +27,11 @@ export function SectionHeader({
 }) {
 	return (
 		<div
-			className={cn(
-				"flex gap-3 justify-between items-center mb-4",
-				className,
-			)}
+			className={cn("flex gap-3 justify-between items-center mb-4", className)}
 		>
 			<div className="flex gap-2.5 items-center min-w-0">
 				{icon && <IconTile icon={icon} size="sm" />}
-				<h2 className="min-w-0 text-lg font-semibold tracking-tight truncate">
+				<h2 className="min-w-0 text-lg leading-snug font-semibold tracking-[-0.015em] truncate">
 					{title}
 				</h2>
 				{count !== undefined && (

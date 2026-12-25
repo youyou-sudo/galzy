@@ -100,7 +100,7 @@ export const BBCodeRenderer = ({
 	const Root = inline ? "span" : "div";
 
 	return (
-		<Root className="wrap-break-word [&_blockquote]:pl-3 [&_blockquote]:my-2 [&_blockquote]:text-muted-foreground [&_blockquote]:border-l-2 [&_blockquote]:border-muted-foreground/30 [&_ol]:pl-5 [&_ol]:my-2 [&_ol]:list-decimal [&_p:first-child]:mt-0 [&_p:last-child]:mb-0 [&_p]:my-2 [&_ul]:pl-5 [&_ul]:my-2 [&_ul]:list-disc">
+		<Root className="wrap-break-word [&_blockquote]:pl-3.5 [&_blockquote]:my-3 [&_blockquote]:text-muted-foreground [&_blockquote]:border-l-2 [&_blockquote]:border-muted-foreground/30 [&_ol]:pl-5 [&_ol]:my-2.5 [&_ol]:list-decimal [&_p:first-child]:mt-0 [&_p:last-child]:mb-0 [&_p]:my-2.5 [&_ul]:pl-5 [&_ul]:my-2.5 [&_ul]:list-disc">
 			<Markdown
 				remarkPlugins={[remarkGfm, remarkBreaks]}
 				components={{
@@ -112,7 +112,7 @@ export const BBCodeRenderer = ({
 					a: ({ className, href, node: _node, ...props }) => (
 						<a
 							className={cn(
-								"text-primary underline-offset-4 hover:underline",
+								"text-primary underline decoration-primary/40 underline-offset-4 transition-colors hover:decoration-primary",
 								className,
 							)}
 							href={href}

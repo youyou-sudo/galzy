@@ -23,7 +23,7 @@ import { Suspense, use } from "react";
 export type RichContentType = "markdown" | "html";
 
 const htmlProseClass =
-	"max-w-none break-words prose prose-sm dark:prose-invert sm:prose-base";
+	"galzy-reading max-w-none break-words prose prose-sm dark:prose-invert sm:prose-base";
 
 function StaticHtmlContent({
 	content,
@@ -69,7 +69,7 @@ export function RichContent({
 	}
 
 	return (
-		<div className={cn("break-words", className)}>
+		<div className={cn("galzy-reading break-words", className)}>
 			<SmartMarkdown>{content}</SmartMarkdown>
 		</div>
 	);

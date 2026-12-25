@@ -17,7 +17,11 @@ import { ArticleMarkdownComponents } from "./markdown-components";
 export function SmartMarkdown({ children }: { children?: string | null }) {
 	const content = children ?? "";
 	if (!isMarkdownContent(content)) {
-		return <div className="break-words whitespace-pre-wrap">{content}</div>;
+		return (
+			<div className="leading-[1.75] break-words whitespace-pre-wrap">
+				{content}
+			</div>
+		);
 	}
 	return (
 		<Markdown

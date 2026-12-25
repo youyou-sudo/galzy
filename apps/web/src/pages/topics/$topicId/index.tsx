@@ -217,7 +217,7 @@ function TopicDetailPage({
 				<CardHeader className="gap-3">
 					<div className="flex gap-3 justify-between items-start">
 						<h1
-							className="min-w-0 text-2xl font-semibold tracking-tight text-balance"
+							className="min-w-0 text-2xl leading-[1.28] font-semibold tracking-[-0.02em] text-balance"
 							style={{ viewTransitionName: `topic-title-${topicId}` }}
 						>
 							{(topic as any).title}
@@ -319,7 +319,7 @@ function TopicDetailPage({
 						contentType={(topic as any).contentType || "markdown"}
 					/>
 					{session && status === "published" && (
-						<div className="flex gap-2 items-center pt-3 mt-5 border-t border-border/60">
+						<div className="flex gap-2 items-center pt-1 mt-6">
 							<LikeButton topic={topic as any} topicId={topicId} />
 							<FavoriteButton topic={topic as any} topicId={topicId} />
 						</div>

@@ -1,4 +1,3 @@
-import { Link } from "@web/lib/nav";
 import { useSelector } from "@tanstack/react-store";
 import { Image, type ImageProps } from "@unpic/react";
 import { AspectRatio } from "@web/components/ui/aspect-ratio";
@@ -9,6 +8,7 @@ import {
 	useViewportPreload,
 } from "@web/hooks/use-viewport-preload";
 import { getImageRatio, useThumbHashDataUrl } from "@web/lib/image";
+import { Link } from "@web/lib/nav";
 import { gateCommit } from "@web/lib/reveal-gate";
 import { gameHeroActions } from "@web/stores/gameHeroStore";
 import { r18Store } from "@web/stores/r18Store";
@@ -531,15 +531,13 @@ function ItemInner({
 	const titleRef = useRef<HTMLParagraphElement>(null);
 	useViewportPreload(
 		linkRef,
-		(router) => () =>
-			router.prefetch({ to: "/:id", params: { id: gameid } }),
+		(router) => () => router.prefetch({ to: "/:id", params: { id: gameid } }),
 	);
 	// 大列表降级时视口预取自动停用，hover/focus 意图预取接管：
 	// 滚动零请求，悬停卡仍秒开。
 	useIntentPreload(
 		linkRef,
-		(router) => () =>
-			router.prefetch({ to: "/:id", params: { id: gameid } }),
+		(router) => () => router.prefetch({ to: "/:id", params: { id: gameid } }),
 	);
 
 	return (
@@ -634,7 +632,7 @@ function ItemInner({
 			</AspectRatio>
 			<p
 				ref={titleRef}
-				className="px-2 pt-2 mx-auto w-fit max-w-full text-xs text-center text-foreground/85 truncate transition-colors duration-200 group-hover/game-card:text-primary sm:text-sm"
+				className="px-2 pt-2 mx-auto w-fit max-w-full text-xs leading-snug text-center text-foreground/85 truncate transition-colors duration-200 group-hover/game-card:text-primary sm:text-sm sm:leading-snug"
 				style={
 					hasVT
 						? {

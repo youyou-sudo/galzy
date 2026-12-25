@@ -167,7 +167,7 @@ export function GameTitle({ game, id }: { game: GameData; id: string }) {
 	return (
 		<div className="min-w-0">
 			<h1
-				className="w-fit text-2xl leading-tight font-semibold tracking-tight text-balance"
+				className="w-fit text-2xl leading-[1.28] font-semibold tracking-[-0.02em] text-balance"
 				style={{
 					viewTransitionName: `game-title-${id}`,
 					viewTransitionClass: "vt-text",

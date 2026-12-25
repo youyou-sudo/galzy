@@ -63,7 +63,10 @@ function ChatMarkdownTable({ children }: { children: ReactNode }) {
 				data-fade-bottom={canDown ? "true" : undefined}
 				className="overflow-auto max-h-[50dvh]"
 			>
-				<table ref={tableRef} className="w-full text-sm border-collapse">
+				<table
+					ref={tableRef}
+					className="w-full text-[13px] leading-[1.55] tabular-nums border-collapse"
+				>
 					{children}
 				</table>
 			</div>
@@ -92,7 +95,7 @@ function ChatMarkdownTable({ children }: { children: ReactNode }) {
 export function ChatMarkdown({ children }: { children: string }) {
 	return (
 		<MessageResponse
-			className="max-w-none break-words prose prose-sm dark:prose-invert prose-p:my-2 prose-pre:my-2 prose-ul:my-2 prose-ol:my-2"
+			className="max-w-none break-words prose prose-sm dark:prose-invert text-[15px] leading-[1.65] prose-p:my-2.5 prose-p:leading-[1.68] prose-pre:my-3 prose-ul:my-2.5 prose-ol:my-2.5 prose-li:my-0.5 prose-headings:tracking-tight"
 			disallowedElements={[
 				"img",
 				"script",
@@ -142,7 +145,7 @@ export function ChatMarkdown({ children }: { children: string }) {
 								href={target}
 								target="_blank"
 								rel="noopener noreferrer nofollow"
-								className="underline text-primary"
+								className="font-medium text-primary underline decoration-primary/40 underline-offset-4 transition-colors hover:decoration-primary"
 							>
 								{linkChildren}
 							</a>

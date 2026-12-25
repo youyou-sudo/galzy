@@ -1,8 +1,5 @@
 import { BBCodeRenderer } from "@web/components/bbcode";
-import {
-	type AnchorScroll,
-	scrollElementToTop,
-} from "@web/lib/anchor-scroll";
+import { type AnchorScroll, scrollElementToTop } from "@web/lib/anchor-scroll";
 import { useLocation } from "@web/lib/nav";
 import { useEffect } from "react";
 
@@ -118,7 +115,7 @@ export function GameDescription({
 	return (
 		<section id={GAME_DESCRIPTION_ANCHOR_ID} className="w-full min-w-0">
 			<h2 className={gameSectionTitleClass}>游戏简介</h2>
-			<div className="mt-1.5 text-sm leading-relaxed text-foreground/85">
+			<div className="mt-1.5 text-[15px] leading-[1.75] text-foreground/85">
 				<BBCodeRenderer text={description} />
 			</div>
 		</section>

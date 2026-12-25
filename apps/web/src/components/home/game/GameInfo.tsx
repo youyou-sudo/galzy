@@ -1,4 +1,3 @@
-import { Link } from "@web/lib/nav";
 import { BBCodeRenderer, getDescriptionPreview } from "@web/components/bbcode";
 import {
 	GAME_DESCRIPTION_ANCHOR_ID,
@@ -6,6 +5,7 @@ import {
 } from "@web/components/game/game-description";
 import { TagsCard } from "@web/components/home/game/tags";
 import { formatLooseDate } from "@web/lib";
+import { Link } from "@web/lib/nav";
 import { cn } from "@web/lib/utils";
 import type { getGameDetail } from "@web/server/game";
 import { producerHeroActions } from "@web/stores/producerHeroStore";
@@ -15,8 +15,7 @@ type GameData = NonNullable<Awaited<ReturnType<typeof getGameDetail>>>;
 
 /** 元信息标签：与值分列，长列表换行时仍能对齐阅读 */
 const metaLabelClass = "shrink-0 pt-0.5 w-8 text-xs text-muted-foreground";
-const eyebrowClass =
-	"text-xs font-medium tracking-wide text-muted-foreground";
+const eyebrowClass = "text-xs font-medium tracking-wide text-muted-foreground";
 
 export function GameInfo({ game, gameId }: { game: GameData; gameId: string }) {
 	const description = game?.otherData?.description || game?.vn?.description;
@@ -83,8 +82,7 @@ export function GameInfo({ game, gameId }: { game: GameData; gameId: string }) {
 			</span>
 		));
 
-	const hasMeta =
-		!!released || developers.length > 0 || publishers.length > 0;
+	const hasMeta = !!released || developers.length > 0 || publishers.length > 0;
 
 	return (
 		<>
@@ -100,7 +98,7 @@ export function GameInfo({ game, gameId }: { game: GameData; gameId: string }) {
 										startDate: `${released.year}-01-01`,
 										endDate: `${released.year}-12-31`,
 									}}
-									className="group inline-flex gap-1 items-center text-foreground/85 transition-colors duration-200 hover:text-primary"
+									className="group inline-flex gap-1 items-center tabular-nums text-foreground/85 transition-colors duration-200 hover:text-primary"
 								>
 									{released.year}-{released.formatted}
 									<Search
@@ -131,9 +129,9 @@ export function GameInfo({ game, gameId }: { game: GameData; gameId: string }) {
 			)}
 
 			{description && descriptionPreview && (
-				<div className="mt-3 max-w-3xl">
+				<div className="mt-4 max-w-3xl">
 					<div className={eyebrowClass}>游戏简介</div>
-					<div className="mt-1.5 text-sm leading-relaxed text-foreground/85">
+					<div className="mt-1 text-[15px] leading-[1.7] text-foreground/85">
 						<div className="line-clamp-2 sm:line-clamp-3">
 							<BBCodeRenderer inline text={descriptionPreview.text} />
 						</div>

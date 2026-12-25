@@ -220,6 +220,15 @@
         'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
         'Noto Sans CJK SC', 'Source Han Sans SC', 'WenQuanYi Micro Hei',
         'Helvetica Neue', Arial, sans-serif;
+    /* 等宽字体栈：优先选用对 I / l / 1 与 0 / O 区分清晰的现代 UI 等宽字体，
+       用于代码、压缩包密码、ID、版本号与日志。 */
+    --font-mono: ui-monospace, 'SFMono-Regular', 'Cascadia Mono',
+        'JetBrains Mono', Menlo, Monaco, Consolas, 'Liberation Mono',
+        'Courier New', monospace;
+    /* 信息密集界面小字号细分（11px / 13px / 15px），补齐 Tailwind 12/14/16 之间的断档。 */
+    --text-2xs: 0.6875rem;
+    --text-xs-plus: 0.8125rem;
+    --text-body: 0.9375rem;
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -387,6 +396,32 @@
     }
   html {
     @apply font-sans;
+    font-kerning: normal;
+    /* CSS Text Level 4：汉字与西文字母、数字之间自动留出约四分之一字宽的微空隙，
+       无需手动敲空格，复制文案也不会带出多余空格（Chrome 140+ / Safari 18.4+ / Firefox 145+）。 */
+    text-autospace: normal;
+    }
+  /* 代码、密码、快捷键与原始输入框关闭自动中西文间距，保持字面宽度与光标精确对齐。 */
+  code,
+  pre,
+  kbd,
+  samp,
+  input,
+  textarea {
+    text-autospace: no-autospace;
+    }
+  /* 标题折成多行时各行长度尽量匀称；正文段落自动规避末行孤字（Runt）。 */
+  h1,
+  h2,
+  h3,
+  h4 {
+    text-wrap: balance;
+    }
+  p,
+  li,
+  blockquote,
+  dd {
+    text-wrap: pretty;
     }
   /* 移动端点按不再闪灰块；键盘焦点统一走组件的 ring，不用 UA 默认轮廓。 */
   a,
@@ -411,6 +446,66 @@
   .galzy-max-h-85dvh {
     max-height: 85dvh;
   }
+}
+
+/* ── 长文阅读排版（帖子 / 攻略正文） ──────────────────────────────────
+   1. 版心与行宽：宽屏下正文限制在约 42 个汉字（42ic，旧引擎回退 65ch），
+      避免视线换行回扫时串行；表格、代码块与图片允许突破文字版心占满卡片宽度。
+   2. 亲密性（上松下紧）：标题上方留白显著大于下方留白，紧随标题的首段不额外加顶距，
+      不用分隔线也能一眼分辨章节归属。
+   3. 行内代码视觉对齐：等宽字体 x 字高与字宽偏大，字号收到 0.875em、字重退回 400，
+      并去掉 typography 插件默认的反引号伪元素，与正文的版面灰度保持一致。 */
+.galzy-reading {
+  font-size: var(--text-body);
+  line-height: 1.75;
+}
+
+@media (min-width: 640px) {
+  .galzy-reading {
+    font-size: 1rem;
+  }
+}
+
+.galzy-reading :where(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) {
+  max-width: min(100%, 65ch);
+}
+
+@supports (max-width: 40ic) {
+  .galzy-reading :where(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) {
+    max-width: min(100%, 42ic);
+  }
+}
+
+.galzy-reading :where(pre, table, .galzy-table-wrap, .image) {
+  max-width: 100%;
+}
+
+.prose :where(h1, h2, h3, h4):not(:where([class~='not-prose'], [class~='not-prose'] *)) {
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  margin-top: 1.75em;
+  margin-bottom: 0.45em;
+}
+
+.prose :where(h1, h2, h3, h4):first-child:not(:where([class~='not-prose'], [class~='not-prose'] *)) {
+  margin-top: 0;
+}
+
+.prose :where(h1 + p, h2 + p, h3 + p, h4 + p):not(:where([class~='not-prose'], [class~='not-prose'] *)) {
+  margin-top: 0;
+}
+
+.prose :where(:not(pre) > code):not(:where([class~='not-prose'], [class~='not-prose'] *)) {
+  font-size: 0.875em;
+  font-weight: 400;
+  padding: 0.15em 0.35em;
+  border-radius: var(--radius-sm);
+  background-color: var(--muted);
+}
+
+.prose :where(:not(pre) > code)::before,
+.prose :where(:not(pre) > code)::after {
+  content: none;
 }
 
 /* ── 富文本编辑器 (reactjs-tiptap-editor) ────────────────────────────── */

@@ -1,8 +1,8 @@
-import { Link } from "@web/lib/nav";
 import { Avatar, AvatarFallback, AvatarImage } from "@web/components/ui/avatar";
 import { Card, CardContent, CardHeader } from "@web/components/ui/card";
 import { useViewportPreload } from "@web/hooks/use-viewport-preload";
 import { formatRelativeTime } from "@web/lib/format-relative-time";
+import { Link } from "@web/lib/nav";
 import { Heart, MessageSquare } from "lucide-react";
 import { useRef } from "react";
 
@@ -74,14 +74,14 @@ export function TopicCard({ topic }: TopicCardProps) {
 						</span>
 					</div>
 					<h3
-						className="w-fit text-base font-medium text-balance text-foreground transition-colors duration-200 group-hover:text-primary"
+						className="w-fit text-base leading-snug font-medium tracking-[-0.01em] text-balance text-foreground transition-colors duration-200 group-hover:text-primary"
 						style={{ viewTransitionName: `topic-title-${topic.id}` }}
 					>
 						{topic.title}
 					</h3>
 				</CardHeader>
 				<CardContent>
-					<p className="text-sm leading-relaxed line-clamp-2 wrap-break-word text-muted-foreground">
+					<p className="text-sm leading-[1.65] line-clamp-2 wrap-break-word text-muted-foreground">
 						{topic.summary}
 					</p>
 					<div className="flex gap-3 items-center mt-2 text-xs tabular-nums text-muted-foreground">

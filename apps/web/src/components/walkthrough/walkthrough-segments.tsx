@@ -76,7 +76,11 @@ export function WalkthroughSegments({
 							<ol>
 								{group.segments.map((segment, segmentIndex) => {
 									const index = start + segmentIndex + 1;
-									const from = nodeLabel(chart, segment.from_node, lang).primary;
+									const from = nodeLabel(
+										chart,
+										segment.from_node,
+										lang,
+									).primary;
 									const to = nodeLabel(chart, segment.to_node, lang).primary;
 									const options = segmentOptionCount(segment);
 									return (
@@ -94,7 +98,10 @@ export function WalkthroughSegments({
 												</span>
 												<span className="min-w-0 shrink truncate text-sm">
 													<span>{from}</span>
-													<span aria-hidden className="mx-1 text-muted-foreground">
+													<span
+														aria-hidden
+														className="mx-1 text-muted-foreground"
+													>
 														→
 													</span>
 													<span>{to}</span>
@@ -104,7 +111,7 @@ export function WalkthroughSegments({
 													aria-hidden
 													className="mx-1 h-px min-w-4 flex-1 border-border border-b border-dotted transition-colors group-hover:border-muted-foreground/60"
 												/>
-												<span className="shrink-0 text-muted-foreground text-xs tabular-nums">
+												<span className="shrink-0 whitespace-nowrap text-muted-foreground text-xs tabular-nums">
 													{options} 个选项
 												</span>
 											</button>

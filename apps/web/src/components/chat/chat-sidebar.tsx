@@ -101,8 +101,10 @@ export function ChatConversationList({
 												"bg-muted relative pl-3.5 before:absolute before:left-0 before:top-2 before:bottom-2 before:w-0.5 before:rounded before:bg-primary",
 										)}
 									>
-										<span className="text-sm truncate">{conv.title}</span>
-										<span className="text-[11px] text-muted-foreground">
+										<span className="text-[13px] leading-snug truncate">
+											{conv.title}
+										</span>
+										<span className="text-[11px] leading-normal tabular-nums text-muted-foreground">
 											{relativeTime(conv.updatedAt)}
 										</span>
 									</button>
