@@ -1,3 +1,4 @@
+import { QueryClientContext } from "@tanstack/react-query";
 import { ConfirmDialog } from "@web/components/admin/confirm-dialog";
 import {
 	Conversation,
@@ -14,7 +15,7 @@ import {
 	chatRenameConversation,
 } from "@web/server/chat/conversations";
 import { Maximize2Icon, MenuIcon, PlusIcon, XIcon } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { redirectToLogin } from "./chat-auth";
 import { ChatComposer, type GuestQuotaInfo } from "./chat-composer";
@@ -38,6 +39,19 @@ import {
 	writeGuestState,
 } from "./chat-history-store";
 import { ChatMessages } from "./chat-messages";
+import {
+	CHAT_CACHE_GC_TIME,
+	CHAT_CONVERSATION_STALE_TIME,
+	CHAT_LIST_STALE_TIME,
+	type CachedConversationData,
+	chatQueryKeys,
+	clearUserChatQueries,
+	getCachedConversation,
+	getCachedConversations,
+	removeCachedConversation,
+	setCachedConversation,
+	setCachedConversations,
+} from "./chat-query-keys";
 import { ChatConversationList, type ConversationMeta } from "./chat-sidebar";
 import type {
 	AssistantDisplayItem,
@@ -157,6 +171,59 @@ function isNotFoundError(error: unknown): boolean {
 	);
 }
 
+function readActivePrefId(userId: string | null): string | null {
+	if (!userId || typeof window === "undefined") return null;
+	try {
+		const raw = window.localStorage.getItem(ACTIVE_PREF_KEY);
+		if (!raw) return null;
+		const pref = JSON.parse(raw) as {
+			userId?: unknown;
+			conversationId?: unknown;
+		};
+		if (pref.userId === userId && typeof pref.conversationId === "string") {
+			return pref.conversationId;
+		}
+	} catch {
+		/* ignore */
+	}
+	return null;
+}
+
+function buildCachedConversationData(
+	res: {
+		conversation?: ConversationMeta;
+		messages?: unknown[];
+	} | null,
+): CachedConversationData {
+	const rawMessages = res?.messages ?? [];
+	const stored = rawMessages
+		.map((m, index) => messageFromApi(m, index + 1))
+		.filter((m): m is StoredMessage => !!m);
+	const questionPairs: Array<[string, string]> = [];
+	let lastUser = "";
+	for (const msg of sortMessages(stored)) {
+		if (msg.role === "user") lastUser = msg.content;
+		if (msg.role === "assistant" && lastUser) {
+			questionPairs.push([msg.id, lastUser]);
+		}
+	}
+	const meta = res?.conversation;
+	return {
+		conversation:
+			meta && typeof meta.id === "string"
+				? {
+						id: meta.id,
+						title: meta.title,
+						createdAt: meta.createdAt,
+						updatedAt: meta.updatedAt,
+					}
+				: undefined,
+		items: messagesToDisplay(stored),
+		history: toWhiteListHistory(stored),
+		questionByAssistant: questionPairs,
+	};
+}
+
 export type ChatSurfaceProps = {
 	variant?: "page" | "widget";
 	onClose?: () => void;
@@ -168,14 +235,49 @@ export function ChatSurface({
 	onClose,
 	onMaximize,
 }: ChatSurfaceProps) {
+	const queryClient = useContext(QueryClientContext);
 	const { data: session, isPending } = useAuthSession();
 	const authenticated = !!session?.user;
 	const userId = session?.user?.id ?? null;
 
-	const [conversations, setConversations] = useState<ConversationMeta[]>([]);
-	const [activeId, setActiveIdState] = useState<string | null>(null);
-	const [items, setItems] = useState<DisplayItem[]>([]);
-	const [history, setHistory] = useState<ChatMessage[]>([]);
+	const initialHydration = (() => {
+		if (!authenticated || isPending || !userId) {
+			return {
+				conversations: [] as ConversationMeta[],
+				activeId: null as string | null,
+				items: [] as DisplayItem[],
+				history: [] as ChatMessage[],
+				questionPairs: [] as Array<[string, string]>,
+			};
+		}
+		const cachedList = getCachedConversations(queryClient, userId);
+		const urlId =
+			variant === "page" && typeof window !== "undefined"
+				? new URLSearchParams(window.location.search).get("c")?.trim() || null
+				: null;
+		const seedId = urlId ?? readActivePrefId(userId) ?? cachedList?.[0]?.id ?? null;
+		const cachedConv = seedId
+			? getCachedConversation(queryClient, userId, seedId)
+			: null;
+		return {
+			conversations: cachedList ?? [],
+			activeId: cachedConv ? seedId : null,
+			items: cachedConv ? cachedConv.items : [],
+			history: cachedConv ? cachedConv.history : [],
+			questionPairs: cachedConv ? cachedConv.questionByAssistant : [],
+		};
+	})();
+
+	const [conversations, setConversations] = useState<ConversationMeta[]>(
+		() => initialHydration.conversations,
+	);
+	const [activeId, setActiveIdState] = useState<string | null>(
+		() => initialHydration.activeId,
+	);
+	const [items, setItems] = useState<DisplayItem[]>(() => initialHydration.items);
+	const [history, setHistory] = useState<ChatMessage[]>(
+		() => initialHydration.history,
+	);
 	const [input, setInput] = useState("");
 	const [isGenerating, setIsGenerating] = useState(false);
 	const [cooldown, setCooldown] = useState(0);
@@ -198,7 +300,13 @@ export function ChatSurface({
 		{ type: "switch"; id: string } | { type: "new" } | null
 	>(null);
 
-	const activeIdRef = useRef<string | null>(null);
+	const activeIdRef = useRef<string | null>(initialHydration.activeId);
+	const itemsConvIdRef = useRef<string | null>(initialHydration.activeId);
+	const conversationsRef = useRef<ConversationMeta[]>(
+		initialHydration.conversations,
+	);
+	const openRequestSeqRef = useRef(0);
+	const prevUserIdRef = useRef<string | null>(userId);
 	const authenticatedRef = useRef(authenticated);
 	const isGeneratingRef = useRef(false);
 	const guestStateRef = useRef<GuestStoreState>(emptyGuestState());
@@ -206,7 +314,9 @@ export function ChatSurface({
 	const abortRef = useRef<AbortController | null>(null);
 	const pendingHistoryRef = useRef<ChatMessage[]>([]);
 	const lastQuestionRef = useRef("");
-	const questionByAssistantRef = useRef(new Map<string, string>());
+	const questionByAssistantRef = useRef(
+		new Map<string, string>(initialHydration.questionPairs),
+	);
 	const deltaBufferRef = useRef("");
 	const deltaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const activeAssistantRef = useRef<string | null>(null);
@@ -447,29 +557,67 @@ export function ChatSurface({
 		setItems((prev) => prev.filter((item) => item.id !== assistantId));
 	}, []);
 
-	const refreshUserList = useCallback(async (): Promise<ConversationMeta[]> => {
-		setListLoading(true);
-		setListError(false);
-		try {
-			const res = (await chatListConversations({
-				data: { limit: 50 },
-			})) as unknown as { items?: ConversationMeta[] } | null;
-			const list = res?.items ?? [];
-			const sorted = sortConversations(list);
-			setConversations(sorted);
-			return sorted;
-		} catch {
-			setListError(true);
-			return [];
-		} finally {
-			setListLoading(false);
-		}
-	}, []);
+	const updateUserConversations = useCallback(
+		(
+			updater:
+				| ConversationMeta[]
+				| ((prev: ConversationMeta[]) => ConversationMeta[]),
+		) => {
+			setConversations((prev) => {
+				const next = typeof updater === "function" ? updater(prev) : updater;
+				conversationsRef.current = next;
+				setCachedConversations(queryClient, userId, next);
+				return next;
+			});
+		},
+		[queryClient, userId],
+	);
+
+	const refreshUserList = useCallback(
+		async (opts?: {
+			silent?: boolean;
+			force?: boolean;
+		}): Promise<ConversationMeta[]> => {
+			const hasExisting = conversationsRef.current.length > 0;
+			if (!opts?.silent && !hasExisting) {
+				setListLoading(true);
+			}
+			setListError(false);
+			try {
+				const fetchList = async (): Promise<ConversationMeta[]> => {
+					const res = (await chatListConversations({
+						data: { limit: 50 },
+					})) as unknown as { items?: ConversationMeta[] } | null;
+					return sortConversations(res?.items ?? []);
+				};
+				const sorted =
+					queryClient && userId
+						? await queryClient.fetchQuery({
+								queryKey: chatQueryKeys.conversations(userId),
+								queryFn: fetchList,
+								staleTime: opts?.force ? 0 : CHAT_LIST_STALE_TIME,
+								gcTime: CHAT_CACHE_GC_TIME,
+							})
+						: await fetchList();
+				conversationsRef.current = sorted;
+				setConversations(sorted);
+				return sorted;
+			} catch {
+				if (!hasExisting) {
+					setListError(true);
+				}
+				return conversationsRef.current;
+			} finally {
+				setListLoading(false);
+			}
+		},
+		[queryClient, userId],
+	);
 
 	const openConversation = useCallback(
 		async (
 			id: string,
-			opts?: { ignoreNotFound?: boolean },
+			opts?: { ignoreNotFound?: boolean; force?: boolean },
 		): Promise<boolean> => {
 			setSidebarOpen(false);
 			if (!authenticatedRef.current) {
@@ -481,43 +629,75 @@ export function ChatSurface({
 				loadGuestConversationIntoView(id);
 				return true;
 			}
+			const reqSeq = ++openRequestSeqRef.current;
 			setActiveId(id);
-			setConversationLoading(true);
+
+			const cached = getCachedConversation(queryClient, userId, id);
+			const listMeta = conversationsRef.current.find((c) => c.id === id);
+			const metaNewer =
+				!!listMeta?.updatedAt &&
+				!!cached?.conversation?.updatedAt &&
+				listMeta.updatedAt !== cached.conversation.updatedAt;
+
+			if (cached) {
+				itemsConvIdRef.current = id;
+				questionByAssistantRef.current = new Map(cached.questionByAssistant);
+				setItems(cached.items);
+				setHistory(cached.history);
+				setConversationLoading(false);
+				try {
+					window.localStorage.setItem(
+						ACTIVE_PREF_KEY,
+						JSON.stringify({ userId, conversationId: id }),
+					);
+				} catch {
+					/* ignore */
+				}
+			} else {
+				itemsConvIdRef.current = null;
+				setConversationLoading(true);
+			}
+
 			try {
-				const res = (await chatGetConversation({
-					data: { id },
-				})) as unknown as {
-					conversation?: ConversationMeta;
-					messages?: unknown[];
-				} | null;
-				const meta = res?.conversation;
-				if (meta && typeof meta.id === "string") {
-					setConversations((prev) =>
+				const fetchConv = async (): Promise<CachedConversationData> => {
+					const res = (await chatGetConversation({
+						data: { id },
+					})) as unknown as {
+						conversation?: ConversationMeta;
+						messages?: unknown[];
+					} | null;
+					return buildCachedConversationData(res);
+				};
+				const data =
+					queryClient && userId
+						? await queryClient.fetchQuery({
+								queryKey: chatQueryKeys.conversation(userId, id),
+								queryFn: fetchConv,
+								staleTime:
+									opts?.force || metaNewer ? 0 : CHAT_CONVERSATION_STALE_TIME,
+								gcTime: CHAT_CACHE_GC_TIME,
+							})
+						: await fetchConv();
+				const meta = data.conversation;
+				if (meta) {
+					updateUserConversations((prev) =>
 						sortConversations([
-							{
-								id: meta.id,
-								title: meta.title,
-								createdAt: meta.createdAt,
-								updatedAt: meta.updatedAt,
-							},
+							meta,
 							...prev.filter((c) => c.id !== meta.id),
 						]),
 					);
 				}
-				const rawMessages = res?.messages ?? [];
-				const stored = rawMessages
-					.map((m, index) => messageFromApi(m, index + 1))
-					.filter((m): m is StoredMessage => !!m);
-				questionByAssistantRef.current = new Map();
-				let lastUser = "";
-				for (const msg of sortMessages(stored)) {
-					if (msg.role === "user") lastUser = msg.content;
-					if (msg.role === "assistant" && lastUser) {
-						questionByAssistantRef.current.set(msg.id, lastUser);
-					}
+				if (
+					openRequestSeqRef.current !== reqSeq ||
+					activeIdRef.current !== id ||
+					isGeneratingRef.current
+				) {
+					return true;
 				}
-				setItems(messagesToDisplay(stored));
-				setHistory(toWhiteListHistory(stored));
+				itemsConvIdRef.current = id;
+				questionByAssistantRef.current = new Map(data.questionByAssistant);
+				setItems(data.items);
+				setHistory(data.history);
 				try {
 					window.localStorage.setItem(
 						ACTIVE_PREF_KEY,
@@ -529,6 +709,14 @@ export function ChatSurface({
 				return true;
 			} catch (error) {
 				if (isNotFoundError(error)) {
+					removeCachedConversation(queryClient, userId, id);
+					if (
+						openRequestSeqRef.current !== reqSeq ||
+						activeIdRef.current !== id
+					) {
+						return false;
+					}
+					itemsConvIdRef.current = null;
 					if (opts?.ignoreNotFound) {
 						setActiveId(null);
 						return false;
@@ -541,15 +729,17 @@ export function ChatSurface({
 					} catch {
 						/* ignore */
 					}
-				} else {
+				} else if (!cached && openRequestSeqRef.current === reqSeq) {
 					setBanner("呜呜，会话加载失败了，再试一次吧喵～");
 				}
 				return false;
 			} finally {
-				setConversationLoading(false);
+				if (openRequestSeqRef.current === reqSeq) {
+					setConversationLoading(false);
+				}
 			}
 		},
-		[setActiveId, userId],
+		[queryClient, setActiveId, updateUserConversations, userId],
 	);
 
 	const fetchQuota = useCallback(async () => {
@@ -588,44 +778,53 @@ export function ChatSurface({
 
 	useEffect(() => {
 		if (isPending) return;
+		if (prevUserIdRef.current && prevUserIdRef.current !== userId) {
+			clearUserChatQueries(queryClient, prevUserIdRef.current);
+		}
+		prevUserIdRef.current = userId;
 		authenticatedRef.current = authenticated;
 		setBanner(null);
 		setBannerLink(false);
 		setGuestLimitReached(false);
 		setGuestDisabled(false);
-		setItems([]);
-		setHistory([]);
-		questionByAssistantRef.current = new Map();
 
 		if (authenticated) {
 			setGuestQuota(null);
 			const initialId = resolveInitialConversationId();
-			setActiveId(null, { syncUrl: false });
+			const prefId = readActivePrefId(userId);
+			const cachedList = getCachedConversations(queryClient, userId);
+			const seedId = initialId ?? prefId ?? cachedList?.[0]?.id ?? null;
+			const cachedConv = seedId
+				? getCachedConversation(queryClient, userId, seedId)
+				: null;
+
+			if (cachedList) {
+				conversationsRef.current = cachedList;
+				setConversations(cachedList);
+			}
+			if (cachedConv && seedId) {
+				itemsConvIdRef.current = seedId;
+				questionByAssistantRef.current = new Map(
+					cachedConv.questionByAssistant,
+				);
+				setItems(cachedConv.items);
+				setHistory(cachedConv.history);
+				setActiveId(seedId, { syncUrl: false });
+			} else {
+				itemsConvIdRef.current = null;
+				setItems([]);
+				setHistory([]);
+				questionByAssistantRef.current = new Map();
+				setActiveId(null, { syncUrl: false });
+			}
+
 			void (async () => {
-				const sorted = await refreshUserList();
+				const sorted = await refreshUserList({ silent: !!cachedList });
 				if (initialId) {
 					const opened = await openConversation(initialId, {
 						ignoreNotFound: true,
 					});
 					if (opened) return;
-				}
-				let prefId: string | null = null;
-				try {
-					const raw = window.localStorage.getItem(ACTIVE_PREF_KEY);
-					if (raw) {
-						const pref = JSON.parse(raw) as {
-							userId?: unknown;
-							conversationId?: unknown;
-						};
-						if (
-							pref.userId === userId &&
-							typeof pref.conversationId === "string"
-						) {
-							prefId = pref.conversationId;
-						}
-					}
-				} catch {
-					/* ignore */
 				}
 				const target =
 					prefId && sorted.some((c) => c.id === prefId)
@@ -638,11 +837,16 @@ export function ChatSurface({
 				}
 			})();
 		} else {
+			itemsConvIdRef.current = null;
+			setItems([]);
+			setHistory([]);
+			questionByAssistantRef.current = new Map();
 			const usable = localStorageUsable();
 			const { state, degraded } = readGuestState();
 			if (!usable || degraded) handleDegraded();
 			guestStateRef.current = state;
 			const sorted = metaOf(state.conversations);
+			conversationsRef.current = sorted;
 			setConversations(sorted);
 			const initialId = resolveInitialConversationId();
 			const active =
@@ -665,6 +869,7 @@ export function ChatSurface({
 		isPending,
 		authenticated,
 		userId,
+		queryClient,
 		refreshUserList,
 		openConversation,
 		resolveInitialConversationId,
@@ -672,6 +877,35 @@ export function ChatSurface({
 		handleDegraded,
 		setActiveId,
 		syncConversationUrlParam,
+	]);
+
+	useEffect(() => {
+		if (
+			!authenticated ||
+			!userId ||
+			!activeId ||
+			isGenerating ||
+			conversationLoading ||
+			itemsConvIdRef.current !== activeId
+		) {
+			return;
+		}
+		const activeMeta = conversationsRef.current.find((c) => c.id === activeId);
+		setCachedConversation(queryClient, userId, activeId, {
+			conversation: activeMeta,
+			items,
+			history,
+			questionByAssistant: Array.from(questionByAssistantRef.current.entries()),
+		});
+	}, [
+		authenticated,
+		userId,
+		activeId,
+		items,
+		history,
+		isGenerating,
+		conversationLoading,
+		queryClient,
 	]);
 
 	useEffect(() => {
@@ -732,9 +966,11 @@ export function ChatSurface({
 			if (isNewConversation) {
 				convId = newId();
 				// 乐观更新：先在本地会话列表与当前窗口立即建好会话，不等网络返回
+				openRequestSeqRef.current += 1;
+				itemsConvIdRef.current = convId;
 				setActiveId(convId);
 				if (authenticatedRef.current) {
-					setConversations((prev) =>
+					updateUserConversations((prev) =>
 						sortConversations([
 							{
 								id: convId!,
@@ -814,8 +1050,10 @@ export function ChatSurface({
 						const oldId = convId;
 						convId = finalId;
 						streamConvIdRef.current = finalId;
+						itemsConvIdRef.current = finalId;
+						removeCachedConversation(queryClient, userId, oldId);
 						setActiveId(finalId);
-						setConversations((prev) =>
+						updateUserConversations((prev) =>
 							sortConversations(
 								prev.map((c) =>
 									c.id === oldId
@@ -840,7 +1078,11 @@ export function ChatSurface({
 					}
 				} catch {
 					const failedId = convId;
-					setConversations((prev) => prev.filter((c) => c.id !== failedId));
+					itemsConvIdRef.current = null;
+					removeCachedConversation(queryClient, userId, failedId);
+					updateUserConversations((prev) =>
+						prev.filter((c) => c.id !== failedId),
+					);
 					setActiveId(null);
 					setItems((prev) =>
 						prev.filter((i) => i.id !== userMsgId && i.id !== assistantId),
@@ -938,7 +1180,7 @@ export function ChatSurface({
 								finishReason: event.reason,
 							});
 						} else {
-							void refreshUserList();
+							void refreshUserList({ silent: true, force: true });
 						}
 						return true;
 					}
@@ -1043,6 +1285,8 @@ export function ChatSurface({
 					return;
 				}
 				if (code === "conversation_not_found") {
+					removeCachedConversation(queryClient, userId, convId);
+					itemsConvIdRef.current = null;
 					setBanner("找不到这个会话了喵，已经帮你回到新对话啦～");
 					setActiveId(null);
 					setItems([]);
@@ -1186,10 +1430,12 @@ export function ChatSurface({
 			guestLimitReached,
 			guestQuota,
 			history,
+			queryClient,
 			refreshUserList,
 			removeAssistant,
 			setActiveId,
 			updateAssistant,
+			updateUserConversations,
 			userId,
 		],
 	);
@@ -1236,7 +1482,7 @@ export function ChatSurface({
 				);
 			}
 		} else {
-			void refreshUserList();
+			void refreshUserList({ silent: true, force: true });
 		}
 		abortRef.current = null;
 		activeAssistantRef.current = null;
@@ -1289,6 +1535,8 @@ export function ChatSurface({
 			setStreamConfirm({ type: "new" });
 			return;
 		}
+		openRequestSeqRef.current += 1;
+		itemsConvIdRef.current = null;
 		setActiveId(null);
 		setItems([]);
 		setHistory([]);
@@ -1316,7 +1564,7 @@ export function ChatSurface({
 			if (authenticatedRef.current) {
 				const previousList = conversations;
 				const optimisticUpdatedAt = new Date().toISOString();
-				setConversations((prev) =>
+				updateUserConversations((prev) =>
 					sortConversations(
 						prev.map((c) =>
 							c.id === conv.id
@@ -1330,22 +1578,26 @@ export function ChatSurface({
 						data: { id: conv.id, title },
 					})) as unknown as ConversationMeta | null;
 					if (updated) {
-						setConversations((prev) =>
+						const nextMeta: ConversationMeta = {
+							...conv,
+							title: updated.title,
+							updatedAt: updated.updatedAt ?? conv.updatedAt,
+						};
+						updateUserConversations((prev) =>
 							sortConversations(
-								prev.map((c) =>
-									c.id === conv.id
-										? {
-												...c,
-												title: updated.title,
-												updatedAt: updated.updatedAt ?? c.updatedAt,
-											}
-										: c,
-								),
+								prev.map((c) => (c.id === conv.id ? nextMeta : c)),
 							),
 						);
+						const cached = getCachedConversation(queryClient, userId, conv.id);
+						if (cached) {
+							setCachedConversation(queryClient, userId, conv.id, {
+								...cached,
+								conversation: nextMeta,
+							});
+						}
 					}
 				} catch {
-					setConversations(previousList);
+					updateUserConversations(previousList);
 					setBanner("重命名失败了喵，再试一次吧～");
 				}
 			} else {
@@ -1361,7 +1613,14 @@ export function ChatSurface({
 				});
 			}
 		},
-		[commitGuest, conversations, renameTarget],
+		[
+			commitGuest,
+			conversations,
+			queryClient,
+			renameTarget,
+			updateUserConversations,
+			userId,
+		],
 	);
 
 	const handleDelete = useCallback(async () => {
@@ -1375,8 +1634,11 @@ export function ChatSurface({
 
 		if (authenticatedRef.current) {
 			const previousList = conversations;
-			setConversations((prev) => prev.filter((c) => c.id !== conv.id));
+			updateUserConversations((prev) => prev.filter((c) => c.id !== conv.id));
+			removeCachedConversation(queryClient, userId, conv.id);
 			if (wasActive) {
+				openRequestSeqRef.current += 1;
+				itemsConvIdRef.current = null;
 				setActiveId(null);
 				setItems([]);
 				setHistory([]);
@@ -1384,7 +1646,7 @@ export function ChatSurface({
 			try {
 				await chatDeleteConversation({ data: { id: conv.id } });
 			} catch {
-				setConversations(previousList);
+				updateUserConversations(previousList);
 				setBanner("删除失败了喵，再试一次吧～");
 			}
 		} else {
@@ -1405,7 +1667,16 @@ export function ChatSurface({
 				setHistory([]);
 			}
 		}
-	}, [commitGuest, conversations, deleteTarget, setActiveId, stop]);
+	}, [
+		commitGuest,
+		conversations,
+		deleteTarget,
+		queryClient,
+		setActiveId,
+		stop,
+		updateUserConversations,
+		userId,
+	]);
 
 	const onPick = useCallback(
 		(question: string) => {

@@ -204,7 +204,7 @@ describe('游客 IP 维度限流（Redis 未启用时进程内固定窗口）', 
 })
 
 describe('handleChatStream 游客限额与失败退回', () => {
-  test('第 20 次成功并带 done.guestQuota，第 21 次 429 guest_limit_reached（无 Retry-After）', async () => {
+  test('第 20 次成功并带 done.guestQuota，第 21 次 429 guest_limit_reached（带次日零点 Retry-After）', async () => {
     const cfg = guestConfig()
     let used = 0
     const refunds: number[] = []
@@ -259,7 +259,7 @@ describe('handleChatStream 游客限额与失败退回', () => {
       guestQuota: quota,
     })
     expect(rejected.status).toBe(429)
-    expect(rejected.headers.get('retry-after')).toBeNull()
+    expect(Number(rejected.headers.get('retry-after'))).toBeGreaterThan(0)
     const body = (await rejected.json()) as Record<string, unknown>
     expect(body).toMatchObject({
       code: 'guest_limit_reached',

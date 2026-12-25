@@ -1296,12 +1296,13 @@ export async function handleChatStream(
     }
     if (guestUsed === null) {
       await release()
+      const retryAfterDay = secondsUntilNextShanghaiMidnight()
       return chatErrorResponse(
         429,
         'guest_limit_reached',
-        '唔…喵～，游客次数已经榨不出来了喵～登录或注册后再来找喵喵吧',
+        `唔…喵～，今天的游客次数已经榨不出来了喵～（每日 ${cfg.guestQuotaLimit} 次上限，明天再来或登录注册后继续吧）`,
         requestId,
-        {},
+        { 'retry-after': String(retryAfterDay) },
         { limit: cfg.guestQuotaLimit, used: cfg.guestQuotaLimit },
       )
     }
