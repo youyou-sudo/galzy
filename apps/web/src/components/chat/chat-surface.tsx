@@ -105,7 +105,7 @@ function messageFromApi(
 	);
 }
 
-function messagesToDisplay(messages: StoredMessage[]): DisplayItem[] {
+export function messagesToDisplay(messages: StoredMessage[]): DisplayItem[] {
 	const out: DisplayItem[] = [];
 	let pendingToolSteps: ChatToolStep[] = [];
 	for (const m of sortMessages(messages)) {
@@ -117,23 +117,31 @@ function messagesToDisplay(messages: StoredMessage[]): DisplayItem[] {
 				id: m.toolCallId ?? m.id,
 				label: "已执行站内检索",
 			});
-		} else if (
-			m.role === "assistant" &&
-			(m.content.trim() !== "" ||
+		} else if (m.role === "assistant") {
+			// 多轮工具调用过程中，模型边发 tool_calls 边带出的过渡文案会作为中间消息入库
+			// （用于维持 OpenAI 上下文协议），其正文已合并进最终 assistant 回复；
+			// 这里跳过带 toolCalls 的中间消息，避免同一轮回答被拆成多条气泡并重复展示。
+			if (Array.isArray(m.toolCalls) && m.toolCalls.length > 0) {
+				continue;
+			}
+			if (
+				m.content.trim() !== "" ||
 				(m.sources && m.sources.length > 0) ||
-				!!m.tagRanking)
-		) {
-			const steps = m.steps && m.steps.length > 0 ? m.steps : pendingToolSteps;
-			pendingToolSteps = [];
-			out.push({
-				id: m.id,
-				role: "assistant",
-				status: m.finishReason === "aborted" ? "stopped" : "done",
-				text: m.content,
-				statusLines: steps,
-				sources: m.sources ?? [],
-				tagRanking: m.tagRanking ?? null,
-			});
+				m.tagRanking
+			) {
+				const steps =
+					m.steps && m.steps.length > 0 ? m.steps : pendingToolSteps;
+				pendingToolSteps = [];
+				out.push({
+					id: m.id,
+					role: "assistant",
+					status: m.finishReason === "aborted" ? "stopped" : "done",
+					text: m.content,
+					statusLines: steps,
+					sources: m.sources ?? [],
+					tagRanking: m.tagRanking ?? null,
+				});
+			}
 		}
 	}
 	return out;
@@ -223,10 +231,39 @@ export function ChatSurface({
 		return id;
 	}, [variant]);
 
-	const setActiveId = useCallback((id: string | null) => {
-		activeIdRef.current = id;
-		setActiveIdState(id);
-	}, []);
+	const syncConversationUrlParam = useCallback(
+		(id: string | null) => {
+			if (variant !== "page" || typeof window === "undefined") return;
+			try {
+				const url = new URL(window.location.href);
+				const trimmed = id?.trim() ? id.trim() : null;
+				if (trimmed) {
+					url.searchParams.set("c", trimmed);
+				} else {
+					url.searchParams.delete("c");
+				}
+				const nextRelative = `${url.pathname}${url.search}${url.hash}`;
+				const currentRelative = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+				if (nextRelative !== currentRelative) {
+					window.history.replaceState(window.history.state, "", nextRelative);
+				}
+			} catch {
+				/* ignore */
+			}
+		},
+		[variant],
+	);
+
+	const setActiveId = useCallback(
+		(id: string | null, opts?: { syncUrl?: boolean }) => {
+			activeIdRef.current = id;
+			setActiveIdState(id);
+			if (opts?.syncUrl !== false) {
+				syncConversationUrlParam(id);
+			}
+		},
+		[syncConversationUrlParam],
+	);
 
 	const handleDegraded = useCallback(() => {
 		if (!toastShownRef.current) {
@@ -562,10 +599,10 @@ export function ChatSurface({
 
 		if (authenticated) {
 			setGuestQuota(null);
-			setActiveId(null);
+			const initialId = resolveInitialConversationId();
+			setActiveId(null, { syncUrl: false });
 			void (async () => {
 				const sorted = await refreshUserList();
-				const initialId = resolveInitialConversationId();
 				if (initialId) {
 					const opened = await openConversation(initialId, {
 						ignoreNotFound: true,
@@ -594,7 +631,11 @@ export function ChatSurface({
 					prefId && sorted.some((c) => c.id === prefId)
 						? prefId
 						: (sorted[0]?.id ?? null);
-				if (target) await openConversation(target);
+				if (target) {
+					await openConversation(target);
+				} else {
+					syncConversationUrlParam(null);
+				}
 			})();
 		} else {
 			const usable = localStorageUsable();
@@ -630,6 +671,7 @@ export function ChatSurface({
 		fetchQuota,
 		handleDegraded,
 		setActiveId,
+		syncConversationUrlParam,
 	]);
 
 	useEffect(() => {

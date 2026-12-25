@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import {
 	afterEach,
 	beforeAll,
@@ -202,11 +208,26 @@ describe("/chat?c=<id> 初始化", () => {
 		expect(screen.queryByText("其他回答")).toBeNull();
 	});
 
-	it("游客：c 不存在时忽略并回落到既有 activeId", async () => {
+	it("游客：c 不存在时忽略并回落到既有 activeId，同时同步路由参数", async () => {
 		seedGuest();
 		window.history.replaceState({}, "", "/chat?c=missing-id");
 		render(<ChatPage />);
 		await waitFor(() => expect(screen.getByText("其他回答")).toBeTruthy());
+		expect(window.location.search).toBe("?c=conv-other");
+	});
+
+	it("游客：切换会话与新建对话时同步更新 ?c= 路由参数", async () => {
+		seedGuest();
+		window.history.replaceState({}, "", "/chat?c=conv-other");
+		render(<ChatPage />);
+		await waitFor(() => expect(screen.getByText("其他回答")).toBeTruthy());
+
+		fireEvent.click(screen.getByText("指定会话"));
+		await waitFor(() => expect(screen.getByText("目标回答")).toBeTruthy());
+		expect(window.location.search).toBe("?c=conv-target");
+
+		fireEvent.click(screen.getAllByRole("button", { name: "新对话" })[0]);
+		await waitFor(() => expect(window.location.search).toBe(""));
 	});
 
 	it("登录用户：c 命中服务端会话时选中它", async () => {
@@ -216,14 +237,30 @@ describe("/chat?c=<id> 初始化", () => {
 		await waitFor(() => expect(screen.getByText("回答B")).toBeTruthy());
 		expect(bff.get).toHaveBeenCalledWith({ data: { id: "conv-bbbb" } });
 		expect(screen.queryByText("回答A")).toBeNull();
+		expect(window.location.search).toBe("?c=conv-bbbb");
 	});
 
-	it("登录用户：c 不存在/越权（404）时忽略并回落列表第一项", async () => {
+	it("登录用户：c 不存在/越权（404）时忽略并回落列表第一项，同时同步路由参数", async () => {
 		auth.session = { user: { id: "u1" } };
 		window.history.replaceState({}, "", "/chat?c=someone-elses-id");
 		render(<ChatPage />);
 		await waitFor(() => expect(screen.getByText("回答A")).toBeTruthy());
 		expect(bff.get).toHaveBeenCalledWith({ data: { id: "someone-elses-id" } });
 		expect(bff.get).toHaveBeenCalledWith({ data: { id: "conv-aaaa" } });
+		expect(window.location.search).toBe("?c=conv-aaaa");
+	});
+
+	it("登录用户：切换会话与新建对话时同步更新 ?c= 路由参数", async () => {
+		auth.session = { user: { id: "u1" } };
+		window.history.replaceState({}, "", "/chat?c=conv-aaaa");
+		render(<ChatPage />);
+		await waitFor(() => expect(screen.getByText("回答A")).toBeTruthy());
+
+		fireEvent.click(screen.getByText("校园日常"));
+		await waitFor(() => expect(screen.getByText("回答B")).toBeTruthy());
+		expect(window.location.search).toBe("?c=conv-bbbb");
+
+		fireEvent.click(screen.getAllByRole("button", { name: "新对话" })[0]);
+		await waitFor(() => expect(window.location.search).toBe(""));
 	});
 });

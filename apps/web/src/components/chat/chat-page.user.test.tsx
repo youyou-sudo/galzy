@@ -77,6 +77,7 @@ beforeAll(() => {
 
 beforeEach(() => {
 	window.localStorage.clear();
+	window.history.replaceState({}, "", "/chat");
 	bff.list
 		.mockReset()
 		.mockResolvedValue({ items: [convA, convB], nextCursor: null });
