@@ -1,5 +1,12 @@
 import { MessageResponse } from "@web/components/ai-elements/message";
 import { Link } from "@web/lib/nav";
+import {
+	type ReactNode,
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 
 function safeUrl(url: string): string {
 	const trimmed = url.trim();
@@ -9,9 +16,77 @@ function safeUrl(url: string): string {
 }
 
 /**
+ * AI 回答内的 Markdown 表格容器：
+ * 高度超过半屏（50dvh）时启用纵向滚动条，并在可继续上/下滚动的方向显示深浅色自适应渐变遮罩。
+ */
+function ChatMarkdownTable({ children }: { children: ReactNode }) {
+	const scrollerRef = useRef<HTMLDivElement | null>(null);
+	const tableRef = useRef<HTMLTableElement | null>(null);
+	const [canUp, setCanUp] = useState(false);
+	const [canDown, setCanDown] = useState(false);
+
+	const updateScrollState = useCallback(() => {
+		const el = scrollerRef.current;
+		if (!el) return;
+		setCanUp(el.scrollTop > 2);
+		setCanDown(el.scrollTop + el.clientHeight < el.scrollHeight - 2);
+	}, []);
+
+	useEffect(() => {
+		updateScrollState();
+		const el = scrollerRef.current;
+		const table = tableRef.current;
+		if (!el) return;
+		const onResize = () => updateScrollState();
+		window.addEventListener("resize", onResize);
+		const observer =
+			typeof ResizeObserver !== "undefined"
+				? new ResizeObserver(onResize)
+				: null;
+		observer?.observe(el);
+		if (table) observer?.observe(table);
+		return () => {
+			window.removeEventListener("resize", onResize);
+			observer?.disconnect();
+		};
+	}, [updateScrollState]);
+
+	return (
+		<div
+			data-chat-table
+			className="overflow-hidden relative my-3 w-full rounded-xl border border-border/60 bg-card/30 not-prose"
+		>
+			<div
+				ref={scrollerRef}
+				onScroll={updateScrollState}
+				data-fade-top={canUp ? "true" : undefined}
+				data-fade-bottom={canDown ? "true" : undefined}
+				className="overflow-auto max-h-[50dvh]"
+			>
+				<table ref={tableRef} className="w-full text-sm border-collapse">
+					{children}
+				</table>
+			</div>
+			{canUp ? (
+				<div
+					aria-hidden="true"
+					className="pointer-events-none absolute inset-x-0 top-9 z-10 h-6 bg-gradient-to-b from-card/90 via-card/45 to-transparent"
+				/>
+			) : null}
+			{canDown ? (
+				<div
+					aria-hidden="true"
+					className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-10 bg-gradient-to-t from-card/95 via-card/65 to-transparent"
+				/>
+			) : null}
+		</div>
+	);
+}
+
+/**
  * 模型输出的安全 Markdown 渲染（Streamdown）：
  * - 禁用原始 HTML / 图片 / 脚本；
- * - 表格定制为圆角细边框卡片风格（对齐截图视觉）；
+ * - 表格定制为圆角细边框卡片风格（超过半屏自动滚动并带渐变遮罩）；
  * - 站内单斜杠链接走 @web/lib/nav 的 Link，外链新标签打开。
  */
 export function ChatMarkdown({ children }: { children: string }) {
@@ -30,14 +105,10 @@ export function ChatMarkdown({ children }: { children: string }) {
 			components={{
 				img: () => null,
 				table: ({ children: tableChildren }) => (
-					<div className="overflow-x-auto my-3 w-full rounded-xl border border-border/60 bg-card/30 not-prose">
-						<table className="w-full text-sm border-collapse">
-							{tableChildren}
-						</table>
-					</div>
+					<ChatMarkdownTable>{tableChildren}</ChatMarkdownTable>
 				),
 				thead: ({ children: headChildren }) => (
-					<thead className="text-xs font-medium text-left border-b border-border/60 bg-muted/25 text-muted-foreground">
+					<thead className="sticky top-0 z-10 text-xs font-medium text-left border-b border-border/60 bg-card/90 backdrop-blur-sm text-muted-foreground">
 						{headChildren}
 					</thead>
 				),
