@@ -1,7 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { ChatMessage } from "./chat-history-store";
 import type { ConversationMeta } from "./chat-sidebar";
-import type { DisplayItem } from "./chat-types";
+import type { ChatMessage, DisplayItem } from "./chat-types";
 
 export type CachedConversationData = {
 	conversation?: ConversationMeta;
