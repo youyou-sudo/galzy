@@ -2,6 +2,7 @@
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PageFreezeLoader } from "./page-freeze-loader";
+import { mountPageFreeze } from "./page-freeze-runtime";
 import {
 	beginFreeze,
 	beginThaw,
@@ -86,6 +87,122 @@ describe("page-freeze-state", () => {
 			false,
 		);
 		expect(isEditableElement(null)).toBe(false);
+	});
+});
+
+describe("mountPageFreeze pass-through & auto-unfreeze", () => {
+	afterEach(() => {
+		cleanup();
+		vi.restoreAllMocks();
+	});
+
+	it("keeps overlay pointer-events: none so mouse clicks pass straight through without blocking", () => {
+		Object.defineProperty(window, "innerWidth", {
+			configurable: true,
+			value: 1280,
+		});
+		Object.defineProperty(window, "innerHeight", {
+			configurable: true,
+			value: 800,
+		});
+
+		const ctrl = mountPageFreeze();
+		try {
+			ctrl.freeze(8);
+			expect(ctrl.getState().stage).toBe("immersed");
+
+			const overlay = document.querySelector<HTMLElement>(
+				"[data-page-freeze-overlay]",
+			);
+			expect(overlay).not.toBeNull();
+			expect(overlay?.style.pointerEvents).toBe("none");
+			// No interactive child elements blocking pointer events
+			for (const child of [
+				...(overlay?.querySelectorAll<HTMLElement>("*") ?? []),
+			]) {
+				expect(child.style.pointerEvents).toBe("none");
+			}
+		} finally {
+			ctrl.dispose();
+		}
+	});
+
+	it("unfreezes immediately on user keydown or pointer move without calling preventDefault", () => {
+		Object.defineProperty(window, "innerWidth", {
+			configurable: true,
+			value: 1280,
+		});
+		Object.defineProperty(window, "innerHeight", {
+			configurable: true,
+			value: 800,
+		});
+
+		const ctrl = mountPageFreeze();
+		try {
+			ctrl.freeze(8);
+			expect(ctrl.getState().stage).toBe("immersed");
+
+			const keyEvent = new KeyboardEvent("keydown", {
+				key: "a",
+				bubbles: true,
+				cancelable: true,
+			});
+			window.dispatchEvent(keyEvent);
+
+			expect(keyEvent.defaultPrevented).toBe(false);
+			expect(ctrl.getState().stage).toBe("exiting");
+
+			// Re-freeze and verify pointer movement > 4px also unfreezes
+			ctrl.freeze(8);
+			expect(ctrl.getState().stage).toBe("immersed");
+			window.dispatchEvent(
+				new PointerEvent("pointermove", {
+					clientX: 100,
+					clientY: 100,
+					bubbles: true,
+				}),
+			);
+			window.dispatchEvent(
+				new PointerEvent("pointermove", {
+					clientX: 120,
+					clientY: 100,
+					bubbles: true,
+				}),
+			);
+			expect(ctrl.getState().stage).toBe("exiting");
+		} finally {
+			ctrl.dispose();
+		}
+	});
+
+	it("unfreezes automatically when page DOM content updates", async () => {
+		Object.defineProperty(window, "innerWidth", {
+			configurable: true,
+			value: 1280,
+		});
+		Object.defineProperty(window, "innerHeight", {
+			configurable: true,
+			value: 800,
+		});
+
+		const host = document.createElement("div");
+		document.body.appendChild(host);
+		const ctrl = mountPageFreeze();
+		try {
+			ctrl.freeze(8);
+			expect(ctrl.getState().stage).toBe("immersed");
+
+			// Simulate page content update (e.g., streaming message, data refresh, toast)
+			const item = document.createElement("span");
+			item.textContent = "updated";
+			host.appendChild(item);
+
+			await Promise.resolve();
+			expect(ctrl.getState().stage).toBe("exiting");
+		} finally {
+			ctrl.dispose();
+			host.remove();
+		}
 	});
 });
 

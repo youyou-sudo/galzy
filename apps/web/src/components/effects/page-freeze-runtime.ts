@@ -1252,6 +1252,70 @@ interface RenderTarget {
 	h: number;
 }
 
+function createFallbackFrostSession(
+	backdrop: HTMLDivElement,
+	getDark: () => boolean,
+	initialTimeSec = 0,
+): FrostSession {
+	let elapsed = initialTimeSec;
+	let exitElapsed = -1;
+	let disposed = false;
+	let done = false;
+
+	const clearStyles = () => {
+		backdrop.style.backdropFilter = "";
+		backdrop.style.setProperty("-webkit-backdrop-filter", "");
+		backdrop.style.maskImage = "";
+		backdrop.style.setProperty("-webkit-mask-image", "");
+		backdrop.style.background = "";
+	};
+
+	return {
+		frame(dt: number) {
+			if (disposed || done) return;
+			elapsed += dt;
+			if (exitElapsed >= 0) exitElapsed += dt;
+			const dark = getDark();
+			const frostGrowth =
+				0.7 * smoothstep(0.6, 8, elapsed) + 0.3 * smoothstep(8, 35, elapsed);
+			const exitFade =
+				exitElapsed < 0 ? 1 : 1 - smoothstep(0, 1.6, exitElapsed);
+			const strength = clamp(frostGrowth * exitFade, 0, 1);
+			if (exitElapsed >= 1.6 || (exitElapsed >= 0 && strength <= 0.002)) {
+				clearStyles();
+				done = true;
+				return;
+			}
+			const blurPx = (strength * 3.8).toFixed(2);
+			const sat = (1 - strength * 0.28).toFixed(3);
+			const filterStr = `blur(${blurPx}px) saturate(${sat})`;
+			backdrop.style.backdropFilter = filterStr;
+			backdrop.style.setProperty("-webkit-backdrop-filter", filterStr);
+			backdrop.style.background = dark
+				? `rgba(128, 160, 198, ${(strength * 0.1).toFixed(3)})`
+				: `rgba(226, 236, 246, ${(strength * 0.18).toFixed(3)})`;
+		},
+		pointer() {},
+		exit() {
+			if (exitElapsed < 0) exitElapsed = 0;
+		},
+		get done() {
+			return done;
+		},
+		get elapsed() {
+			return elapsed;
+		},
+		get exiting() {
+			return exitElapsed >= 0;
+		},
+		dispose() {
+			if (disposed) return;
+			disposed = true;
+			clearStyles();
+		},
+	};
+}
+
 function createFrostSession(
 	canvas: HTMLCanvasElement,
 	backdrop: HTMLDivElement,
@@ -1274,11 +1338,15 @@ function createFrostSession(
 		stencil: false,
 		powerPreference: "low-power",
 	});
-	if (!gl) return null;
+	if (!gl) {
+		return createFallbackFrostSession(backdrop, getDark, initialTimeSec);
+	}
 
 	const hasFloatFbo = !!gl.getExtension("EXT_color_buffer_float");
 	const hasFloatLinear = !!gl.getExtension("OES_texture_float_linear");
-	if (!hasFloatFbo) return null;
+	if (!hasFloatFbo) {
+		return createFallbackFrostSession(backdrop, getDark, initialTimeSec);
+	}
 
 	const parallelExt = gl.getExtension("KHR_parallel_shader_compile");
 	const COMPLETION_STATUS_KHR = 0x91b1;
@@ -1940,9 +2008,9 @@ function hasPlayingMedia(): boolean {
 /**
  * 挂载 innei.in 同款「离开/静止缓慢结霜」引擎（仅在页面 load + idle 后动态加载）。
  * - 活跃浏览时零 GPU/RAF 开销，连离屏纹理都不创建
+ * - 冰冻层全程 `pointer-events: none`，鼠标悬停、点击、拖拽、滚轮、输入 100% 直接穿透，绝不阻挡正常使用
  * - 静止 60s / 失焦 10s / 切走标签页超过 8s 回来时进入结霜
- * - 结霜初期（< 1.5s）移动鼠标 > 60px 会立刻取消；深入结霜后慢移鼠标可「手指擦霜」、停留可「哈气融冰并滑落水珠」
- * - 滚动、按键、或点击底部「回到阅读」按钮触发 3.6s 暖流消融 + 冷凝水滴滑落退场
+ * - 一旦有任何用户操作（移动鼠标、点击、滚动、按键、输入、聚焦）或页面内容/路由更新，立即平滑消融解除冰冻层
  */
 export function mountPageFreeze(
 	partialConfig: Partial<PageFreezeConfig> = {},
@@ -1957,18 +2025,20 @@ export function mountPageFreeze(
 	let rafId: number | null = null;
 	let lastFrameMs = 0;
 	let lastActivityMs = performance.now();
+	let sessionStartedAtMs = 0;
+	let sessionHref = window.location.href;
 	let idlePointerPos: { x: number; y: number } | null = null;
 	let sessionPointerPos: { x: number; y: number } | null = null;
-	let enterTravel = 0;
 	let blurTimer: ReturnType<typeof setTimeout> | null = null;
+	let domUpdateObserver: MutationObserver | null = null;
 	let dark = isDarkMode();
 
-	// 顶层交互层（未结霜时隐藏，零拦截；结霜时承接擦霜与哈气交互）
+	// 顶层视觉层：全程 pointer-events: none，任何鼠标/触控操作直接穿透到底层页面元素
 	const layer = document.createElement("div");
 	layer.setAttribute("data-page-freeze-overlay", "");
 	layer.setAttribute("aria-hidden", "true");
 	layer.style.cssText =
-		"position:fixed;inset:0;z-index:9990;display:none;cursor:default;touch-action:none;overflow:hidden;";
+		"position:fixed;inset:0;z-index:9990;display:none;pointer-events:none;user-select:none;overflow:hidden;";
 
 	const backdrop = document.createElement("div");
 	backdrop.style.cssText =
@@ -1978,34 +2048,7 @@ export function mountPageFreeze(
 	canvas.style.cssText =
 		"position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;";
 
-	const exitBtn = document.createElement("button");
-	exitBtn.type = "button";
-	exitBtn.textContent = "回到阅读";
-	exitBtn.style.cssText =
-		"position:absolute;bottom:28px;left:50%;transform:translate(-50%, 6px);padding:8px 18px;border-radius:9999px;font-size:13px;line-height:1;letter-spacing:0.12em;cursor:pointer;opacity:0;pointer-events:none;transition:opacity 900ms ease, transform 900ms ease, background-color 200ms ease, color 200ms ease;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);";
-
-	const syncExitBtnTheme = () => {
-		if (dark) {
-			exitBtn.style.border = "1px solid rgba(203, 213, 225, 0.28)";
-			exitBtn.style.backgroundColor = "rgba(15, 23, 42, 0.58)";
-			exitBtn.style.color = "rgba(226, 232, 240, 0.88)";
-		} else {
-			exitBtn.style.border = "1px solid rgba(100, 116, 139, 0.28)";
-			exitBtn.style.backgroundColor = "rgba(255, 255, 255, 0.72)";
-			exitBtn.style.color = "rgba(51, 65, 85, 0.88)";
-		}
-	};
-	syncExitBtnTheme();
-
-	const setExitBtnVisible = (visible: boolean) => {
-		exitBtn.style.opacity = visible ? "0.78" : "0";
-		exitBtn.style.transform = visible
-			? "translate(-50%, 0)"
-			: "translate(-50%, 6px)";
-		exitBtn.style.pointerEvents = visible ? "auto" : "none";
-	};
-
-	layer.append(backdrop, canvas, exitBtn);
+	layer.append(backdrop, canvas);
 	document.body.appendChild(layer);
 
 	const clearBlurTimer = () => {
@@ -2015,7 +2058,15 @@ export function mountPageFreeze(
 		}
 	};
 
+	const stopDomUpdateObserver = () => {
+		if (domUpdateObserver) {
+			domUpdateObserver.disconnect();
+			domUpdateObserver = null;
+		}
+	};
+
 	const endSession = () => {
+		stopDomUpdateObserver();
 		if (rafId !== null) {
 			cancelAnimationFrame(rafId);
 			rafId = null;
@@ -2029,21 +2080,44 @@ export function mountPageFreeze(
 			session = null;
 		}
 		layer.style.display = "none";
-		setExitBtnVisible(false);
 		state.stage = "reading";
 		state.progress = 0;
 		state.exitElapsed = 0;
 		state.elapsed = 0;
 		sessionPointerPos = null;
-		enterTravel = 0;
 		lastActivityMs = performance.now();
 	};
 
 	const requestExit = () => {
 		if (!session || session.exiting) return;
+		stopDomUpdateObserver();
 		state.stage = "exiting";
-		setExitBtnVisible(false);
 		session.exit();
+	};
+
+	const startDomUpdateObserver = () => {
+		stopDomUpdateObserver();
+		if (typeof MutationObserver === "undefined" || !document.body) return;
+		domUpdateObserver = new MutationObserver((mutations) => {
+			if (!session || session.exiting) return;
+			for (const m of mutations) {
+				if (m.target === layer || layer.contains(m.target)) continue;
+				const onlySelf =
+					m.type === "childList" &&
+					m.addedNodes.length + m.removedNodes.length > 0 &&
+					[...m.addedNodes, ...m.removedNodes].every(
+						(node) => node === layer || layer.contains(node),
+					);
+				if (onlySelf) continue;
+				requestExit();
+				return;
+			}
+		});
+		domUpdateObserver.observe(document.body, {
+			childList: true,
+			subtree: true,
+			characterData: true,
+		});
 	};
 
 	const tick = (nowMs: number) => {
@@ -2052,6 +2126,10 @@ export function mountPageFreeze(
 		if (document.visibilityState !== "visible") {
 			endSession();
 			return;
+		}
+		// SPA 路由切换（pushState / replaceState）也视为页面更新，自动消融解除
+		if (!session.exiting && window.location.href !== sessionHref) {
+			requestExit();
 		}
 		const dt = Math.min(0.08, Math.max(0, (nowMs - lastFrameMs) / 1000));
 		lastFrameMs = nowMs;
@@ -2075,10 +2153,6 @@ export function mountPageFreeze(
 			state.stage = "immersed";
 		} else {
 			state.stage = "entering";
-		}
-
-		if (!session.exiting && session.elapsed >= 2) {
-			setExitBtnVisible(true);
 		}
 
 		if (session.done) {
@@ -2110,95 +2184,77 @@ export function mountPageFreeze(
 		if (!next) return;
 
 		session = next;
-		enterTravel = 0;
+		sessionStartedAtMs = performance.now();
+		sessionHref = window.location.href;
 		sessionPointerPos = null;
 		state.stage = initialTimeSec >= 6 ? "immersed" : "entering";
 		state.elapsed = initialTimeSec;
 		state.exitElapsed = 0;
 		layer.style.display = "block";
-		setExitBtnVisible(initialTimeSec >= 2);
+		startDomUpdateObserver();
 		lastFrameMs = performance.now();
 		rafId = requestAnimationFrame(tick);
 	};
 
-	// 活跃期活动监听（重置 60s 倒计时）
-	const resetIdle = () => {
-		if (session) return;
-		lastActivityMs = performance.now();
+	// 任何用户交互：活跃期重置 60s 倒计时；结霜期不拦截操作并立即触发融化退场
+	const handleAnyUserAction = () => {
+		if (disposed) return;
 		clearBlurTimer();
+		lastActivityMs = performance.now();
+		if (session && !session.exiting) {
+			requestExit();
+		}
 	};
 
-	const onIdlePointerMove = (e: PointerEvent) => {
-		if (session) return;
+	const onPointerMove = (e: PointerEvent) => {
+		if (disposed) return;
+		if (session) {
+			session.pointer("move", e.clientX, e.clientY, performance.now());
+			if (!session.exiting) {
+				const prev = sessionPointerPos;
+				sessionPointerPos = { x: e.clientX, y: e.clientY };
+				// 忽略极微小的硬件抖动，正常移动鼠标即刻解除冰冻
+				if (prev && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) > 4) {
+					handleAnyUserAction();
+				}
+			}
+			return;
+		}
 		const prev = idlePointerPos;
 		idlePointerPos = { x: e.clientX, y: e.clientY };
 		if (prev && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) > 2) {
-			resetIdle();
+			lastActivityMs = performance.now();
+			clearBlurTimer();
 		}
 	};
 
-	const idleEvents = [
+	const actionEvents = [
+		"pointerdown",
+		"mousedown",
+		"click",
+		"touchstart",
 		"wheel",
 		"scroll",
 		"keydown",
-		"pointerdown",
-		"touchstart",
+		"input",
+		"compositionstart",
+		"paste",
 		"focusin",
+		"popstate",
+		"hashchange",
 	] as const;
 
-	for (const evt of idleEvents) {
-		window.addEventListener(evt, resetIdle, { passive: true, capture: true });
+	for (const evt of actionEvents) {
+		window.addEventListener(evt, handleAnyUserAction, {
+			passive: true,
+			capture: true,
+		});
 	}
-	window.addEventListener("pointermove", onIdlePointerMove, { passive: true });
-
-	// 冻结层交互：进入前 1.5s 移动超过 60px 立即退出；之后慢移擦霜、停留哈气、滚轮/按键/点按钮融化
-	layer.addEventListener("pointermove", (e) => {
-		if (!session) return;
-		const prev = sessionPointerPos;
-		sessionPointerPos = { x: e.clientX, y: e.clientY };
-		if (prev && state.stage === "entering" && session.elapsed < 1.5) {
-			enterTravel += Math.hypot(e.clientX - prev.x, e.clientY - prev.y);
-			if (enterTravel > 60) {
-				requestExit();
-				return;
-			}
-		}
-		if (e.target !== exitBtn) {
-			session.pointer("move", e.clientX, e.clientY, performance.now());
-		}
+	window.addEventListener("pointermove", onPointerMove, {
+		passive: true,
+		capture: true,
 	});
 
-	layer.addEventListener("pointerdown", (e) => {
-		if (!session || e.target === exitBtn) return;
-		session.pointer("down", e.clientX, e.clientY, performance.now());
-	});
-
-	layer.addEventListener("pointerleave", (e) => {
-		sessionPointerPos = null;
-		session?.pointer("leave", e.clientX, e.clientY, performance.now());
-	});
-
-	exitBtn.addEventListener("click", requestExit);
-	exitBtn.addEventListener("pointerenter", () => {
-		if (exitBtn.style.pointerEvents === "auto") {
-			exitBtn.style.opacity = "1";
-		}
-	});
-	exitBtn.addEventListener("pointerleave", () => {
-		if (exitBtn.style.pointerEvents === "auto") {
-			exitBtn.style.opacity = "0.78";
-		}
-	});
-
-	const onWheelOrScroll = () => {
-		if (session) requestExit();
-	};
-	const onKeyDown = (e: KeyboardEvent) => {
-		if (!session) return;
-		e.preventDefault();
-		e.stopPropagation();
-		requestExit();
-	};
 	const onResize = () => {
 		if (session) endSession();
 	};
@@ -2259,15 +2315,17 @@ export function mountPageFreeze(
 
 	const onWindowFocus = () => {
 		clearBlurTimer();
-		if (!session) lastActivityMs = performance.now();
+		lastActivityMs = performance.now();
+		// 从其它应用切回已失焦冻结的窗口时，直接消融解除（避开标签页切回同帧的 focus）
+		if (
+			session &&
+			!session.exiting &&
+			performance.now() - sessionStartedAtMs > 150
+		) {
+			requestExit();
+		}
 	};
 
-	window.addEventListener("wheel", onWheelOrScroll, {
-		capture: true,
-		passive: true,
-	});
-	window.addEventListener("scroll", onWheelOrScroll, { passive: true });
-	window.addEventListener("keydown", onKeyDown, true);
 	window.addEventListener("resize", onResize, { passive: true });
 	window.addEventListener("blur", onWindowBlur);
 	window.addEventListener("focus", onWindowFocus);
@@ -2278,7 +2336,9 @@ export function mountPageFreeze(
 		const nextDark = isDarkMode();
 		if (nextDark !== dark) {
 			dark = nextDark;
-			syncExitBtnTheme();
+			if (session && !session.exiting) {
+				requestExit();
+			}
 		}
 	});
 	themeObserver.observe(document.documentElement, {
@@ -2315,16 +2375,16 @@ export function mountPageFreeze(
 			if (disposed) return;
 			disposed = true;
 			clearBlurTimer();
+			stopDomUpdateObserver();
 			window.clearInterval(checkInterval);
 			endSession();
 			themeObserver.disconnect();
-			for (const evt of idleEvents) {
-				window.removeEventListener(evt, resetIdle, { capture: true });
+			for (const evt of actionEvents) {
+				window.removeEventListener(evt, handleAnyUserAction, { capture: true });
 			}
-			window.removeEventListener("pointermove", onIdlePointerMove);
-			window.removeEventListener("wheel", onWheelOrScroll, { capture: true });
-			window.removeEventListener("scroll", onWheelOrScroll);
-			window.removeEventListener("keydown", onKeyDown, true);
+			window.removeEventListener("pointermove", onPointerMove, {
+				capture: true,
+			});
 			window.removeEventListener("resize", onResize);
 			window.removeEventListener("blur", onWindowBlur);
 			window.removeEventListener("focus", onWindowFocus);
