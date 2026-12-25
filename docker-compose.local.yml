@@ -12,9 +12,9 @@
 #     写 bookworm 而不是裸 18：本机 docker 里 postgres:18 的层是坏的
 #     （/bin/ls 都不存在，启动报 docker-entrypoint.sh: no such file）。
 #   - meilisearch v1.56.2：与线上实例同版本，避免索引格式/设置行为差异。
-#   - 端口 5433 / 6380 / 17700：本机 5432、6379 已被其它项目的容器占用；
+#   - 端口 15433 / 6380 / 17700：本机 5432、6379 已被其它项目的容器占用；
 #     而且 Windows 的 WSL/Hyper-V 会动态保留一段端口（netsh interface ipv4
-#     show excludedportrange protocol=tcp），3000/3001/7700 都曾中招（绑不上
+#     show excludedportrange protocol=tcp），3000/3001/5433/7700 都曾中招（绑不上
 #     又查不到占用进程），所以统一挑高位端口。
 #
 # 凭据是本地专用的（不是线上那套），对应配置写在 .env.local（已 gitignore）：
@@ -37,7 +37,7 @@ services:
       POSTGRES_INITDB_ARGS: '--encoding=UTF8 --locale=en_US.utf8'
       TZ: Asia/Shanghai
     ports:
-      - '127.0.0.1:5433:5432'
+      - '127.0.0.1:15433:5432'
     volumes:
       # PG 18 官方镜像的 PGDATA 是 /var/lib/postgresql/18/docker，
       # 卷要挂到 /var/lib/postgresql（挂 /var/lib/postgresql/data 不生效）

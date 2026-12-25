@@ -427,11 +427,13 @@ export const DownCardDialog = () => {
 		onClose: downmodalActions.close,
 	});
 	// 下载 README
-	const { data: readmedata } = useQuery({
+	const { data: readmedata, isError: isReadmeError } = useQuery({
 		queryKey: ["readme", data?.redame, game_id],
 		queryFn: async () => {
 			const url = await dwAcConst({ data: { path: data?.redame, game_id } });
-			return fetch(url!.raw_url).then((res) => res.text());
+			const res = await fetch(url!.raw_url);
+			if (!res.ok) throw new Error(`README 加载失败 (${res.status})`);
+			return res.text();
 		},
 		// 弹窗已关闭时不再保活 README 请求：data 会为退场动画保留，
 		// 但没必要在关闭后继续拉/缓存 README。
@@ -449,6 +451,9 @@ export const DownCardDialog = () => {
 	}, [open]);
 
 	const [mdReady, setMdReady] = useState(false);
+	useEffect(() => {
+		setMdReady(false);
+	}, [data?.redame]);
 	// 下载处理函数
 	const handleDownload = async (path: string, game_id: string) => {
 		setDownloadingMap((prev) => ({ ...prev, [path]: true }));
@@ -698,7 +703,7 @@ export const DownCardDialog = () => {
 						</DialogFooter>
 					</>
 				)}
-				{data?.redame && (
+				{data?.redame && !isReadmeError && (
 					<div className="overflow-y-auto p-3 max-h-96 wrap-break-word bg-muted/20 rounded-xl ring-1 ring-border/60">
 						{!mdReady && (
 							<div className="space-y-2">
@@ -710,6 +715,7 @@ export const DownCardDialog = () => {
 
 						{readmedata && (
 							<MarkdownAsync
+								key={data.redame}
 								readmedata={readmedata}
 								onReady={() => setMdReady(true)}
 							/>

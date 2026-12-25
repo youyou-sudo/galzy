@@ -122,6 +122,20 @@ describe("groupSplitArchives", () => {
 		expect(result?.some((item) => item.name.endsWith(".md"))).toBe(false);
 	});
 
+	it("服务端已过滤 .md 并挂到分卷节点 redame 时，整合后的分卷文件夹会继承 redame", () => {
+		const part1: GameModel.TreeNode = {
+			...file("J.7z.001"),
+			redame: "/GalZY/J.md",
+		};
+		const part2 = file("J.7z.002");
+
+		const result = groupSplitArchives([part1, part2], FIXED_TS);
+
+		expect(result).toHaveLength(1);
+		expect(result?.[0].volumes).toBe(true);
+		expect(result?.[0].redame).toBe("/GalZY/J.md");
+	});
+
 	it("递归整合子目录，且不重复包装已有分卷文件夹", () => {
 		const nested = folder("子目录", [file("H.7z.001"), file("H.7z.002")]);
 		const already = folder("(分卷) I.rar", [file("I.part1.rar")]);

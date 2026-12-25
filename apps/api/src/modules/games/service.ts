@@ -240,6 +240,95 @@ export function buildGameTimeNumberSql({
 `
 }
 
+const isMarkdownFile = (name: string) => /\.md$/i.test(name)
+
+/** WinRAR 分卷：`xxx.part1.rar` / `xxx.part01.7z` */
+const PART_VOLUME_RE = /^(.*?)\.part\d+\.(rar|zip|7z)$/i
+/** 7-Zip 数字分卷：`xxx.7z.001` / `xxx.zip.001` */
+const NUMERIC_VOLUME_RE = /^(.*\.(?:rar|zip|7z))\.\d+$/i
+
+/**
+ * 为目录中的条目匹配同级 `.md` 说明文件（优先级从精确到宽泛）：
+ *   1. 完整名称匹配：`xxx.7z` → `xxx.7z.md`（或目录 `foo` → `foo.md`）
+ *   2. 去末尾扩展名：`xxx.7z` → `xxx.md`、`xxx.7z.001` → `xxx.7z.md`
+ *   3. 分卷整包名与去压缩扩展名：`xxx.part1.rar` → `xxx.rar.md` / `xxx.md`、
+ *      `xxx.7z.001` → `xxx.md`
+ */
+export function matchReadmePath(
+  name: string,
+  isDir: boolean,
+  mdMap: Map<string, string>,
+): string | undefined {
+  const exact = mdMap.get(name)
+  if (exact) return exact
+
+  if (isDir) return undefined
+
+  const withoutExt = name.replace(/\.[^/.]+$/, '')
+  if (withoutExt !== name) {
+    const byStem = mdMap.get(withoutExt)
+    if (byStem) return byStem
+  }
+
+  const partMatch = PART_VOLUME_RE.exec(name)
+  if (partMatch) {
+    return (
+      mdMap.get(`${partMatch[1]}.${partMatch[2]}`) ?? mdMap.get(partMatch[1])
+    )
+  }
+
+  const numericMatch = NUMERIC_VOLUME_RE.exec(name)
+  if (numericMatch) {
+    const archiveName = numericMatch[1]
+    return (
+      mdMap.get(archiveName) ??
+      mdMap.get(archiveName.replace(/\.(rar|zip|7z)$/i, ''))
+    )
+  }
+
+  return undefined
+}
+
+/**
+ * 将单层网盘列表转换为文件树节点，并把同级 `.md` 关联到对应节点的 `redame`。
+ * `.md` 文件本身不作为普通文件节点返回。
+ */
+export function buildDirectoryTreeNodes(
+  parent: string,
+  list: Array<{ name: string; size: number; is_dir: boolean }>,
+  formatSize: (size: number) => string,
+): GameModel.TreeNode[] {
+  const mdMap = new Map<string, string>()
+  for (const item of list) {
+    if (!item.is_dir && isMarkdownFile(item.name)) {
+      const base = item.name.replace(/\.md$/i, '')
+      mdMap.set(base, `${parent}/${item.name}`)
+    }
+  }
+
+  return list
+    .filter((item) => !(!item.is_dir && isMarkdownFile(item.name)))
+    .map((item) => {
+      const node: GameModel.TreeNode = {
+        id: `${parent}/${item.name}`,
+        name: item.name,
+        type: item.is_dir ? 'folder' : 'file',
+      }
+
+      if (!item.is_dir) {
+        node.size = formatSize(item.size)
+        node.format = item.name.split('.').pop()
+      }
+
+      const readme = matchReadmePath(item.name, item.is_dir, mdMap)
+      if (readme) {
+        node.redame = readme
+      }
+
+      return node
+    })
+}
+
 export const Game = {
   async Count() {
     // 收录口径 = 「有 vn 行，或有任一 kungal work」，与 List、Meilisearch
@@ -924,35 +1013,8 @@ export const Game = {
     const buildTree = async (parent: string): Promise<GameModel.TreeNode[]> => {
       const list = await fetchList(parent)
 
-      const mdMap = new Map<string, string>()
-      for (const item of list) {
-        if (!item.is_dir && item.name.endsWith('.md')) {
-          const base = item.name.replace(/\.md$/, '')
-          mdMap.set(base, `${parent}/${item.name}`)
-        }
-      }
-
       // 先构建 node（不递归）
-      const nodes: GameModel.TreeNode[] = list
-        .filter((item) => !(!item.is_dir && item.name.endsWith('.md')))
-        .map((item) => {
-          const node: GameModel.TreeNode = {
-            id: `${parent}/${item.name}`,
-            name: item.name,
-            type: item.is_dir ? 'folder' : 'file',
-          }
-
-          if (!item.is_dir) {
-            node.size = formatSize(item.size)
-            node.format = item.name.split('.').pop()
-          }
-
-          if (mdMap.has(item.name)) {
-            node.redame = mdMap.get(item.name)
-          }
-
-          return node
-        })
+      const nodes = buildDirectoryTreeNodes(parent, list, formatSize)
 
       // 👉 并行处理子目录
       await Promise.all(

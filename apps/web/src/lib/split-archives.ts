@@ -85,9 +85,10 @@ export function groupSplitArchives(
 		// md 文件本身不进文件树分支（由 readme 承载展示）
 		if (isMarkdown(item.name)) continue;
 
-		// 普通文件也检查同名 md
+		// 普通文件也检查同名 md（完整文件名 xxx.7z.md 优先，其次去扩展名 xxx.md）
 		const nameWithoutExt = item.name.replace(/\.[^/.]+$/, "");
-		if (nameWithoutExt in mdMap) item.redame = mdMap[nameWithoutExt];
+		const matchedMd = mdMap[item.name] ?? mdMap[nameWithoutExt];
+		if (matchedMd) item.redame = matchedMd;
 
 		const volume = matchVolume(item.name);
 		if (!volume) {
@@ -102,8 +103,12 @@ export function groupSplitArchives(
 
 	const archiveFolders = [...archivesMap.entries()].map(([key, entries]) => ({
 		id: `archive-${key}-${timestamp}`,
-		// readme 可能按整包名（`xxx.7z.md`）或去扩展名（`xxx.md`）命名，两种都认
-		redame: mdMap[key] ?? mdMap[key.replace(/\.(rar|zip|7z)$/i, "")],
+		// readme 可能按整包名（`xxx.7z.md`）或去扩展名（`xxx.md`）命名，两种都认；
+		// 服务端已过滤 .md 并挂到分卷节点 redame 上时，从分卷节点继承。
+		redame:
+			mdMap[key] ??
+			mdMap[key.replace(/\.(rar|zip|7z)$/i, "")] ??
+			entries.find((entry) => entry.node.redame)?.node.redame,
 		type: "folder" as const,
 		name: `${VOLUME_FOLDER_PREFIX}${key}`,
 		volumes: true,
