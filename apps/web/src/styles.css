@@ -867,3 +867,10 @@ main[data-keyboard-open='true'] [data-chat-composer] {
     padding-top: 0.5rem;
     padding-bottom: 0.375rem;
 }
+
+/* 静止结霜视觉层：强制不参与任何指针命中与触控手势拦截，确保点击、滚轮、触控板与触摸滑动 100% 穿透。 */
+[data-page-freeze-overlay],
+[data-page-freeze-overlay] * {
+    pointer-events: none !important;
+    touch-action: auto !important;
+}

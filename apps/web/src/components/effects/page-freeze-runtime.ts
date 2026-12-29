@@ -439,12 +439,12 @@ void main() {
 
   vec3 crystal = mix(vec3(0.975, 0.983, 0.992), vec3(0.8, 0.86, 0.93), uDark);
 
-  // 冷色调底层轻染色 + 霜膜
+  // 冷色调底层轻染色 + 霜膜（纯 Canvas 渲染，不依赖 DOM backdrop-filter，避免阻塞合成器滚动）
   vec3 coldTint = mix(vec3(0.88, 0.93, 0.98), vec3(0.16, 0.24, 0.34), uDark);
-  float coldA = uCast * (0.06 + 0.22 * film) * (1. - clearK * 0.85);
+  float coldA = uCast * (0.09 + 0.28 * film) * (1. - clearK * 0.85);
   vec4 outCol = vec4(coldTint, coldA);
 
-  float frostA = clamp(film * 0.44 + I * 0.46, 0., mix(0.82, 0.40, veil));
+  float frostA = clamp(film * 0.52 + I * 0.48, 0., mix(0.86, 0.44, veil));
   blendOver(outCol, frostC, frostA);
 
   // 蕨类冰晶浮雕法线光影 + 晶格本体
@@ -1253,7 +1253,10 @@ interface RenderTarget {
 }
 
 function createFallbackFrostSession(
-	backdrop: HTMLDivElement,
+	canvas: HTMLCanvasElement,
+	w: number,
+	h: number,
+	dpr: number,
 	getDark: () => boolean,
 	initialTimeSec = 0,
 ): FrostSession {
@@ -1261,13 +1264,14 @@ function createFallbackFrostSession(
 	let exitElapsed = -1;
 	let disposed = false;
 	let done = false;
+	const ctx = canvas.getContext("2d");
 
-	const clearStyles = () => {
-		backdrop.style.backdropFilter = "";
-		backdrop.style.setProperty("-webkit-backdrop-filter", "");
-		backdrop.style.maskImage = "";
-		backdrop.style.setProperty("-webkit-mask-image", "");
-		backdrop.style.background = "";
+	const clearCanvas = () => {
+		if (!ctx) return;
+		ctx.save();
+		ctx.setTransform(1, 0, 0, 1, 0, 0);
+		ctx.clearRect(0, 0, canvas.width, canvas.height);
+		ctx.restore();
 	};
 
 	return {
@@ -1275,25 +1279,55 @@ function createFallbackFrostSession(
 			if (disposed || done) return;
 			elapsed += dt;
 			if (exitElapsed >= 0) exitElapsed += dt;
-			const dark = getDark();
 			const frostGrowth =
 				0.7 * smoothstep(0.6, 8, elapsed) + 0.3 * smoothstep(8, 35, elapsed);
 			const exitFade =
 				exitElapsed < 0 ? 1 : 1 - smoothstep(0, 1.6, exitElapsed);
 			const strength = clamp(frostGrowth * exitFade, 0, 1);
 			if (exitElapsed >= 1.6 || (exitElapsed >= 0 && strength <= 0.002)) {
-				clearStyles();
+				clearCanvas();
 				done = true;
 				return;
 			}
-			const blurPx = (strength * 3.8).toFixed(2);
-			const sat = (1 - strength * 0.28).toFixed(3);
-			const filterStr = `blur(${blurPx}px) saturate(${sat})`;
-			backdrop.style.backdropFilter = filterStr;
-			backdrop.style.setProperty("-webkit-backdrop-filter", filterStr);
-			backdrop.style.background = dark
-				? `rgba(128, 160, 198, ${(strength * 0.1).toFixed(3)})`
-				: `rgba(226, 236, 246, ${(strength * 0.18).toFixed(3)})`;
+			if (!ctx) return;
+			ctx.save();
+			ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+			ctx.clearRect(0, 0, w, h);
+			const cx = w * 0.5;
+			const cy = h * 0.5;
+			const maxR = Math.hypot(cx, cy);
+			const innerR = maxR * Math.max(0.08, 0.72 - strength * 0.45);
+			const grad = ctx.createRadialGradient(cx, cy, innerR, cx, cy, maxR);
+			if (getDark()) {
+				grad.addColorStop(
+					0,
+					`rgba(110, 140, 172, ${(strength * 0.08).toFixed(3)})`,
+				);
+				grad.addColorStop(
+					0.65,
+					`rgba(145, 175, 206, ${(strength * 0.28).toFixed(3)})`,
+				);
+				grad.addColorStop(
+					1,
+					`rgba(192, 214, 236, ${(strength * 0.5).toFixed(3)})`,
+				);
+			} else {
+				grad.addColorStop(
+					0,
+					`rgba(230, 238, 246, ${(strength * 0.12).toFixed(3)})`,
+				);
+				grad.addColorStop(
+					0.65,
+					`rgba(232, 240, 248, ${(strength * 0.42).toFixed(3)})`,
+				);
+				grad.addColorStop(
+					1,
+					`rgba(244, 249, 253, ${(strength * 0.68).toFixed(3)})`,
+				);
+			}
+			ctx.fillStyle = grad;
+			ctx.fillRect(0, 0, w, h);
+			ctx.restore();
 		},
 		pointer() {},
 		exit() {
@@ -1311,14 +1345,13 @@ function createFallbackFrostSession(
 		dispose() {
 			if (disposed) return;
 			disposed = true;
-			clearStyles();
+			clearCanvas();
 		},
 	};
 }
 
 function createFrostSession(
 	canvas: HTMLCanvasElement,
-	backdrop: HTMLDivElement,
 	w: number,
 	h: number,
 	dpr: number,
@@ -1339,13 +1372,27 @@ function createFrostSession(
 		powerPreference: "low-power",
 	});
 	if (!gl) {
-		return createFallbackFrostSession(backdrop, getDark, initialTimeSec);
+		return createFallbackFrostSession(
+			canvas,
+			w,
+			h,
+			dpr,
+			getDark,
+			initialTimeSec,
+		);
 	}
 
 	const hasFloatFbo = !!gl.getExtension("EXT_color_buffer_float");
 	const hasFloatLinear = !!gl.getExtension("OES_texture_float_linear");
 	if (!hasFloatFbo) {
-		return createFallbackFrostSession(backdrop, getDark, initialTimeSec);
+		return createFallbackFrostSession(
+			canvas,
+			w,
+			h,
+			dpr,
+			getDark,
+			initialTimeSec,
+		);
 	}
 
 	const parallelExt = gl.getExtension("KHR_parallel_shader_compile");
@@ -1753,37 +1800,6 @@ function createFrostSession(
 		gl.uniform4f(prog.u.uThaw, thawRadius, exitElapsed >= 0 ? 1 : 0, 0, 0);
 	};
 
-	const updateBackdrop = (mixVal: number) => {
-		const dark = getDark();
-		const frostGrowth =
-			0.7 * smoothstep(0.6, 8, elapsed) + 0.3 * smoothstep(8, 35, elapsed);
-		const exitFade =
-			exitElapsed < 0 ? 1 : 1 - smoothstep(0.2, 2.3, exitElapsed);
-		const strength = clamp(frostGrowth * exitFade * mixVal, 0, 1);
-		if (strength <= 0.002) {
-			backdrop.style.backdropFilter = "";
-			backdrop.style.setProperty("-webkit-backdrop-filter", "");
-			backdrop.style.maskImage = "";
-			backdrop.style.setProperty("-webkit-mask-image", "");
-			return;
-		}
-		const blurPx = (strength * 3.8).toFixed(2);
-		const sat = (1 - strength * 0.28).toFixed(3);
-		const bright = dark
-			? (1 - strength * 0.04).toFixed(3)
-			: (1 - strength * 0.02).toFixed(3);
-		const filterStr = `blur(${blurPx}px) saturate(${sat}) brightness(${bright})`;
-		backdrop.style.backdropFilter = filterStr;
-		backdrop.style.setProperty("-webkit-backdrop-filter", filterStr);
-
-		const centerClear = Math.max(8, 58 - strength * 38).toFixed(1);
-		const edgeStart = Math.max(32, 92 - strength * 34).toFixed(1);
-		const centerAlpha = (strength * 0.26).toFixed(3);
-		const maskStr = `radial-gradient(ellipse at 50% 50%, rgba(0,0,0,${centerAlpha}) ${centerClear}%, rgba(0,0,0,1) ${edgeStart}%)`;
-		backdrop.style.maskImage = maskStr;
-		backdrop.style.setProperty("-webkit-mask-image", maskStr);
-	};
-
 	return {
 		frame(dt: number) {
 			if (disposed || done) return;
@@ -1932,8 +1948,6 @@ function createFrostSession(
 			gl.clear(gl.COLOR_BUFFER_BIT);
 			drawQuad(null);
 
-			updateBackdrop(mixVal);
-
 			if (exitElapsed >= 3.6 && mixVal <= 0) {
 				done = true;
 			}
@@ -1959,10 +1973,6 @@ function createFrostSession(
 			if (disposed) return;
 			disposed = true;
 			grower = null;
-			backdrop.style.backdropFilter = "";
-			backdrop.style.setProperty("-webkit-backdrop-filter", "");
-			backdrop.style.maskImage = "";
-			backdrop.style.setProperty("-webkit-mask-image", "");
 			if (!gl.isContextLost()) {
 				finishFernBaker();
 				for (const p of programs) gl.deleteProgram(p);
@@ -2005,16 +2015,28 @@ function hasPlayingMedia(): boolean {
 	return false;
 }
 
+let activeFreezeDispose: (() => void) | null = null;
+
 /**
  * 挂载 innei.in 同款「离开/静止缓慢结霜」引擎（仅在页面 load + idle 后动态加载）。
  * - 活跃浏览时零 GPU/RAF 开销，连离屏纹理都不创建
- * - 冰冻层全程 `pointer-events: none`，鼠标悬停、点击、拖拽、滚轮、输入 100% 直接穿透，绝不阻挡正常使用
- * - 静止 60s / 失焦 10s / 切走标签页超过 8s 回来时进入结霜
- * - 一旦有任何用户操作（移动鼠标、点击、滚动、按键、输入、聚焦）或页面内容/路由更新，立即平滑消融解除冰冻层
+ * - 仅使用单一裸 `<canvas>` 叠加层（无 `overflow: hidden` 容器、无 `backdrop-filter` / `mask-image` 合成器读回层），
+ *   全程 `pointer-events: none` + `touch-action: auto`，点击、滚轮、触控板双指滑动、手机触摸滑动与内部滚动容器 100% 原生穿透
+ * - 一旦检测到任何滑动/滚动/点击/按键/输入或页面更新，立即停掉 WebGL 多通道循环并用纯合成器 opacity 快速淡出卸载
  */
 export function mountPageFreeze(
 	partialConfig: Partial<PageFreezeConfig> = {},
 ): PageFreezeController {
+	// 清理可能由 HMR 热更新或重复挂载残留的旧实例与叠加层，杜绝旧节点拦截手势
+	if (activeFreezeDispose) {
+		const prevDispose = activeFreezeDispose;
+		activeFreezeDispose = null;
+		prevDispose();
+	}
+	for (const stale of document.querySelectorAll("[data-page-freeze-overlay]")) {
+		stale.remove();
+	}
+
 	const config: PageFreezeConfig = {
 		...DEFAULT_PAGE_FREEZE_CONFIG,
 		...partialConfig,
@@ -2023,6 +2045,8 @@ export function mountPageFreeze(
 	let disposed = false;
 	let session: FrostSession | null = null;
 	let rafId: number | null = null;
+	let fastFadeTimer: ReturnType<typeof setTimeout> | null = null;
+	let fastFading = false;
 	let lastFrameMs = 0;
 	let lastActivityMs = performance.now();
 	let sessionStartedAtMs = 0;
@@ -2033,29 +2057,30 @@ export function mountPageFreeze(
 	let domUpdateObserver: MutationObserver | null = null;
 	let dark = isDarkMode();
 
-	// 顶层视觉层：全程 pointer-events: none，任何鼠标/触控操作直接穿透到底层页面元素
-	const layer = document.createElement("div");
-	layer.setAttribute("data-page-freeze-overlay", "");
-	layer.setAttribute("aria-hidden", "true");
-	layer.style.cssText =
-		"position:fixed;inset:0;z-index:9990;display:none;pointer-events:none;user-select:none;overflow:hidden;";
-
-	const backdrop = document.createElement("div");
-	backdrop.style.cssText =
-		"position:absolute;inset:0;pointer-events:none;will-change:backdrop-filter;";
-
+	// 单一裸 Canvas：无 overflow:hidden 裁剪节点、无 backdrop-filter 读回面、无 touch-action 限制，
+	// 保证桌面滚轮/触控板与移动端触摸滑动在合成器线程直接穿透到底层滚动容器。
 	const canvas = document.createElement("canvas");
+	canvas.setAttribute("data-page-freeze-overlay", "");
+	canvas.setAttribute("aria-hidden", "true");
 	canvas.style.cssText =
-		"position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;";
-
-	layer.append(backdrop, canvas);
-	document.body.appendChild(layer);
+		"position:fixed;top:0;left:0;width:100%;height:100%;z-index:9990;display:none;opacity:1;pointer-events:none;touch-action:auto;user-select:none;-webkit-user-select:none;";
+	canvas.style.setProperty("pointer-events", "none", "important");
+	canvas.style.setProperty("touch-action", "auto", "important");
+	document.body.appendChild(canvas);
 
 	const clearBlurTimer = () => {
 		if (blurTimer !== null) {
 			clearTimeout(blurTimer);
 			blurTimer = null;
 		}
+	};
+
+	const clearFastFadeTimer = () => {
+		if (fastFadeTimer !== null) {
+			clearTimeout(fastFadeTimer);
+			fastFadeTimer = null;
+		}
+		fastFading = false;
 	};
 
 	const stopDomUpdateObserver = () => {
@@ -2067,6 +2092,7 @@ export function mountPageFreeze(
 
 	const endSession = () => {
 		stopDomUpdateObserver();
+		clearFastFadeTimer();
 		if (rafId !== null) {
 			cancelAnimationFrame(rafId);
 			rafId = null;
@@ -2079,7 +2105,9 @@ export function mountPageFreeze(
 			}
 			session = null;
 		}
-		layer.style.display = "none";
+		canvas.style.transition = "";
+		canvas.style.opacity = "1";
+		canvas.style.display = "none";
 		state.stage = "reading";
 		state.progress = 0;
 		state.exitElapsed = 0;
@@ -2088,28 +2116,48 @@ export function mountPageFreeze(
 		lastActivityMs = performance.now();
 	};
 
-	const requestExit = () => {
-		if (!session || session.exiting) return;
+	/** 手动调用 thaw() 时使用着色器水珠融化动画 */
+	const requestShaderExit = () => {
+		if (!session || session.exiting || fastFading) return;
 		stopDomUpdateObserver();
 		state.stage = "exiting";
 		session.exit();
+	};
+
+	/**
+	 * 真实用户交互（滑动/滚动/点击/移鼠/按键）或页面更新时：
+	 * 立即停止 WebGL 多通道 FBO 渲染循环（零 GPU 抢占，不拖慢页面滑动帧率），
+	 * 仅保留最后一帧纹理交由浏览器合成器做极轻量的 opacity 淡出后彻底隐藏。
+	 */
+	const dismissOnInteraction = (fadeMs = 220) => {
+		if (!session || fastFading) return;
+		stopDomUpdateObserver();
+		if (rafId !== null) {
+			cancelAnimationFrame(rafId);
+			rafId = null;
+		}
+		fastFading = true;
+		state.stage = "exiting";
+		canvas.style.transition = `opacity ${fadeMs}ms ease-out`;
+		canvas.style.opacity = "0";
+		fastFadeTimer = setTimeout(() => {
+			endSession();
+		}, fadeMs + 20);
 	};
 
 	const startDomUpdateObserver = () => {
 		stopDomUpdateObserver();
 		if (typeof MutationObserver === "undefined" || !document.body) return;
 		domUpdateObserver = new MutationObserver((mutations) => {
-			if (!session || session.exiting) return;
+			if (!session || session.exiting || fastFading) return;
 			for (const m of mutations) {
-				if (m.target === layer || layer.contains(m.target)) continue;
+				if (m.target === canvas) continue;
 				const onlySelf =
 					m.type === "childList" &&
 					m.addedNodes.length + m.removedNodes.length > 0 &&
-					[...m.addedNodes, ...m.removedNodes].every(
-						(node) => node === layer || layer.contains(node),
-					);
+					[...m.addedNodes, ...m.removedNodes].every((node) => node === canvas);
 				if (onlySelf) continue;
-				requestExit();
+				dismissOnInteraction(240);
 				return;
 			}
 		});
@@ -2122,14 +2170,14 @@ export function mountPageFreeze(
 
 	const tick = (nowMs: number) => {
 		rafId = null;
-		if (disposed || !session) return;
+		if (disposed || !session || fastFading) return;
 		if (document.visibilityState !== "visible") {
 			endSession();
 			return;
 		}
-		// SPA 路由切换（pushState / replaceState）也视为页面更新，自动消融解除
 		if (!session.exiting && window.location.href !== sessionHref) {
-			requestExit();
+			dismissOnInteraction(180);
+			return;
 		}
 		const dt = Math.min(0.08, Math.max(0, (nowMs - lastFrameMs) / 1000));
 		lastFrameMs = nowMs;
@@ -2174,7 +2222,6 @@ export function mountPageFreeze(
 		const dpr = Math.min(2, window.devicePixelRatio || 1);
 		const next = createFrostSession(
 			canvas,
-			backdrop,
 			w,
 			h,
 			dpr,
@@ -2183,6 +2230,7 @@ export function mountPageFreeze(
 		);
 		if (!next) return;
 
+		clearFastFadeTimer();
 		session = next;
 		sessionStartedAtMs = performance.now();
 		sessionHref = window.location.href;
@@ -2190,30 +2238,38 @@ export function mountPageFreeze(
 		state.stage = initialTimeSec >= 6 ? "immersed" : "entering";
 		state.elapsed = initialTimeSec;
 		state.exitElapsed = 0;
-		layer.style.display = "block";
+		canvas.style.transition = "";
+		canvas.style.opacity = "1";
+		canvas.style.display = "block";
 		startDomUpdateObserver();
 		lastFrameMs = performance.now();
 		rafId = requestAnimationFrame(tick);
 	};
 
-	// 任何用户交互：活跃期重置 60s 倒计时；结霜期不拦截操作并立即触发融化退场
+	const handleScrollOrSwipe = () => {
+		if (disposed) return;
+		clearBlurTimer();
+		lastActivityMs = performance.now();
+		if (session && !fastFading) {
+			dismissOnInteraction(120);
+		}
+	};
+
 	const handleAnyUserAction = () => {
 		if (disposed) return;
 		clearBlurTimer();
 		lastActivityMs = performance.now();
-		if (session && !session.exiting) {
-			requestExit();
+		if (session && !fastFading) {
+			dismissOnInteraction(220);
 		}
 	};
 
 	const onPointerMove = (e: PointerEvent) => {
 		if (disposed) return;
 		if (session) {
-			session.pointer("move", e.clientX, e.clientY, performance.now());
-			if (!session.exiting) {
+			if (!fastFading) {
 				const prev = sessionPointerPos;
 				sessionPointerPos = { x: e.clientX, y: e.clientY };
-				// 忽略极微小的硬件抖动，正常移动鼠标即刻解除冰冻
 				if (prev && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) > 4) {
 					handleAnyUserAction();
 				}
@@ -2228,13 +2284,12 @@ export function mountPageFreeze(
 		}
 	};
 
+	const scrollEvents = ["wheel", "scroll", "touchstart", "touchmove"] as const;
 	const actionEvents = [
 		"pointerdown",
 		"mousedown",
 		"click",
-		"touchstart",
-		"wheel",
-		"scroll",
+		"touchend",
 		"keydown",
 		"input",
 		"compositionstart",
@@ -2244,6 +2299,17 @@ export function mountPageFreeze(
 		"hashchange",
 	] as const;
 
+	for (const evt of scrollEvents) {
+		window.addEventListener(evt, handleScrollOrSwipe, {
+			passive: true,
+			capture: true,
+		});
+	}
+	// 捕获内部局部滚动容器（如 /chat 消息列表、侧栏会话列表）的 scroll 事件（scroll 不冒泡）
+	document.addEventListener("scroll", handleScrollOrSwipe, {
+		passive: true,
+		capture: true,
+	});
 	for (const evt of actionEvents) {
 		window.addEventListener(evt, handleAnyUserAction, {
 			passive: true,
@@ -2281,7 +2347,6 @@ export function mountPageFreeze(
 				!hasPlayingMedia() &&
 				!isEditableElement(document.activeElement)
 			) {
-				// 切走标签页超过阈值再回来，直接呈现已凝结一段时间的冰霜
 				const presetTime = clamp(
 					2.8 + ((awayMs - config.hiddenFreezeThresholdMs) / 1000) * 0.45,
 					2.8,
@@ -2316,13 +2381,12 @@ export function mountPageFreeze(
 	const onWindowFocus = () => {
 		clearBlurTimer();
 		lastActivityMs = performance.now();
-		// 从其它应用切回已失焦冻结的窗口时，直接消融解除（避开标签页切回同帧的 focus）
 		if (
 			session &&
-			!session.exiting &&
+			!fastFading &&
 			performance.now() - sessionStartedAtMs > 150
 		) {
-			requestExit();
+			dismissOnInteraction(220);
 		}
 	};
 
@@ -2336,8 +2400,8 @@ export function mountPageFreeze(
 		const nextDark = isDarkMode();
 		if (nextDark !== dark) {
 			dark = nextDark;
-			if (session && !session.exiting) {
-				requestExit();
+			if (session && !fastFading) {
+				dismissOnInteraction(220);
 			}
 		}
 	});
@@ -2346,7 +2410,6 @@ export function mountPageFreeze(
 		attributeFilter: ["class"],
 	});
 
-	// 每秒检查静止超时（与 innei.in 相同的 1000ms 轮询）
 	const checkInterval = window.setInterval(() => {
 		if (disposed || session || prefersReducedMotion()) return;
 		if (document.visibilityState !== "visible") return;
@@ -2368,7 +2431,7 @@ export function mountPageFreeze(
 			startSession(Math.max(0, initialTimeSec));
 		},
 		thaw: () => {
-			requestExit();
+			requestShaderExit();
 		},
 		getState: () => ({ ...state }),
 		dispose: () => {
@@ -2376,9 +2439,16 @@ export function mountPageFreeze(
 			disposed = true;
 			clearBlurTimer();
 			stopDomUpdateObserver();
+			clearFastFadeTimer();
 			window.clearInterval(checkInterval);
 			endSession();
 			themeObserver.disconnect();
+			for (const evt of scrollEvents) {
+				window.removeEventListener(evt, handleScrollOrSwipe, { capture: true });
+			}
+			document.removeEventListener("scroll", handleScrollOrSwipe, {
+				capture: true,
+			});
 			for (const evt of actionEvents) {
 				window.removeEventListener(evt, handleAnyUserAction, { capture: true });
 			}
@@ -2390,13 +2460,17 @@ export function mountPageFreeze(
 			window.removeEventListener("focus", onWindowFocus);
 			document.removeEventListener("visibilitychange", onVisibilityChange);
 			canvas.removeEventListener("webglcontextlost", onWebglLost);
-			layer.remove();
+			canvas.remove();
+			if (activeFreezeDispose === controller.dispose) {
+				activeFreezeDispose = null;
+			}
 			if (window.__galzyPageFreeze) {
 				delete window.__galzyPageFreeze;
 			}
 		},
 	};
 
+	activeFreezeDispose = controller.dispose;
 	window.__galzyPageFreeze = {
 		freeze: controller.freeze,
 		thaw: controller.thaw,

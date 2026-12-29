@@ -96,7 +96,7 @@ describe("mountPageFreeze pass-through & auto-unfreeze", () => {
 		vi.restoreAllMocks();
 	});
 
-	it("keeps overlay pointer-events: none so mouse clicks pass straight through without blocking", () => {
+	it("renders a single bare canvas with pointer-events: none and no scroll-blocking backdrop/overflow styles, while cleaning up stale overlays", () => {
 		Object.defineProperty(window, "innerWidth", {
 			configurable: true,
 			value: 1280,
@@ -106,24 +106,98 @@ describe("mountPageFreeze pass-through & auto-unfreeze", () => {
 			value: 800,
 		});
 
+		const stale = document.createElement("div");
+		stale.setAttribute("data-page-freeze-overlay", "");
+		stale.style.touchAction = "none";
+		document.body.appendChild(stale);
+
 		const ctrl = mountPageFreeze();
 		try {
+			expect(document.body.contains(stale)).toBe(false);
+			const overlays = document.querySelectorAll<HTMLElement>(
+				"[data-page-freeze-overlay]",
+			);
+			expect(overlays).toHaveLength(1);
+
 			ctrl.freeze(8);
 			expect(ctrl.getState().stage).toBe("immersed");
 
+			const overlay = overlays[0];
+			expect(overlay?.tagName).toBe("CANVAS");
+			expect(overlay?.style.pointerEvents).toBe("none");
+			expect(overlay?.style.touchAction).toBe("auto");
+			expect(overlay?.style.overflow).toBe("");
+			expect(overlay?.style.backdropFilter).toBe("");
+			expect(overlay?.children.length).toBe(0);
+		} finally {
+			ctrl.dispose();
+		}
+	});
+
+	it("unfreezes and hides rapidly on wheel, touch swipe, and inner container scroll without calling preventDefault", () => {
+		vi.useFakeTimers();
+		Object.defineProperty(window, "innerWidth", {
+			configurable: true,
+			value: 1280,
+		});
+		Object.defineProperty(window, "innerHeight", {
+			configurable: true,
+			value: 800,
+		});
+
+		const innerScroller = document.createElement("div");
+		document.body.appendChild(innerScroller);
+		const ctrl = mountPageFreeze();
+		try {
+			// 1. Desktop mouse wheel / trackpad swipe
+			ctrl.freeze(8);
+			expect(ctrl.getState().stage).toBe("immersed");
 			const overlay = document.querySelector<HTMLElement>(
 				"[data-page-freeze-overlay]",
 			);
-			expect(overlay).not.toBeNull();
-			expect(overlay?.style.pointerEvents).toBe("none");
-			// No interactive child elements blocking pointer events
-			for (const child of [
-				...(overlay?.querySelectorAll<HTMLElement>("*") ?? []),
-			]) {
-				expect(child.style.pointerEvents).toBe("none");
-			}
+			expect(overlay?.style.display).toBe("block");
+
+			const wheelEvent = new WheelEvent("wheel", {
+				deltaY: 120,
+				bubbles: true,
+				cancelable: true,
+			});
+			window.dispatchEvent(wheelEvent);
+			expect(wheelEvent.defaultPrevented).toBe(false);
+			expect(ctrl.getState().stage).toBe("exiting");
+			expect(overlay?.style.opacity).toBe("0");
+
+			vi.advanceTimersByTime(160);
+			expect(ctrl.getState().stage).toBe("reading");
+			expect(overlay?.style.display).toBe("none");
+
+			// 2. Mobile / touchscreen swipe (touchmove)
+			ctrl.freeze(8);
+			expect(ctrl.getState().stage).toBe("immersed");
+			const touchMoveEvent = new Event("touchmove", {
+				bubbles: true,
+				cancelable: true,
+			});
+			window.dispatchEvent(touchMoveEvent);
+			expect(touchMoveEvent.defaultPrevented).toBe(false);
+			expect(ctrl.getState().stage).toBe("exiting");
+			expect(overlay?.style.opacity).toBe("0");
+
+			vi.advanceTimersByTime(160);
+			expect(ctrl.getState().stage).toBe("reading");
+			expect(overlay?.style.display).toBe("none");
+
+			// 3. Non-bubbling scroll on an inner overflow:auto container (e.g. /chat message list)
+			ctrl.freeze(8);
+			expect(ctrl.getState().stage).toBe("immersed");
+			innerScroller.dispatchEvent(new Event("scroll", { bubbles: false }));
+			expect(ctrl.getState().stage).toBe("exiting");
+			vi.advanceTimersByTime(160);
+			expect(ctrl.getState().stage).toBe("reading");
 		} finally {
 			ctrl.dispose();
+			innerScroller.remove();
+			vi.useRealTimers();
 		}
 	});
 
