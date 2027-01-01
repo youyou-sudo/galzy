@@ -4,6 +4,7 @@ import {
   db,
   eventViewCountSql,
   gameDownloadCountSql,
+  gameFavoriteFolders,
   gameFavorites,
   getWriteWeekKey,
   kungalWorks,
@@ -1676,82 +1677,410 @@ export const Game = {
     return data
   },
 
-  /** 获取游戏条目的收藏总数与当前用户是否已收藏 */
+  /** 确保当前用户拥有默认收藏夹（默认收藏夹）并返回 */
+  async ensureDefaultFavoriteFolder(userId: string) {
+    const existing = await db
+      .select({
+        id: gameFavoriteFolders.id,
+        name: gameFavoriteFolders.name,
+        isDefault: gameFavoriteFolders.isDefault,
+        createdAt: gameFavoriteFolders.createdAt,
+      })
+      .from(gameFavoriteFolders)
+      .where(
+        and(
+          eq(gameFavoriteFolders.userId, userId),
+          eq(gameFavoriteFolders.isDefault, true),
+        ),
+      )
+      .limit(1)
+    if (existing[0]) return existing[0]
+
+    await db
+      .insert(gameFavoriteFolders)
+      .values({ userId, name: '默认收藏夹', isDefault: true })
+      .onConflictDoNothing()
+
+    const fallback = await db
+      .select({
+        id: gameFavoriteFolders.id,
+        name: gameFavoriteFolders.name,
+        isDefault: gameFavoriteFolders.isDefault,
+        createdAt: gameFavoriteFolders.createdAt,
+      })
+      .from(gameFavoriteFolders)
+      .where(eq(gameFavoriteFolders.userId, userId))
+      .orderBy(desc(gameFavoriteFolders.isDefault), gameFavoriteFolders.id)
+      .limit(1)
+
+    return fallback[0]!
+  },
+
+  /** 获取游戏条目的收藏总数（按用户去重）以及当前用户收藏该游戏的收藏夹 ID 列表 */
   async FavoriteStatus({ id }: GameModel.infoId, userId?: string) {
     const canonicalId = (await resolveDisplayId(id)) ?? id
-    const [summary] = await db
+    const [countRow] = await db
       .select({
-        count: countAll(),
-        userFavorited: userId
-          ? sql<boolean>`COALESCE(bool_or(${gameFavorites.userId} = ${userId}), false)`
-          : sql<boolean>`false`,
+        count: sql<number>`count(DISTINCT ${gameFavorites.userId})::int`,
       })
       .from(gameFavorites)
       .where(eq(gameFavorites.gameId, canonicalId))
+
+    let folderIds: number[] = []
+    if (userId) {
+      const rows = await db
+        .select({ folderId: gameFavorites.folderId })
+        .from(gameFavorites)
+        .where(
+          and(
+            eq(gameFavorites.gameId, canonicalId),
+            eq(gameFavorites.userId, userId),
+          ),
+        )
+      folderIds = rows.map((r) => r.folderId)
+    }
+
     return {
       gameId: canonicalId,
-      favorited: Boolean(summary?.userFavorited),
-      favoriteCount: Number(summary?.count ?? 0),
+      favorited: folderIds.length > 0,
+      favoriteCount: Number(countRow?.count ?? 0),
+      folderIds,
     }
   },
 
-  /** 切换游戏条目收藏状态（存在则取消，不存在则新增） */
-  async ToggleFavorite({ id }: GameModel.favoriteToggle, userId: string) {
+  /** 获取当前用户的游戏收藏夹列表（含各收藏夹游戏数与封面预览，自动确保默认收藏夹存在） */
+  async GetFavoriteFolders(userId: string) {
+    await Game.ensureDefaultFavoriteFolder(userId)
+
+    const [folders, countRows, totalRow, latestRows] = await Promise.all([
+      db
+        .select({
+          id: gameFavoriteFolders.id,
+          name: gameFavoriteFolders.name,
+          isDefault: gameFavoriteFolders.isDefault,
+          createdAt: gameFavoriteFolders.createdAt,
+        })
+        .from(gameFavoriteFolders)
+        .where(eq(gameFavoriteFolders.userId, userId))
+        .orderBy(
+          desc(gameFavoriteFolders.isDefault),
+          gameFavoriteFolders.createdAt,
+          gameFavoriteFolders.id,
+        ),
+      db
+        .select({
+          folderId: gameFavorites.folderId,
+          count: countAll(),
+        })
+        .from(gameFavorites)
+        .where(eq(gameFavorites.userId, userId))
+        .groupBy(gameFavorites.folderId),
+      db
+        .select({
+          count: sql<number>`count(DISTINCT ${gameFavorites.gameId})::int`,
+        })
+        .from(gameFavorites)
+        .where(eq(gameFavorites.userId, userId)),
+      db
+        .select({
+          folderId: gameFavorites.folderId,
+          gameId: gameFavorites.gameId,
+          createdAt: gameFavorites.createdAt,
+          id: gameFavorites.id,
+        })
+        .from(gameFavorites)
+        .where(eq(gameFavorites.userId, userId))
+        .orderBy(desc(gameFavorites.createdAt), desc(gameFavorites.id)),
+    ])
+
+    const countMap = new Map<number, number>(
+      countRows.map((r) => [r.folderId, Number(r.count ?? 0)]),
+    )
+    const previewGameIdByFolder = new Map<number, string>()
+    for (const row of latestRows) {
+      if (!previewGameIdByFolder.has(row.folderId)) {
+        previewGameIdByFolder.set(row.folderId, row.gameId)
+      }
+    }
+
+    const previewGameIds = [...new Set(previewGameIdByFolder.values())]
+    const coverMap = new Map<string, string | null>()
+    if (previewGameIds.length > 0) {
+      const previewRows = (await db
+        .select({
+          id: alistb.displayId,
+          images: sql`
+            (SELECT row_to_json(i.*) FROM (SELECT id, height, width, url FROM images i WHERE i.id = vn.c_image) i)
+          `,
+          kungalCoverUrl: sql<
+            string | null
+          >`COALESCE(${kungalByAnchorId.coverUrl}, ${kungalByVndbId.coverUrl})`,
+        })
+        .from(alistb)
+        .leftJoin(vn, eq(alistb.vid, vn.id))
+        .leftJoin(kungalByAnchorId, eq(kungalByAnchorId.id, alistb.kungalId))
+        .leftJoin(
+          kungalByVndbId,
+          and(
+            eq(kungalByVndbId.vndbId, alistb.vid),
+            isNull(kungalByAnchorId.id),
+          ),
+        )
+        .where(inArray(alistb.displayId, previewGameIds))) as unknown as Array<{
+        id: string
+        images: Record<string, unknown> | null
+        kungalCoverUrl: string | null
+      }>
+
+      for (const row of previewRows) {
+        const img = row.images
+        const url =
+          (img?.id
+            ? buildCoverUrl(
+                img.id as string,
+                img.width as number,
+                img.height as number,
+              )
+            : null) ||
+          (img?.url ? transformStoredUrl(img.url as string) : null) ||
+          row.kungalCoverUrl ||
+          null
+        coverMap.set(row.id, url)
+      }
+    }
+
+    return {
+      folders: folders.map((f) => {
+        const previewGameId = previewGameIdByFolder.get(f.id)
+        return {
+          id: f.id,
+          name: f.name,
+          isDefault: f.isDefault,
+          count: countMap.get(f.id) ?? 0,
+          coverUrl: previewGameId
+            ? (coverMap.get(previewGameId) ?? null)
+            : null,
+          createdAt: f.createdAt ? f.createdAt.toISOString() : null,
+        }
+      }),
+      totalGames: Number(totalRow[0]?.count ?? 0),
+    }
+  },
+
+  /** 创建新的游戏收藏夹 */
+  async CreateFavoriteFolder(
+    { name }: GameModel.favoriteFolderCreate,
+    userId: string,
+  ) {
+    const trimmed = name.trim()
+    if (!trimmed) {
+      throw status(400, '收藏夹名称不能为空喵～')
+    }
+
+    const existing = await db
+      .select({ id: gameFavoriteFolders.id })
+      .from(gameFavoriteFolders)
+      .where(
+        and(
+          eq(gameFavoriteFolders.userId, userId),
+          eq(gameFavoriteFolders.name, trimmed),
+        ),
+      )
+      .limit(1)
+    if (existing[0]) {
+      throw status(409, '同名收藏夹已存在喵～')
+    }
+
+    const [created] = await db
+      .insert(gameFavoriteFolders)
+      .values({ userId, name: trimmed, isDefault: false })
+      .returning({
+        id: gameFavoriteFolders.id,
+        name: gameFavoriteFolders.name,
+        isDefault: gameFavoriteFolders.isDefault,
+        createdAt: gameFavoriteFolders.createdAt,
+      })
+
+    return {
+      id: created!.id,
+      name: created!.name,
+      isDefault: created!.isDefault,
+      count: 0,
+      coverUrl: null as string | null,
+      createdAt: created!.createdAt ? created!.createdAt.toISOString() : null,
+    }
+  },
+
+  /** 设置或切换游戏条目的收藏夹归属（支持同一游戏属于多个收藏夹） */
+  async ToggleFavorite(
+    { id, folderIds }: GameModel.favoriteToggle,
+    userId: string,
+  ) {
     const canonicalId = (await resolveDisplayId(id)) ?? id
+
+    if (Array.isArray(folderIds)) {
+      const requestedIds = [...new Set(folderIds.filter((n) => n > 0))]
+      let validFolderIds: number[] = []
+      if (requestedIds.length > 0) {
+        const ownedFolders = await db
+          .select({ id: gameFavoriteFolders.id })
+          .from(gameFavoriteFolders)
+          .where(
+            and(
+              eq(gameFavoriteFolders.userId, userId),
+              inArray(gameFavoriteFolders.id, requestedIds),
+            ),
+          )
+        validFolderIds = ownedFolders.map((f) => f.id)
+      }
+
+      const existingRows = await db
+        .select({
+          id: gameFavorites.id,
+          folderId: gameFavorites.folderId,
+        })
+        .from(gameFavorites)
+        .where(
+          and(
+            eq(gameFavorites.gameId, canonicalId),
+            eq(gameFavorites.userId, userId),
+          ),
+        )
+      const existingSet = new Set(existingRows.map((r) => r.folderId))
+      const targetSet = new Set(validFolderIds)
+
+      const toDelete = existingRows
+        .filter((r) => !targetSet.has(r.folderId))
+        .map((r) => r.id)
+      const toInsert = validFolderIds.filter((fid) => !existingSet.has(fid))
+
+      if (toDelete.length > 0) {
+        await db
+          .delete(gameFavorites)
+          .where(inArray(gameFavorites.id, toDelete))
+      }
+      if (toInsert.length > 0) {
+        await db
+          .insert(gameFavorites)
+          .values(
+            toInsert.map((fid) => ({
+              gameId: canonicalId,
+              userId,
+              folderId: fid,
+            })),
+          )
+          .onConflictDoNothing()
+      }
+
+      return Game.FavoriteStatus({ id: canonicalId }, userId)
+    }
+
+    // 兼容未传 folderIds 的旧调用：切换默认收藏夹
+    const defaultFolder = await Game.ensureDefaultFavoriteFolder(userId)
     const deleted = await db
       .delete(gameFavorites)
       .where(
         and(
           eq(gameFavorites.gameId, canonicalId),
           eq(gameFavorites.userId, userId),
+          eq(gameFavorites.folderId, defaultFolder.id),
         ),
       )
       .returning({ id: gameFavorites.id })
 
-    const favorited = deleted.length === 0
-    if (favorited) {
+    if (deleted.length === 0) {
       await db
         .insert(gameFavorites)
-        .values({ gameId: canonicalId, userId })
+        .values({
+          gameId: canonicalId,
+          userId,
+          folderId: defaultFolder.id,
+        })
         .onConflictDoNothing()
     }
 
-    const [countResult] = await db
-      .select({ count: countAll() })
-      .from(gameFavorites)
-      .where(eq(gameFavorites.gameId, canonicalId))
-
-    return {
-      gameId: canonicalId,
-      favorited,
-      favoriteCount: Number(countResult?.count ?? 0),
-    }
+    return Game.FavoriteStatus({ id: canonicalId }, userId)
   },
 
-  /** 分页获取当前用户收藏的游戏条目列表（按收藏时间倒序，水合标题与封面） */
+  /** 从指定收藏夹中移除某个游戏条目 */
+  async RemoveGameFromFolder(
+    { gameId, folderId }: GameModel.favoriteFolderRemoveGame,
+    userId: string,
+  ) {
+    const canonicalId = (await resolveDisplayId(gameId)) ?? gameId
+    await db
+      .delete(gameFavorites)
+      .where(
+        and(
+          eq(gameFavorites.gameId, canonicalId),
+          eq(gameFavorites.userId, userId),
+          eq(gameFavorites.folderId, folderId),
+        ),
+      )
+    return Game.FavoriteStatus({ id: canonicalId }, userId)
+  },
+
+  /** 分页获取当前用户收藏的游戏条目列表（支持按收藏夹筛选，按收藏时间倒序，水合标题与封面） */
   async GetFavorites(
-    { page = 1, limit = 12 }: GameModel.favoritesList,
+    { page = 1, limit = 12, folderId }: GameModel.favoritesList,
     userId: string,
   ) {
     const safePage = Math.max(1, Math.floor(page))
     const safeLimit = Math.min(50, Math.max(1, Math.floor(limit)))
     const offset = (safePage - 1) * safeLimit
 
+    let activeFolder: {
+      id: number
+      name: string
+      isDefault: boolean
+    } | null = null
+
+    if (folderId) {
+      const [found] = await db
+        .select({
+          id: gameFavoriteFolders.id,
+          name: gameFavoriteFolders.name,
+          isDefault: gameFavoriteFolders.isDefault,
+        })
+        .from(gameFavoriteFolders)
+        .where(
+          and(
+            eq(gameFavoriteFolders.id, folderId),
+            eq(gameFavoriteFolders.userId, userId),
+          ),
+        )
+        .limit(1)
+      if (!found) {
+        throw status(404, '收藏夹不存在喵～')
+      }
+      activeFolder = found
+    }
+
+    const whereCond = folderId
+      ? and(
+          eq(gameFavorites.userId, userId),
+          eq(gameFavorites.folderId, folderId),
+        )
+      : eq(gameFavorites.userId, userId)
+
     const [favRows, totalRows] = await Promise.all([
       db
         .select({
           gameId: gameFavorites.gameId,
-          favoritedAt: gameFavorites.createdAt,
+          favoritedAt: sql<Date | null>`max(${gameFavorites.createdAt})`,
         })
         .from(gameFavorites)
-        .where(eq(gameFavorites.userId, userId))
-        .orderBy(desc(gameFavorites.createdAt), desc(gameFavorites.id))
+        .where(whereCond)
+        .groupBy(gameFavorites.gameId)
+        .orderBy(desc(sql`max(${gameFavorites.createdAt})`))
         .limit(safeLimit)
         .offset(offset),
       db
-        .select({ count: countAll() })
+        .select({
+          count: sql<number>`count(DISTINCT ${gameFavorites.gameId})::int`,
+        })
         .from(gameFavorites)
-        .where(eq(gameFavorites.userId, userId)),
+        .where(whereCond),
     ])
 
     const total = Number(totalRows[0]?.count ?? 0)
@@ -1763,6 +2092,7 @@ export const Game = {
         page: safePage,
         limit: safeLimit,
         totalPages,
+        folder: activeFolder,
       }
     }
 
@@ -1937,6 +2267,7 @@ export const Game = {
       page: safePage,
       limit: safeLimit,
       totalPages,
+      folder: activeFolder,
     }
   },
 }

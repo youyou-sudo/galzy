@@ -45,10 +45,19 @@ export namespace GameModel {
   })
   export const favoriteToggle = t.Object({
     id: t.String({ minLength: 1 }),
+    folderIds: t.Optional(t.Array(t.Number({ minimum: 1 }))),
+  })
+  export const favoriteFolderCreate = t.Object({
+    name: t.String({ minLength: 1, maxLength: 60 }),
+  })
+  export const favoriteFolderRemoveGame = t.Object({
+    gameId: t.String({ minLength: 1 }),
+    folderId: t.Number({ minimum: 1 }),
   })
   export const favoritesList = t.Object({
     page: t.Optional(t.Number({ minimum: 1, default: 1 })),
     limit: t.Optional(t.Number({ minimum: 1, maximum: 50, default: 12 })),
+    folderId: t.Optional(t.Number({ minimum: 1 })),
   })
   export type TreeNode = {
     id: string
@@ -69,5 +78,7 @@ export namespace GameModel {
   export type vidassociationUpdate = typeof vidassociationUpdate.static
   export type gameTimeNumberGet = typeof gameTimeNumberGet.static
   export type favoriteToggle = typeof favoriteToggle.static
+  export type favoriteFolderCreate = typeof favoriteFolderCreate.static
+  export type favoriteFolderRemoveGame = typeof favoriteFolderRemoveGame.static
   export type favoritesList = typeof favoritesList.static
 }

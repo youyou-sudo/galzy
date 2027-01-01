@@ -309,6 +309,13 @@
       "when": 1797810000000,
       "tag": "0043_game_favorites",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797820000000,
+      "tag": "0044_game_favorite_folders",
+      "breakpoints": true
     }
   ]
 }

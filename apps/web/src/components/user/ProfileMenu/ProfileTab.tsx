@@ -214,7 +214,7 @@ export default function ProfileTab({
 						绑定第三方账户以便快速登录喵。
 					</p>
 				</div>
-				<div className="space-y-2">
+				<div className="divide-y divide-border/60">
 					{OAUTH_PROVIDERS.map((provider) => {
 						const linkedAccount = accounts?.find(
 							(a) => a.providerId === provider.id,
@@ -227,7 +227,7 @@ export default function ProfileTab({
 						return (
 							<div
 								key={provider.id}
-								className="flex justify-between items-center p-3 bg-card/60 rounded-xl ring-1 ring-border/60"
+								className="flex justify-between items-center py-3 first:pt-1 last:pb-1"
 							>
 								<div className="flex gap-3 items-center">
 									{provider.iconType === "fa" ? (

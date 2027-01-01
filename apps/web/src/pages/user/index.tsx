@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "@tanstack/react-store";
 import { defineRoute } from "@teyik0/furin";
 import { GameCard } from "@web/components/home/card";
@@ -20,6 +20,12 @@ import {
 	CardHeader,
 	CardTitle,
 } from "@web/components/ui/card";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+} from "@web/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetTitle } from "@web/components/ui/sheet";
 import { Skeleton } from "@web/components/ui/skeleton";
 import {
@@ -40,16 +46,23 @@ import { seoMeta } from "@web/lib/seo";
 import { cn } from "@web/lib/utils";
 import { getSession, listAccounts } from "@web/server/auth/auth.functions";
 import { authClient } from "@web/server/auth/auth-client";
-import { getUserGameFavorites } from "@web/server/game";
+import {
+	getGameFavoriteFolders,
+	getUserGameFavorites,
+	removeGameFromFavoriteFolder,
+} from "@web/server/game";
 import { getUserFavorites, getUserLikes } from "@web/server/topics";
 import { r18Store } from "@web/stores/r18Store";
 import {
 	Bookmark,
+	BookmarkX,
 	FileText,
+	Folder,
 	Gamepad2,
 	Heart,
 	Mail,
 	MenuIcon,
+	MoreHorizontal,
 	Shield,
 	User,
 } from "lucide-react";
@@ -73,6 +86,7 @@ const UserSearchSchema = z.object({
 		"profile",
 	),
 	favType: z._default(z.optional(z.enum(["topics", "games"])), "topics"),
+	folderId: z.optional(z.coerce.number()),
 	page: z._default(z.optional(z.coerce.number()), 1),
 });
 
@@ -132,6 +146,19 @@ const EMPTY_GAME_FAVORITES = {
 	page: 1,
 	limit: 12,
 	totalPages: 0,
+	folder: null as { id: number; name: string; isDefault: boolean } | null,
+};
+
+const EMPTY_GAME_FOLDERS = {
+	folders: [] as Array<{
+		id: number;
+		name: string;
+		isDefault: boolean;
+		count: number;
+		coverUrl: string | null;
+		createdAt: string | null;
+	}>,
+	totalGames: 0,
 };
 
 /** 左侧栏导航主体（桌面侧栏与移动抽屉共用，对齐 AI 问答页面结构） */
@@ -365,30 +392,47 @@ export function UserPage({
 	const initialFavType: FavoriteCategory = isFavoriteCategory(search.favType)
 		? search.favType
 		: "topics";
+	const initialFolderId =
+		typeof search.folderId === "number" && search.folderId > 0
+			? search.folderId
+			: undefined;
 
 	useSeedQueries([
 		[["linked-accounts"], accounts],
 		[["userFavorites", search.page], favorites],
-		[["userGameFavorites", search.page], gameFavorites],
+		[
+			["userGameFavorites", initialFolderId ?? null, search.page],
+			gameFavorites,
+		],
 		[["userLikes", search.page], likes],
 	] as never);
 
+	const queryClient = useQueryClient();
 	const { error: errorCode, error_description: errorDescription } = search;
 	const [sidebarOpen, setSidebarOpen] = useState(false);
+	const [removingGameId, setRemovingGameId] = useState<string | null>(null);
 	const showR18 = useSelector(r18Store, (s) => s.showR18);
 
 	/**
-	 * 页签 / 收藏分类 / 分页为页内状态：使用 `useShallowSearch` 同步地址栏，
+	 * 页签 / 收藏分类 / 收藏夹 / 分页为页内状态：使用 `useShallowSearch` 同步地址栏，
 	 * 切换侧栏与收藏子页签不触发整页 SSR 重跑。
 	 */
-	const [{ tab, favType, page }, patchSearch] = useShallowSearch<{
+	const [{ tab, favType, folderId, page }, patchSearch] = useShallowSearch<{
 		tab: UserTab;
 		favType: FavoriteCategory;
+		folderId?: number;
 		page: number;
 	}>(
-		{ tab: search.tab, favType: initialFavType, page: search.page },
-		{ tab: "profile", favType: "topics", page: 1 },
+		{
+			tab: search.tab,
+			favType: initialFavType,
+			folderId: initialFolderId,
+			page: search.page,
+		},
+		{ tab: "profile", favType: "topics", folderId: undefined, page: 1 },
 	);
+	const activeFolderId =
+		typeof folderId === "number" && folderId > 0 ? folderId : undefined;
 
 	const { data: clientSession, refetch: refetchSession } =
 		authClient.useSession();
@@ -407,19 +451,38 @@ export function UserPage({
 	const { data: favTopicData, isFetching: favTopicFetching } = useQuery({
 		queryKey: ["userFavorites", page],
 		queryFn: async () => await getUserFavorites({ data: { page, limit: 10 } }),
+		staleTime: 0,
+		refetchOnMount: "always",
 	});
 	const favTopicLoading = favTopicFetching && !favTopicData;
 
+	const { data: favFoldersData, isFetching: favFoldersFetching } = useQuery({
+		queryKey: ["gameFavoriteFolders"],
+		queryFn: async () => (await getGameFavoriteFolders()) ?? EMPTY_GAME_FOLDERS,
+		enabled: tab === "favorites",
+		staleTime: 0,
+		refetchOnMount: "always",
+	});
+	const favFolders = favFoldersData?.folders ?? [];
+	const favFoldersLoading = favFoldersFetching && !favFoldersData;
+
 	const { data: favGameData, isFetching: favGameFetching } = useQuery({
-		queryKey: ["userGameFavorites", page],
+		queryKey: ["userGameFavorites", activeFolderId ?? null, page],
 		queryFn: async () =>
-			await getUserGameFavorites({ data: { page, limit: 12 } }),
+			await getUserGameFavorites({
+				data: { page, limit: 12, folderId: activeFolderId },
+			}),
+		enabled: tab === "favorites" && favType === "games" && !!activeFolderId,
+		staleTime: 0,
+		refetchOnMount: "always",
 	});
 	const favGameLoading = favGameFetching && !favGameData;
 
 	const { data: likeData, isFetching: likeFetching } = useQuery({
 		queryKey: ["userLikes", page],
 		queryFn: async () => await getUserLikes({ data: { page, limit: 10 } }),
+		staleTime: 0,
+		refetchOnMount: "always",
 	});
 	const likeLoading = likeFetching && !likeData;
 
@@ -427,18 +490,58 @@ export function UserPage({
 
 	const handleSelectTab = (nextTab: UserTab) => {
 		if (!isUserTab(nextTab)) return;
-		patchSearch({ tab: nextTab, page: 1 });
+		patchSearch({ tab: nextTab, folderId: undefined, page: 1 });
 	};
 
 	const handleSelectFavType = (nextFavType: unknown) => {
 		if (!isFavoriteCategory(nextFavType)) return;
-		patchSearch({ favType: nextFavType, page: 1 });
+		patchSearch({ favType: nextFavType, folderId: undefined, page: 1 });
+	};
+
+	const handleOpenFolder = (nextFolderId: number) => {
+		patchSearch({ favType: "games", folderId: nextFolderId, page: 1 });
+	};
+
+	const handleBackToFolders = () => {
+		patchSearch({ favType: "games", folderId: undefined, page: 1 });
+	};
+
+	const handleRemoveFromFolder = async (
+		gameId: string,
+		targetFolderId: number,
+	) => {
+		if (removingGameId) return;
+		setRemovingGameId(gameId);
+		try {
+			await removeGameFromFavoriteFolder({
+				data: { gameId, folderId: targetFolderId },
+			});
+			await Promise.all([
+				queryClient.invalidateQueries({ queryKey: ["userGameFavorites"] }),
+				queryClient.invalidateQueries({ queryKey: ["gameFavoriteFolders"] }),
+				queryClient.invalidateQueries({
+					queryKey: ["gameFavoriteStatus", gameId],
+				}),
+			]);
+			toast.success("已从当前收藏夹移除喵～");
+		} catch {
+			toast.error("移除失败喵～等会儿再试试吧");
+		} finally {
+			setRemovingGameId(null);
+		}
 	};
 
 	if (!user) return null;
 
 	const topicFavTotal = Number(favTopicData?.total ?? favorites?.total ?? 0);
-	const gameFavTotal = Number(favGameData?.total ?? gameFavorites?.total ?? 0);
+	const gameFavTotal = Number(
+		favFoldersData?.totalGames ?? gameFavorites?.total ?? 0,
+	);
+	const activeFolder = activeFolderId
+		? (favFolders.find((f) => f.id === activeFolderId) ??
+			favGameData?.folder ??
+			null)
+		: null;
 	const likeTotal = Number(likeData?.total ?? likes?.total ?? 0);
 	const activeMeta = USER_TABS.find((item) => item.value === tab);
 
@@ -557,10 +660,40 @@ export function UserPage({
 							onValueChange={handleSelectFavType}
 							className="w-full"
 						>
-							<UserSectionCard
-								tab="favorites"
-								headerRight={
-									<TabsList>
+							<UserSectionCard tab="favorites">
+								{/* 收藏页顶部工具行：最左侧面包屑 + 右侧「帖子 / 游戏」切换器 */}
+								<div className="flex flex-wrap gap-3 justify-between items-center pb-3 mb-4 border-b border-border/60">
+									<Breadcrumb className="min-w-0">
+										<BreadcrumbList>
+											<BreadcrumbItem>
+												{favType === "games" && activeFolderId ? (
+													<button
+														type="button"
+														onClick={handleBackToFolders}
+														className="transition-colors hover:text-foreground cursor-pointer"
+													>
+														游戏收藏夹
+													</button>
+												) : (
+													<BreadcrumbPage>
+														{favType === "games" ? "游戏收藏夹" : "收藏的帖子"}
+													</BreadcrumbPage>
+												)}
+											</BreadcrumbItem>
+											{favType === "games" && activeFolderId ? (
+												<>
+													<BreadcrumbSeparator />
+													<BreadcrumbItem>
+														<BreadcrumbPage className="truncate max-w-[200px]">
+															{activeFolder?.name ?? "收藏夹"}
+														</BreadcrumbPage>
+													</BreadcrumbItem>
+												</>
+											) : null}
+										</BreadcrumbList>
+									</Breadcrumb>
+
+									<TabsList className="shrink-0">
 										<TabsTrigger value="topics" className="gap-1.5">
 											<FileText className="size-3.5" aria-hidden="true" />
 											<span>帖子</span>
@@ -580,8 +713,8 @@ export function UserPage({
 											) : null}
 										</TabsTrigger>
 									</TabsList>
-								}
-							>
+								</div>
+
 								<TabsContent value="topics" className="mt-0">
 									{favTopicLoading ? (
 										<TopicListSkeleton />
@@ -616,17 +749,77 @@ export function UserPage({
 								</TabsContent>
 
 								<TabsContent value="games" className="mt-0">
-									{favGameLoading ? (
+									{!activeFolderId ? (
+										favFoldersLoading ? (
+											<GameGridSkeleton />
+										) : !favFolders.length ? (
+											<EmptyState
+												size="sm"
+												icon={Folder}
+												title="还没有游戏收藏夹"
+												description="在游戏详情页封面下方点击收藏，即可创建或加入收藏夹"
+												action={
+													<Button
+														variant="outline"
+														render={<Link to="/games" />}
+													>
+														去游戏库逛逛
+													</Button>
+												}
+											/>
+										) : (
+											<div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 sm:gap-4">
+												{favFolders.map((folder) => (
+													<button
+														key={folder.id}
+														type="button"
+														onClick={() => handleOpenFolder(folder.id)}
+														className="group flex gap-3 items-center p-2.5 text-left rounded-xl transition-colors bg-muted/30 hover:bg-muted/70 cursor-pointer"
+													>
+														<div className="overflow-hidden relative flex justify-center items-center rounded-lg size-16 shrink-0 bg-muted">
+															{folder.coverUrl ? (
+																<img
+																	src={folder.coverUrl}
+																	alt={folder.name}
+																	className="object-cover size-full transition-transform duration-200 group-hover:scale-105"
+																/>
+															) : (
+																<Folder
+																	className="size-6 text-muted-foreground"
+																	aria-hidden="true"
+																/>
+															)}
+														</div>
+														<div className="flex-1 min-w-0">
+															<div className="flex gap-1.5 items-center">
+																<p className="text-sm font-semibold truncate text-foreground">
+																	{folder.name}
+																</p>
+																{folder.isDefault ? (
+																	<span className="px-1.5 py-0.5 text-[10px] rounded bg-muted text-muted-foreground shrink-0">
+																		默认
+																	</span>
+																) : null}
+															</div>
+															<p className="mt-1 text-xs font-mono tabular-nums text-muted-foreground">
+																{folder.count} 款游戏
+															</p>
+														</div>
+													</button>
+												))}
+											</div>
+										)
+									) : favGameLoading ? (
 										<GameGridSkeleton />
 									) : !favGameData?.games?.length ? (
 										<EmptyState
 											size="sm"
 											icon={Gamepad2}
-											title="还没有收藏任何游戏"
-											description="在游戏详情页封面下方点击收藏，这里就能快速找到"
+											title="这个收藏夹还是空的"
+											description="在游戏详情页点击收藏按钮，将游戏加入此收藏夹"
 											action={
-												<Button variant="outline" render={<Link to="/games" />}>
-													去游戏库逛逛
+												<Button variant="outline" onClick={handleBackToFolders}>
+													返回收藏夹列表
 												</Button>
 											}
 										/>
@@ -647,33 +840,61 @@ export function UserPage({
 														(typeof img?.url === "string" && img.url) ||
 														"/public/No-Image-Placeholder.svg.webp";
 													return (
-														<GameCard.Item
-															key={game.id}
-															gameid={game.id}
-															title={title}
-															src={src}
-															width={
-																typeof img?.width === "number"
-																	? img.width
-																	: undefined
-															}
-															height={
-																typeof img?.height === "number"
-																	? img.height
-																	: undefined
-															}
-															thumbhash={
-																typeof img?.thumbhash === "string"
-																	? img.thumbhash
-																	: undefined
-															}
-															cSexualAvg={
-																typeof img?.c_sexual_avg === "number"
-																	? img.c_sexual_avg
-																	: undefined
-															}
-															showR18={showR18}
-														/>
+														<div key={game.id} className="relative group/fav">
+															<GameCard.Item
+																gameid={game.id}
+																title={title}
+																src={src}
+																width={
+																	typeof img?.width === "number"
+																		? img.width
+																		: undefined
+																}
+																height={
+																	typeof img?.height === "number"
+																		? img.height
+																		: undefined
+																}
+																thumbhash={
+																	typeof img?.thumbhash === "string"
+																		? img.thumbhash
+																		: undefined
+																}
+																cSexualAvg={
+																	typeof img?.c_sexual_avg === "number"
+																		? img.c_sexual_avg
+																		: undefined
+																}
+																showR18={showR18}
+															/>
+															<DropdownMenu>
+																<DropdownMenuTrigger
+																	aria-label={`${title} 更多操作`}
+																	className="flex justify-center items-center top-2 right-2 absolute z-10 rounded-full size-7 bg-background/85 text-foreground shadow-sm border border-border/60 backdrop-blur-sm transition-opacity hover:bg-background cursor-pointer"
+																	onClick={(e) => {
+																		e.preventDefault();
+																		e.stopPropagation();
+																	}}
+																>
+																	<MoreHorizontal className="size-4" />
+																</DropdownMenuTrigger>
+																<DropdownMenuContent align="end">
+																	<DropdownMenuItem
+																		className="text-destructive focus:text-destructive cursor-pointer"
+																		disabled={removingGameId === game.id}
+																		onClick={() =>
+																			void handleRemoveFromFolder(
+																				game.id,
+																				activeFolderId,
+																			)
+																		}
+																	>
+																		<BookmarkX className="mr-2 size-4" />
+																		取消收藏
+																	</DropdownMenuItem>
+																</DropdownMenuContent>
+															</DropdownMenu>
+														</div>
 													);
 												})}
 											</div>

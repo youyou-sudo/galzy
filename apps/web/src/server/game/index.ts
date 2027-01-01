@@ -36,6 +36,15 @@ export const getGameFavoriteStatus = bffFn<typeof impl.getGameFavoriteStatus>(
 export const toggleGameFavorite = bffFn<typeof impl.toggleGameFavorite>(
 	"game.toggleGameFavorite",
 );
+export const getGameFavoriteFolders = bffFn<typeof impl.getGameFavoriteFolders>(
+	"game.getGameFavoriteFolders",
+);
+export const createGameFavoriteFolder = bffFn<
+	typeof impl.createGameFavoriteFolder
+>("game.createGameFavoriteFolder");
+export const removeGameFromFavoriteFolder = bffFn<
+	typeof impl.removeGameFromFavoriteFolder
+>("game.removeGameFromFavoriteFolder");
 export const getUserGameFavorites = bffFn<typeof impl.getUserGameFavorites>(
 	"game.getUserGameFavorites",
 );

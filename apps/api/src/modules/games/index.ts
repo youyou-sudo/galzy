@@ -143,6 +143,25 @@ export const game = new Elysia({ prefix: '/games' })
     },
     { query: GameModel.infoId },
   )
+  .get(
+    '/favorite-folders',
+    async ({ user }) => {
+      return await Game.GetFavoriteFolders(user.id)
+    },
+    {
+      auth: true,
+    },
+  )
+  .post(
+    '/favorite-folders',
+    async ({ body, user }) => {
+      return await Game.CreateFavoriteFolder(body, user.id)
+    },
+    {
+      auth: true,
+      body: GameModel.favoriteFolderCreate,
+    },
+  )
   .post(
     '/favorite',
     async ({ body, user }) => {
@@ -151,6 +170,16 @@ export const game = new Elysia({ prefix: '/games' })
     {
       auth: true,
       body: GameModel.favoriteToggle,
+    },
+  )
+  .post(
+    '/favorite/remove',
+    async ({ body, user }) => {
+      return await Game.RemoveGameFromFolder(body, user.id)
+    },
+    {
+      auth: true,
+      body: GameModel.favoriteFolderRemoveGame,
     },
   )
   .get(

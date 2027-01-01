@@ -303,10 +303,48 @@ export const getGameFavoriteStatus = defineBff(
 );
 
 export const toggleGameFavorite = defineBff(
-	z.object({ id: z.string().check(z.minLength(1)) }),
+	z.object({
+		id: z.string().check(z.minLength(1)),
+		folderIds: z.optional(z.array(z.number())),
+	}),
 	async ({ data }) => {
 		const { data: res, error } = await api.games.favorite.post(
-			{ id: data.id },
+			{ id: data.id, folderIds: data.folderIds },
+			cookiePass(),
+		);
+		elysiaErrorF(error);
+		return res;
+	},
+);
+
+export const getGameFavoriteFolders = defineBffNoInput(async () => {
+	const { data: res, error } = await api.games["favorite-folders"].get({
+		...cookiePass(),
+	});
+	elysiaErrorF(error);
+	return res;
+});
+
+export const createGameFavoriteFolder = defineBff(
+	z.object({ name: z.string().check(z.minLength(1), z.maxLength(60)) }),
+	async ({ data }) => {
+		const { data: res, error } = await api.games["favorite-folders"].post(
+			{ name: data.name },
+			cookiePass(),
+		);
+		elysiaErrorF(error);
+		return res;
+	},
+);
+
+export const removeGameFromFavoriteFolder = defineBff(
+	z.object({
+		gameId: z.string().check(z.minLength(1)),
+		folderId: z.number(),
+	}),
+	async ({ data }) => {
+		const { data: res, error } = await api.games.favorite.remove.post(
+			{ gameId: data.gameId, folderId: data.folderId },
 			cookiePass(),
 		);
 		elysiaErrorF(error);
@@ -318,12 +356,14 @@ export const getUserGameFavorites = defineBff(
 	z.object({
 		page: z.optional(z.number()),
 		limit: z.optional(z.number()),
+		folderId: z.optional(z.number()),
 	}),
 	async ({ data }) => {
 		const { data: res, error } = await api.games.favorites.get({
 			query: {
 				page: data.page,
 				limit: data.limit,
+				folderId: data.folderId,
 			},
 			...cookiePass(),
 		});

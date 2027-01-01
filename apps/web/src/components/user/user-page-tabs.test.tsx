@@ -6,17 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * 回归测试：/user 的页签必须能在**不触发页面导航**的前提下切换。
- *
- * 线上现象：点「安全 / 喜欢 / 收藏」没反应。旧实现把页签交给
- * `navigate({ to: '/user', search })`，一次点击等于重新请求 `?_furin=data`、
- * 重跑整条 loader（会话 + 账号 + 收藏/喜欢），页面在结果回来前没有任何反馈。
- * 现在页签 / 分页是页内状态（`useShallowSearch`：React state + replaceState），
- * 面板立即切换、地址栏同步更新。
- *
- * 这个用例在没有 RouterProvider 的 jsdom 里渲染真实 UserPage：旧实现下
- * `navigate` 会走到 furin 的 fallback（`window.location.href = ...`），面板不会
- * 切换，用例失败；新实现下是纯状态更新，立即生效。
+ * 同时覆盖收藏页多收藏夹列表、面包屑与进入收藏夹查看游戏的流程。
  */
+
+const mockGetGameFavoriteFolders = vi.fn();
+const mockGetUserGameFavorites = vi.fn();
+const mockRemoveGameFromFavoriteFolder = vi.fn();
 
 vi.mock("@web/server/topics", () => ({
 	getUserFavorites: vi.fn(async () => ({
@@ -28,13 +23,12 @@ vi.mock("@web/server/topics", () => ({
 }));
 
 vi.mock("@web/server/game", () => ({
-	getUserGameFavorites: vi.fn(async () => ({
-		games: [],
-		total: 0,
-		page: 1,
-		limit: 12,
-		totalPages: 0,
-	})),
+	getGameFavoriteFolders: (...args: unknown[]) =>
+		mockGetGameFavoriteFolders(...args),
+	getUserGameFavorites: (...args: unknown[]) =>
+		mockGetUserGameFavorites(...args),
+	removeGameFromFavoriteFolder: (...args: unknown[]) =>
+		mockRemoveGameFromFavoriteFolder(...args),
 }));
 
 vi.mock("@web/server/auth/auth-client", () => ({
@@ -50,6 +44,7 @@ vi.mock("@web/lib/nav", () => ({
 	Link: ({ children, ...rest }: { children?: React.ReactNode }) => (
 		<a {...rest}>{children}</a>
 	),
+	useRouter: () => ({}),
 	redirect: () => {
 		throw new Error("redirect in render");
 	},
@@ -70,7 +65,10 @@ vi.mock("@web/components/user/ProfileMenu/SecurityTab", () => ({
 const EMPTY_LIST = { topics: [], total: 0, totalPages: 0 };
 
 function renderPage(
-	search: { tab: string; page: number } = { tab: "profile", page: 1 },
+	search: { tab: string; page: number; favType?: string; folderId?: number } = {
+		tab: "profile",
+		page: 1,
+	},
 ) {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
@@ -100,10 +98,28 @@ function renderPage(
 describe("/user 页签", () => {
 	beforeEach(() => {
 		window.history.replaceState(null, "", "/user?tab=profile");
+		mockGetGameFavoriteFolders.mockResolvedValue({
+			folders: [],
+			totalGames: 0,
+		});
+		mockGetUserGameFavorites.mockResolvedValue({
+			games: [],
+			total: 0,
+			page: 1,
+			limit: 12,
+			totalPages: 0,
+			folder: null,
+		});
+		mockRemoveGameFromFavoriteFolder.mockResolvedValue({
+			removed: true,
+			folderId: 1,
+			gameId: "v17",
+		});
 	});
 
 	afterEach(() => {
 		cleanup();
+		vi.clearAllMocks();
 	});
 
 	it("点「安全」立即切到安全设置面板，并把 tab 写进地址栏", () => {
@@ -129,7 +145,36 @@ describe("/user 页签", () => {
 		expect(new URLSearchParams(window.location.search).has("tab")).toBe(false);
 	});
 
-	it("进入「收藏」后可在「帖子」与「游戏」两个子标签间即时切换", () => {
+	it("进入「收藏」→「游戏」优先展示收藏夹列表并支持面包屑返回", async () => {
+		mockGetGameFavoriteFolders.mockResolvedValue({
+			folders: [
+				{
+					id: 1,
+					name: "默认收藏夹",
+					isDefault: true,
+					count: 1,
+					coverUrl: null,
+					createdAt: null,
+				},
+			],
+			totalGames: 1,
+		});
+		mockGetUserGameFavorites.mockResolvedValue({
+			games: [
+				{
+					id: "v17",
+					olang: "ja",
+					titles: [{ lang: "zh-Hans", title: "测试作品", official: true }],
+					images: null,
+				},
+			],
+			total: 1,
+			page: 1,
+			limit: 12,
+			totalPages: 1,
+			folder: { id: 1, name: "默认收藏夹", isDefault: true },
+		});
+
 		window.history.replaceState(null, "", "/user?tab=favorites");
 		renderPage({ tab: "favorites", page: 1 });
 
@@ -137,9 +182,21 @@ describe("/user 页签", () => {
 
 		fireEvent.click(screen.getByRole("tab", { name: /游戏/ }));
 
-		expect(screen.getByText("还没有收藏任何游戏")).toBeTruthy();
+		expect(await screen.findByText("默认收藏夹")).toBeTruthy();
 		expect(new URLSearchParams(window.location.search).get("favType")).toBe(
 			"games",
+		);
+
+		fireEvent.click(screen.getByText("默认收藏夹"));
+		expect(await screen.findByText("测试作品")).toBeTruthy();
+		expect(new URLSearchParams(window.location.search).get("folderId")).toBe(
+			"1",
+		);
+
+		// 点击面包屑返回收藏夹列表
+		fireEvent.click(screen.getByRole("button", { name: "游戏收藏夹" }));
+		expect(new URLSearchParams(window.location.search).has("folderId")).toBe(
+			false,
 		);
 	});
 });

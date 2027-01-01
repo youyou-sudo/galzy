@@ -320,13 +320,37 @@ export const topicFavorites = pgTable(
   }),
 )
 
-// galrc_game_favorites — 游戏条目收藏（gameId 为规范展示身份，如 v17 / kg28）
+// galrc_game_favorite_folders — 用户游戏收藏夹
+export const gameFavoriteFolders = pgTable(
+  'galrc_game_favorite_folders',
+  {
+    id: serial('id').primaryKey(),
+    userId: varchar('userId', { length: 255 }).notNull(),
+    name: varchar('name', { length: 100 }).notNull(),
+    isDefault: boolean('isDefault').notNull().default(false),
+    createdAt: timestamp('createdAt', { withTimezone: true }).defaultNow(),
+  },
+  (table) => ({
+    userIdIdx: index('idx_galrc_game_favorite_folders_user_id').on(
+      table.userId,
+    ),
+    uniqueUserName: uniqueIndex('idx_galrc_game_favorite_folders_user_name').on(
+      table.userId,
+      table.name,
+    ),
+  }),
+)
+
+// galrc_game_favorites — 游戏条目收藏（gameId 为规范展示身份，如 v17 / kg28；支持同一游戏加入多个收藏夹）
 export const gameFavorites = pgTable(
   'galrc_game_favorites',
   {
     id: serial('id').primaryKey(),
     gameId: varchar('gameId', { length: 128 }).notNull(),
     userId: varchar('userId', { length: 255 }).notNull(),
+    folderId: integer('folderId')
+      .notNull()
+      .references(() => gameFavoriteFolders.id, { onDelete: 'cascade' }),
     createdAt: timestamp('createdAt', { withTimezone: true }).defaultNow(),
   },
   (table) => ({
@@ -335,9 +359,14 @@ export const gameFavorites = pgTable(
       table.userId,
       table.createdAt,
     ),
+    folderCreatedIdx: index('idx_galrc_game_favorites_folder_created').on(
+      table.folderId,
+      table.createdAt,
+    ),
     uniqueFav: uniqueIndex('idx_galrc_game_favorites_unique').on(
       table.gameId,
       table.userId,
+      table.folderId,
     ),
   }),
 )
