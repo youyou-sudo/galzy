@@ -1,4 +1,5 @@
 import { Message, MessageContent } from "@web/components/ai-elements/message";
+import { ChatDownloadCard } from "./chat-download-card";
 import { linkifyChatEntities } from "./chat-entity-links";
 import { ChatErrorCard } from "./chat-error-card";
 import { ChatMarkdown } from "./chat-markdown";
@@ -52,7 +53,9 @@ export function ChatAssistantMessage({ item, question, onRetry }: Props) {
 		item.status === "error";
 	const showSources = item.sources.length > 0;
 	const showTagRanking = !!item.tagRanking && item.tagRanking.items.length > 0;
-	const hasRichWidget = showSources || showTagRanking;
+	const showDownloads =
+		!!item.downloads && item.downloads.games.some((g) => g.files.length > 0);
+	const hasRichWidget = showSources || showTagRanking || showDownloads;
 
 	const { intro, rest } = splitIntroAndRest(item.text, hasRichWidget);
 	const linkedIntro = intro
@@ -72,6 +75,9 @@ export function ChatAssistantMessage({ item, question, onRetry }: Props) {
 		<>
 			{showTagRanking && item.tagRanking ? (
 				<ChatTagRankingCard widget={item.tagRanking} />
+			) : null}
+			{showDownloads && item.downloads ? (
+				<ChatDownloadCard widget={item.downloads} />
 			) : null}
 			{showSources ? <ChatSources items={item.sources} /> : null}
 		</>

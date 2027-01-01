@@ -59,6 +59,31 @@ export type ChatTagRankingWidget = {
   items: ChatTagRankingItem[]
 }
 
+export type ChatDownloadFileItem = {
+  hash: string
+  name: string
+  path: string
+  size: number
+  sizeText: string
+  relativePath?: string
+}
+
+export type ChatDownloadGameGroup = {
+  gameId: string
+  title: string
+  url: string
+  coverUrl?: string | null
+  files: ChatDownloadFileItem[]
+}
+
+export type ChatDownloadWidget = {
+  kind: 'game_downloads'
+  title: string
+  games: ChatDownloadGameGroup[]
+}
+
+export type ChatWidget = ChatTagRankingWidget | ChatDownloadWidget
+
 export type ChatMessage = {
   role: 'user' | 'assistant' | 'tool'
   content: string
@@ -83,7 +108,7 @@ export type ChatEvent =
     }
   | {
       type: 'widget'
-      widget: ChatTagRankingWidget
+      widget: ChatWidget
     }
   | { type: 'delta'; text: string }
   | {
@@ -1011,6 +1036,7 @@ export type PersistTurnPayload = {
     sources: ChatSourceItem[] | null
     steps?: ChatToolStep[] | null
     tagRanking?: ChatTagRankingWidget | null
+    downloads?: ChatDownloadWidget | null
   } | null
 }
 
@@ -1489,6 +1515,7 @@ function buildAgentStreamResponse(input: {
   const collector = new SourceCollector(cfg.sourceLimit, 30)
   const executedSteps: ChatToolStep[] = []
   let latestTagRanking: ChatTagRankingWidget | null = null
+  let latestDownloads: ChatDownloadWidget | null = null
   const appendedMessages: PersistedAppendedMessage[] = []
   let finalAnswer = ''
   let doneReason: 'stop' | 'length' = 'stop'
@@ -1556,7 +1583,8 @@ function buildAgentStreamResponse(input: {
         const hasAssistantPayload =
           finalAnswer.trim() !== '' ||
           sources.length > 0 ||
-          latestTagRanking !== null
+          latestTagRanking !== null ||
+          latestDownloads !== null
         try {
           await ctx.persistTurn({
             conversationId,
@@ -1577,6 +1605,7 @@ function buildAgentStreamResponse(input: {
                   sources: sources.length > 0 ? sources : null,
                   steps: executedSteps.length > 0 ? executedSteps : null,
                   tagRanking: latestTagRanking,
+                  downloads: latestDownloads,
                 }
               : null,
           })
@@ -1806,6 +1835,10 @@ function buildAgentStreamResponse(input: {
               if (outcome.tagRanking) {
                 latestTagRanking = outcome.tagRanking
                 emit([{ type: 'widget', widget: outcome.tagRanking }])
+              }
+              if (outcome.downloads) {
+                latestDownloads = outcome.downloads
+                emit([{ type: 'widget', widget: outcome.downloads }])
               }
               const toolMsg: Record<string, unknown> = {
                 role: 'tool',

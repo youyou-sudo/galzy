@@ -1,4 +1,5 @@
 import type {
+	ChatDownloadWidget,
 	ChatMessage,
 	ChatSourceItem,
 	ChatTagRankingWidget,
@@ -27,6 +28,7 @@ export type StoredMessage = {
 	sources?: ChatSourceItem[] | null;
 	steps?: ChatToolStep[] | null;
 	tagRanking?: ChatTagRankingWidget | null;
+	downloads?: ChatDownloadWidget | null;
 	toolCalls?: unknown;
 	toolCallId?: string | null;
 };
@@ -136,6 +138,13 @@ export function sanitizeMessage(
 		Array.isArray(raw.tagRanking.items)
 	) {
 		msg.tagRanking = raw.tagRanking as unknown as ChatTagRankingWidget;
+	}
+	if (
+		isRecord(raw.downloads) &&
+		raw.downloads.kind === "game_downloads" &&
+		Array.isArray(raw.downloads.games)
+	) {
+		msg.downloads = raw.downloads as unknown as ChatDownloadWidget;
 	}
 	if (raw.toolCalls !== undefined) msg.toolCalls = raw.toolCalls;
 	if (typeof raw.toolCallId === "string") msg.toolCallId = raw.toolCallId;

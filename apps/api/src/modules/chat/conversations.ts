@@ -2,6 +2,7 @@ import { and, desc, eq, lt, or, sql } from 'drizzle-orm'
 import { db } from '../../db/client'
 import { chatConversations, chatMessages } from '../../db/schema/chat'
 import {
+  type ChatDownloadWidget,
   type ChatSourceItem,
   type ChatTagRankingWidget,
   logChat,
@@ -195,6 +196,7 @@ export type MessageDto = {
   sources: ChatSourceItem[] | null
   steps?: ChatToolStep[] | null
   tagRanking?: ChatTagRankingWidget | null
+  downloads?: ChatDownloadWidget | null
   toolCalls: unknown
   toolCallId: string | null
   tool_call_id: string | null
@@ -247,6 +249,7 @@ type StoredAssistantMeta = {
   _assistantMeta: true
   steps?: ChatToolStep[] | null
   tagRanking?: ChatTagRankingWidget | null
+  downloads?: ChatDownloadWidget | null
 }
 
 function isStoredAssistantMeta(raw: unknown): raw is StoredAssistantMeta {
@@ -273,6 +276,7 @@ function toMessageDto(row: typeof chatMessages.$inferSelect): MessageDto {
     sources: sanitizeSources(row.sources),
     ...(meta?.steps ? { steps: meta.steps } : {}),
     ...(meta?.tagRanking ? { tagRanking: meta.tagRanking } : {}),
+    ...(meta?.downloads ? { downloads: meta.downloads } : {}),
     toolCalls: meta ? null : (row.toolCalls ?? null),
     toolCallId: row.toolCallId ?? null,
     tool_call_id: row.toolCallId ?? null,
@@ -355,6 +359,7 @@ export type PersistTurnInput = {
     sources: ChatSourceItem[] | null
     steps?: ChatToolStep[] | null
     tagRanking?: ChatTagRankingWidget | null
+    downloads?: ChatDownloadWidget | null
   } | null
 }
 
@@ -424,18 +429,21 @@ export async function persistChatTurn(input: PersistTurnInput): Promise<void> {
     }
 
     if (input.assistant) {
-      const { content, sources, steps, tagRanking } = input.assistant
+      const { content, sources, steps, tagRanking, downloads } = input.assistant
       if (
         content.trim() !== '' ||
         (sources && sources.length > 0) ||
-        tagRanking
+        tagRanking ||
+        downloads
       ) {
-        const hasMeta = (steps && steps.length > 0) || !!tagRanking
+        const hasMeta =
+          (steps && steps.length > 0) || !!tagRanking || !!downloads
         const metaPayload: StoredAssistantMeta | null = hasMeta
           ? {
               _assistantMeta: true,
               ...(steps && steps.length > 0 ? { steps } : {}),
               ...(tagRanking ? { tagRanking } : {}),
+              ...(downloads ? { downloads } : {}),
             }
           : null
         toInsert.push({

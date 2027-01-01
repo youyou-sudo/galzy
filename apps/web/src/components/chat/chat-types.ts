@@ -32,6 +32,31 @@ export type ChatTagRankingWidget = {
 	items: ChatTagRankingItem[];
 };
 
+export type ChatDownloadFileItem = {
+	hash: string;
+	name: string;
+	path: string;
+	size: number;
+	sizeText: string;
+	relativePath?: string;
+};
+
+export type ChatDownloadGameGroup = {
+	gameId: string;
+	title: string;
+	url: string;
+	coverUrl?: string | null;
+	files: ChatDownloadFileItem[];
+};
+
+export type ChatDownloadWidget = {
+	kind: "game_downloads";
+	title: string;
+	games: ChatDownloadGameGroup[];
+};
+
+export type ChatWidget = ChatTagRankingWidget | ChatDownloadWidget;
+
 export type ChatMessage = {
 	role: "user" | "assistant" | "tool";
 	content: string;
@@ -56,7 +81,7 @@ export type ChatEvent =
 			stepId?: string;
 	  }
 	| { type: "sources"; callId: string; query?: string; items: ChatSourceItem[] }
-	| { type: "widget"; widget: ChatTagRankingWidget }
+	| { type: "widget"; widget: ChatWidget }
 	| { type: "delta"; text: string }
 	| {
 			type: "done";
@@ -93,6 +118,7 @@ export type AssistantDisplayItem = {
 	statusLines: ChatToolStep[];
 	sources: ChatSourceItem[];
 	tagRanking?: ChatTagRankingWidget | null;
+	downloads?: ChatDownloadWidget | null;
 	error?: ChatErrorInfo;
 };
 

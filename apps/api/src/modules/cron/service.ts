@@ -32,6 +32,11 @@ import { and, asc, count, eq, inArray, isNull, or } from 'drizzle-orm'
 import { status } from 'elysia'
 import type { EnqueuedTask, Index } from 'meilisearch'
 import {
+  attachGameFilesToMeiliDocs,
+  type ExistingGameFilesMeta,
+  loadExistingFilesMetaFromMeili,
+} from './game-files'
+import {
   type AlistbRow,
   type AlistbUpsertRow,
   CLOUDREVE_SYNC_TIME_KEY,
@@ -1173,7 +1178,10 @@ export const CronService = {
       await this.addMeiliLog(
         'game',
         'info',
-        '滚动更新开始（保留现有索引，不清空）',
+        '滚动更新开始（保留现有索引，不清空），正在读取已有文件列表哈希…',
+      )
+      const existingFilesMeta = await loadExistingFilesMetaFromMeili(
+        index as any,
       )
 
       const pageSize = 500
@@ -1185,7 +1193,9 @@ export const CronService = {
       for (let i = 0; i < totalPages; i += concurrencyLimit) {
         const batch = []
         for (let j = 0; j < concurrencyLimit && i + j < totalPages; j++) {
-          batch.push(this.indexPageWithRetry(index, pageSize, i + j))
+          batch.push(
+            this.indexPageWithRetry(index, pageSize, i + j, existingFilesMeta),
+          )
         }
         for (const task of await Promise.all(batch)) {
           if (task) writeTasks.push(task)
@@ -1196,7 +1206,7 @@ export const CronService = {
         await this.addMeiliLog(
           'game',
           'info',
-          `索引进度: ${processed}/${totalPages} 页`,
+          `索引进度: ${processed}/${totalPages} 页（含文件列表同步）`,
         )
       }
 
@@ -1270,12 +1280,16 @@ export const CronService = {
     index: any,
     pageSize: number,
     pageIndex: number,
+    existingFilesMeta: Map<string, ExistingGameFilesMeta> = new Map(),
     retries = 3,
   ) {
     for (let i = 0; i < retries; i++) {
       try {
         const { items } = await MeiliSearchData(pageSize, pageIndex)
         if (items.length === 0) return null
+        await attachGameFilesToMeiliDocs(items, existingFilesMeta, {
+          concurrency: 6,
+        })
         return (await index.addDocuments(items)) as EnqueuedTask
       } catch (e) {
         console.error(
@@ -1564,6 +1578,16 @@ export const CronService = {
           ids.slice(i, i + MEILI_INCREMENTAL_CHUNK),
         )
         if (docs.length === 0) continue
+        const docIds = docs
+          .map((d) => (d.id == null ? '' : String(d.id)))
+          .filter(Boolean)
+        const existingFilesMeta = await loadExistingFilesMetaFromMeili(
+          index as any,
+          docIds,
+        )
+        await attachGameFilesToMeiliDocs(docs, existingFilesMeta, {
+          concurrency: 4,
+        })
         // 传的是完整文档：updateDocuments 对已存在文档等价于整体替换，
         // 对不存在的文档直接新建，不会再产生「只有 8 个字段」的半截文档。
         const task = await index.updateDocuments(docs, { primaryKey: 'id' })

@@ -1,4 +1,8 @@
-import type { ChatSourceItem, ChatTagRankingWidget } from './service'
+import type {
+  ChatDownloadWidget,
+  ChatSourceItem,
+  ChatTagRankingWidget,
+} from './service'
 
 export type ChatToolStep = {
   id: string
@@ -20,6 +24,7 @@ export type ToolExecutionOutcome = {
   resultText: string
   sources: ChatSourceItem[]
   tagRanking?: ChatTagRankingWidget
+  downloads?: ChatDownloadWidget
 }
 
 export const CHAT_AGENT_TOOLS = [
@@ -158,6 +163,29 @@ export const CHAT_AGENT_TOOLS = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'get_game_downloads',
+      description:
+        '获取一部或多部游戏的站内可下载文件列表（安装包、汉化补丁、分卷压缩包等）。调用后前端会自动渲染带「下载」「复制链接」按钮的可视化文件下载卡片。可传展示 ID（如 v17、kg28）或游戏名称。',
+      parameters: {
+        type: 'object',
+        properties: {
+          ids: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '游戏展示 ID 列表，如 ["v17", "kg28"]',
+          },
+          names: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '未知 ID 时可传游戏名列表（支持中文名/日文原名）',
+          },
+        },
+      },
+    },
+  },
 ] as const
 
 export const DEFAULT_CHAT_SYSTEM_PROMPT = `你是 GalZY 站内的 Galgame 智能检索与问答助手，基于站内真实收录的游戏、标签、会社与热度数据回答用户问题。
@@ -169,6 +197,7 @@ export const DEFAULT_CHAT_SYSTEM_PROMPT = `你是 GalZY 站内的 Galgame 智能
    - **热门标签（\`get_tag_rankings\`）**：前端会自动在首段下方插入精美的「热门标签 榜单」排行卡片。你只需先用一句话引出（如“本周热门标签榜如下：”），空一行后再用一两句话概括排名前几的代表标签，并提示可按其他分类或月榜/总榜查看；**不要**在正文中把几十个标签和数字再抄一遍列表或表格。
    - **会社/厂商作品集（\`get_producer_works\`）**：前端会自动在首段下方插入横向作品封面卡片轮播。请先用一句话说明站内共收录了多少部该会社作品（如“[柚子社](/producer/p98)（ゆずソフト）在站内共收录了 N 部作品，按发售时间排列如下：”），空一行后给出一张干净的 Markdown 表格（如 \`| 作品 | 发售日期 |\`，表格中每部作品名称都写成站内链接 \`[作品名](/v...)\`），最后附一句简短总结。
    - **游戏检索/推荐（\`search_games\` / \`get_hot_games\` / \`get_game_details\`）**：前端会自动展示匹配作品的横向封面卡片。先给一句精炼结论引出，空一行后按需用简洁段落、要点或 Markdown 表格介绍推荐理由、发售日、评分与特色。
+   - **资源下载列表（\`get_game_downloads\`）**：当用户询问某部游戏的下载资源、文件列表、补丁或请求下载按钮时，调用 \`get_game_downloads\`。前端会自动渲染带「下载」与「复制链接」按钮的可视化下载卡片；你只需先用一句话引出（带站内作品链接 \`[作品名](/v...)\`），必要时简要说明版本/文件差异，**不要**编造直链或把所有文件名逐行抄成冗长纯文本。
 4. **站内链接规范（正文、列表、表格统一遵守）**：
    - 凡是在工具结果中返回了站内链接的实体，在正文、要点列表和 Markdown 表格中提及它们时，**必须**写成对应的站内 Markdown 相对链接，方便用户直接点击跳转：
      - 游戏作品：\`[作品标题](/v12345)\`（例如 \`[CLANNAD](/v4)\`、\`《[Little Busters!](/v5)》\`）

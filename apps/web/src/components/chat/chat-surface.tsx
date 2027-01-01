@@ -49,10 +49,10 @@ import {
 } from "./chat-history-store";
 import { ChatMessages } from "./chat-messages";
 import {
+	type CachedConversationData,
 	CHAT_CACHE_GC_TIME,
 	CHAT_CONVERSATION_STALE_TIME,
 	CHAT_LIST_STALE_TIME,
-	type CachedConversationData,
 	type ConversationScrollAnchor,
 	chatQueryKeys,
 	clearUserChatQueries,
@@ -67,6 +67,7 @@ import {
 import { ChatConversationList, type ConversationMeta } from "./chat-sidebar";
 import type {
 	AssistantDisplayItem,
+	ChatDownloadWidget,
 	ChatErrorInfo,
 	ChatEvent,
 	ChatMessage,
@@ -124,6 +125,7 @@ function messageFromApi(
 			sources: m.sources,
 			steps: m.steps,
 			tagRanking: m.tagRanking,
+			downloads: m.downloads,
 			toolCalls: m.toolCalls,
 			toolCallId,
 		},
@@ -153,7 +155,8 @@ export function messagesToDisplay(messages: StoredMessage[]): DisplayItem[] {
 			if (
 				m.content.trim() !== "" ||
 				(m.sources && m.sources.length > 0) ||
-				m.tagRanking
+				m.tagRanking ||
+				m.downloads
 			) {
 				const steps =
 					m.steps && m.steps.length > 0 ? m.steps : pendingToolSteps;
@@ -166,6 +169,7 @@ export function messagesToDisplay(messages: StoredMessage[]): DisplayItem[] {
 					statusLines: steps,
 					sources: m.sources ?? [],
 					tagRanking: m.tagRanking ?? null,
+					downloads: m.downloads ?? null,
 				});
 			}
 		}
@@ -385,7 +389,8 @@ export function ChatSurface({
 			variant === "page" && typeof window !== "undefined"
 				? new URLSearchParams(window.location.search).get("c")?.trim() || null
 				: null;
-		const seedId = urlId ?? readActivePrefId(userId) ?? cachedList?.[0]?.id ?? null;
+		const seedId =
+			urlId ?? readActivePrefId(userId) ?? cachedList?.[0]?.id ?? null;
 		const cachedConv = seedId
 			? getCachedConversation(queryClient, userId, seedId)
 			: null;
@@ -404,7 +409,9 @@ export function ChatSurface({
 	const [activeId, setActiveIdState] = useState<string | null>(
 		() => initialHydration.activeId,
 	);
-	const [items, setItems] = useState<DisplayItem[]>(() => initialHydration.items);
+	const [items, setItems] = useState<DisplayItem[]>(
+		() => initialHydration.items,
+	);
 	const [history, setHistory] = useState<ChatMessage[]>(
 		() => initialHydration.history,
 	);
@@ -457,6 +464,7 @@ export function ChatSurface({
 	const streamSourcesRef = useRef<ChatSourceItem[]>([]);
 	const streamStepsRef = useRef<ChatToolStep[]>([]);
 	const streamTagRankingRef = useRef<ChatTagRankingWidget | null>(null);
+	const streamDownloadsRef = useRef<ChatDownloadWidget | null>(null);
 	const streamConvIdRef = useRef<string | null>(null);
 	const pendingStorageRefreshRef = useRef(false);
 	const initialConversationIdRef = useRef<string | null | undefined>(undefined);
@@ -596,6 +604,7 @@ export function ChatSurface({
 				sources: ChatSourceItem[] | null;
 				steps?: ChatToolStep[] | null;
 				tagRanking?: ChatTagRankingWidget | null;
+				downloads?: ChatDownloadWidget | null;
 				finishReason: string;
 			} | null,
 		) => {
@@ -619,7 +628,8 @@ export function ChatSurface({
 				assistant &&
 				(assistant.content.trim() !== "" ||
 					(assistant.sources && assistant.sources.length > 0) ||
-					!!assistant.tagRanking)
+					!!assistant.tagRanking ||
+					!!assistant.downloads)
 			) {
 				nextMessages.push({
 					id: newId(),
@@ -637,6 +647,7 @@ export function ChatSurface({
 							? assistant.steps
 							: null,
 					tagRanking: assistant.tagRanking ?? null,
+					downloads: assistant.downloads ?? null,
 				});
 			}
 			const updated: GuestConversation = {
@@ -814,10 +825,7 @@ export function ChatSurface({
 				const meta = data.conversation;
 				if (meta) {
 					updateUserConversations((prev) =>
-						sortConversations([
-							meta,
-							...prev.filter((c) => c.id !== meta.id),
-						]),
+						sortConversations([meta, ...prev.filter((c) => c.id !== meta.id)]),
 					);
 				}
 				if (
@@ -1148,6 +1156,7 @@ export function ChatSurface({
 					statusLines: [],
 					sources: [],
 					tagRanking: null,
+					downloads: null,
 				},
 			]);
 			const nextHistory: ChatMessage[] =
@@ -1162,6 +1171,7 @@ export function ChatSurface({
 			streamSourcesRef.current = [];
 			streamStepsRef.current = [];
 			streamTagRankingRef.current = null;
+			streamDownloadsRef.current = null;
 			streamConvIdRef.current = convId;
 			setBanner(null);
 			setBannerLink(false);
@@ -1257,11 +1267,19 @@ export function ChatSurface({
 						}));
 						return false;
 					case "widget":
-						streamTagRankingRef.current = event.widget;
-						updateAssistant(assistantId, (item) => ({
-							...item,
-							tagRanking: event.widget,
-						}));
+						if (event.widget.kind === "game_downloads") {
+							streamDownloadsRef.current = event.widget;
+							updateAssistant(assistantId, (item) => ({
+								...item,
+								downloads: event.widget as ChatDownloadWidget,
+							}));
+						} else {
+							streamTagRankingRef.current = event.widget;
+							updateAssistant(assistantId, (item) => ({
+								...item,
+								tagRanking: event.widget as ChatTagRankingWidget,
+							}));
+						}
 						return false;
 					case "delta":
 						deltaBufferRef.current += event.text;
@@ -1288,7 +1306,8 @@ export function ChatSurface({
 							const empty =
 								item.text.trim() === "" &&
 								item.sources.length === 0 &&
-								!item.tagRanking;
+								!item.tagRanking &&
+								!item.downloads;
 							return {
 								...item,
 								status: empty ? "no_results" : "done",
@@ -1310,6 +1329,7 @@ export function ChatSurface({
 								sources: streamSourcesRef.current,
 								steps: streamStepsRef.current,
 								tagRanking: streamTagRankingRef.current,
+								downloads: streamDownloadsRef.current,
 								finishReason: event.reason,
 							});
 						} else {
@@ -1603,12 +1623,14 @@ export function ChatSurface({
 					lastQuestionRef.current,
 					text.trim() !== "" ||
 						streamSourcesRef.current.length > 0 ||
-						streamTagRankingRef.current !== null
+						streamTagRankingRef.current !== null ||
+						streamDownloadsRef.current !== null
 						? {
 								content: text,
 								sources: streamSourcesRef.current,
 								steps: streamStepsRef.current,
 								tagRanking: streamTagRankingRef.current,
+								downloads: streamDownloadsRef.current,
 								finishReason: "aborted",
 							}
 						: null,

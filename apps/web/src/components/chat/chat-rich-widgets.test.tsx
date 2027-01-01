@@ -25,6 +25,15 @@ vi.mock("sonner", () => ({
 	}),
 }));
 
+const mockDwAcConst = vi.fn(async () => ({
+	success: true,
+	raw_url: "https://cdn.example.com/signed/clannad.7z",
+}));
+
+vi.mock("@web/server/game", () => ({
+	dwAcConst: (...args: unknown[]) => mockDwAcConst(...(args as [])),
+}));
+
 afterEach(cleanup);
 
 describe("ChatAssistantMessage 富交互卡片与步骤折叠栏", () => {
@@ -75,5 +84,75 @@ describe("ChatAssistantMessage 富交互卡片与步骤折叠栏", () => {
 		for (const link of tagLinks) {
 			expect(link.getAttribute("href")).toBe("/tags/g2");
 		}
+	});
+
+	it("渲染可视化文件下载卡片，点击下载按钮请求签名直链并打开下载", async () => {
+		const openSpy = vi
+			.spyOn(window, "open")
+			.mockImplementation(() => null as unknown as Window);
+
+		render(
+			<ChatAssistantMessage
+				question="CLANNAD 下载"
+				onRetry={() => {}}
+				item={{
+					id: "a2",
+					role: "assistant",
+					status: "done",
+					text: "已为你找到 [CLANNAD](/v4) 的可下载资源：\n\n直接点击下方按钮即可下载。",
+					statusLines: [
+						{
+							id: "s2",
+							tool: "get_game_downloads",
+							label: "获取下载文件：CLANNAD",
+						},
+					],
+					sources: [],
+					downloads: {
+						kind: "game_downloads",
+						title: "资源下载",
+						games: [
+							{
+								gameId: "v4",
+								title: "CLANNAD",
+								url: "/v4",
+								files: [
+									{
+										hash: "abc123",
+										name: "CLANNAD_HD_CN.7z",
+										path: "/Games/[vndb-v4]/CLANNAD_HD_CN.7z",
+										size: 1024 * 1024 * 512,
+										sizeText: "512.0MB",
+									},
+								],
+							},
+						],
+					},
+				}}
+			/>,
+		);
+
+		expect(screen.getByText("资源下载")).toBeTruthy();
+		expect(screen.getByText("CLANNAD_HD_CN.7z")).toBeTruthy();
+		expect(screen.getByText("512.0MB")).toBeTruthy();
+
+		const downloadBtn = screen.getByRole("button", { name: /下载/ });
+		fireEvent.click(downloadBtn);
+
+		await vi.waitFor(() => {
+			expect(mockDwAcConst).toHaveBeenCalledWith({
+				data: {
+					path: "/Games/[vndb-v4]/CLANNAD_HD_CN.7z",
+					game_id: "v4",
+				},
+			});
+			expect(openSpy).toHaveBeenCalledWith(
+				"https://cdn.example.com/signed/clannad.7z",
+				"_blank",
+				"noopener,noreferrer",
+			);
+		});
+
+		openSpy.mockRestore();
 	});
 });

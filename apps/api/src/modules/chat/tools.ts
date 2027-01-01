@@ -11,9 +11,15 @@ import {
   tags,
   zhtags,
 } from '@api/libs'
+import {
+  collectCloudreveFilesForGameId,
+  normalizeIndexedGameFiles,
+} from '@api/modules/cron/game-files'
 import { ViewsService } from '@api/modules/views/service'
 import { and, eq, ilike, inArray, isNull, or } from 'drizzle-orm'
 import {
+  type ChatDownloadGameGroup,
+  type ChatDownloadWidget,
   type ChatSourceItem,
   type ChatTagRankingWidget,
   normalizeSourceItem,
@@ -853,6 +859,180 @@ async function runGetHotGames(args: Record<string, unknown>): Promise<{
   }
 }
 
+async function runGetGameDownloads(
+  args: Record<string, unknown>,
+  indexName: string,
+): Promise<{
+  label: string
+  resultText: string
+  sources: ChatSourceItem[]
+  downloads?: ChatDownloadWidget
+}> {
+  const rawIds = Array.isArray(args.ids)
+    ? args.ids.map((x) => String(x ?? '').trim()).filter(Boolean)
+    : []
+  const rawNames = Array.isArray(args.names)
+    ? args.names.map((x) => String(x ?? '').trim()).filter(Boolean)
+    : []
+
+  const ids = [...new Set(rawIds)].slice(0, 6)
+  const names = [...new Set(rawNames)].slice(0, 6)
+  const labelTargets = [...names, ...ids].slice(0, 3)
+  const label =
+    labelTargets.length > 0
+      ? `获取下载文件：${labelTargets.join('、')}`
+      : '获取游戏下载文件'
+
+  if (ids.length === 0 && names.length === 0) {
+    return {
+      label,
+      resultText: '请提供游戏 ID（如 v17、kg28）或游戏名称以查询下载文件。',
+      sources: [],
+    }
+  }
+
+  const index = MeiliClient.index(indexName)
+  const retrieveFields = [
+    'id',
+    'titles_obj',
+    'titles',
+    'olang',
+    'images',
+    'rating',
+    'released_first',
+    'files',
+    'files_hash',
+  ]
+
+  const [byIds, byNames] = await Promise.all([
+    Promise.all(
+      ids.map((id) =>
+        index.getDocument(id, { fields: retrieveFields }).catch(() => null),
+      ),
+    ),
+    Promise.all(
+      names.map(async (name) => {
+        const res = await index
+          .search(normalizeSearchQuery(name), {
+            limit: 2,
+            attributesToRetrieve: retrieveFields,
+          })
+          .catch(() => ({ hits: [] as unknown[] }))
+        return Array.isArray(res.hits) ? res.hits : []
+      }),
+    ),
+  ])
+
+  const docMap = new Map<string, Record<string, unknown>>()
+  for (const doc of byIds) {
+    if (!doc || typeof doc !== 'object') continue
+    const rec = doc as Record<string, unknown>
+    const id = rec.id == null ? '' : String(rec.id)
+    if (id) docMap.set(id, rec)
+  }
+  for (const hits of byNames) {
+    for (const raw of hits) {
+      if (!raw || typeof raw !== 'object') continue
+      const rec = raw as Record<string, unknown>
+      const id = rec.id == null ? '' : String(rec.id)
+      if (id && !docMap.has(id)) docMap.set(id, rec)
+    }
+  }
+
+  if (docMap.size === 0) {
+    return {
+      label,
+      resultText: '站内未找到匹配的游戏条目，暂时无法提供下载文件列表。',
+      sources: [],
+    }
+  }
+
+  const sources: ChatSourceItem[] = []
+  const games: ChatDownloadGameGroup[] = []
+  const lines: string[] = []
+
+  const entries = [...docMap.entries()].slice(0, 6)
+  const resolvedList = await Promise.all(
+    entries.map(async ([id, doc]) => {
+      const src = normalizeSourceItem(doc)
+      const titlesObj = Array.isArray(doc.titles_obj)
+        ? (doc.titles_obj as Array<{
+            lang?: string | null
+            title?: string | null
+          }>)
+        : []
+      const olang = typeof doc.olang === 'string' ? doc.olang : null
+      const title = pickPreferredTitle(titlesObj, olang, id)
+
+      // 优先读取 Meilisearch 索引中已缓存的哈希文件列表；
+      // 若该条目尚未完成含文件列表的索引重建，则实时回退拉取 Cloudreve 目录。
+      let files = normalizeIndexedGameFiles(doc.files)
+      const hasIndexedHash =
+        typeof doc.files_hash === 'string' && doc.files_hash.trim().length > 0
+      if (files.length === 0 && !hasIndexedHash) {
+        const live = await collectCloudreveFilesForGameId(id).catch(() => null)
+        if (live?.files.length) {
+          files = live.files
+        }
+      }
+      return { id, src, title, files }
+    }),
+  )
+
+  for (const item of resolvedList) {
+    if (item.src) sources.push(item.src)
+    const url = item.src?.url ?? `/${item.id}`
+    if (item.files.length > 0) {
+      games.push({
+        gameId: item.id,
+        title: item.title,
+        url,
+        coverUrl: item.src?.coverUrl ?? null,
+        files: item.files.slice(0, 50).map((f) => ({
+          hash: f.hash,
+          name: f.name,
+          path: f.path,
+          size: f.size,
+          sizeText: f.sizeText,
+          ...(f.relativePath && f.relativePath !== f.name
+            ? { relativePath: f.relativePath }
+            : {}),
+        })),
+      })
+      const preview = item.files
+        .slice(0, 12)
+        .map((f) => `${f.name} (${f.sizeText})`)
+        .join('；')
+      const more =
+        item.files.length > 12 ? ` 等共 ${item.files.length} 个文件` : ''
+      lines.push(
+        `- [${item.title}](${url})（共 ${item.files.length} 个可下载文件）：${preview}${more}`,
+      )
+    } else {
+      lines.push(`- [${item.title}](${url})：网盘目录中暂未检测到可下载文件。`)
+    }
+  }
+
+  const downloads: ChatDownloadWidget | undefined =
+    games.length > 0
+      ? {
+          kind: 'game_downloads',
+          title: '资源下载',
+          games,
+        }
+      : undefined
+
+  return {
+    label,
+    resultText:
+      games.length > 0
+        ? `已获取可下载文件列表（前端已渲染可视化下载按钮卡片，无需编造直链）：\n${lines.join('\n')}`
+        : `未获取到可下载文件：\n${lines.join('\n')}`,
+    sources,
+    downloads,
+  }
+}
+
 /**
  * 并行执行大模型在同一轮发出的全部工具调用（每个工具内部的多关键词同样 Promise.all 并行），
  * 避免“每个工具调用都单独往返一次大模型”。
@@ -936,6 +1116,17 @@ export async function executeToolCallsParallel(
             sources: out.sources,
           }
         }
+        if (call.name === 'get_game_downloads') {
+          const out = await runGetGameDownloads(args, options.indexName)
+          return {
+            toolCallId: call.id,
+            toolName: call.name,
+            step: { id: call.id, tool: call.name, label: out.label },
+            resultText: out.resultText,
+            sources: out.sources,
+            downloads: out.downloads,
+          }
+        }
         return {
           toolCallId: call.id,
           toolName: call.name,
@@ -989,5 +1180,16 @@ function previewLabelForTool(
       : '查询作品详情'
   }
   if (name === 'get_hot_games') return '查询本周热门游戏榜'
+  if (name === 'get_game_downloads') {
+    const targets = [
+      ...(Array.isArray(args.names) ? args.names : []),
+      ...(Array.isArray(args.ids) ? args.ids : []),
+    ]
+      .map((x) => String(x ?? '').trim())
+      .filter(Boolean)
+    return targets.length > 0
+      ? `获取下载文件：${targets.join('、')}`
+      : '获取游戏下载文件'
+  }
   return `执行 ${name}`
 }
