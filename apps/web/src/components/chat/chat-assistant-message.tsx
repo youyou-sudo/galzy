@@ -7,7 +7,118 @@ import { ChatMessageActions } from "./chat-message-actions";
 import { ChatSources } from "./chat-sources";
 import { ChatStatusLine } from "./chat-status-line";
 import { ChatTagRankingCard } from "./chat-tag-ranking";
-import type { AssistantDisplayItem } from "./chat-types";
+import type { AssistantDisplayItem, ChatDownloadWidget } from "./chat-types";
+
+function normalizeFileToken(input: string): string {
+	return input
+		.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+		.replace(/[`*_~]/g, "")
+		.replace(/[－—–]/g, "-")
+		.replace(/\s+/g, "")
+		.toLowerCase();
+}
+
+function collectDownloadFileTokens(downloads: ChatDownloadWidget): string[] {
+	const tokens = new Set<string>();
+	for (const game of downloads.games) {
+		for (const file of game.files) {
+			const full = normalizeFileToken(file.name);
+			if (full.length >= 4) tokens.add(full);
+			const dotIdx = file.name.lastIndexOf(".");
+			if (dotIdx > 0) {
+				const stem = normalizeFileToken(file.name.slice(0, dotIdx));
+				if (stem.length >= 6) tokens.add(stem);
+			}
+		}
+	}
+	return [...tokens];
+}
+
+function lineMatchesDownloadFile(line: string, tokens: string[]): boolean {
+	const normalized = normalizeFileToken(line);
+	if (!normalized) return false;
+	return tokens.some((token) => normalized.includes(token));
+}
+
+function isTableSeparatorLine(line: string): boolean {
+	const trimmed = line.trim();
+	if (!trimmed.includes("|")) return false;
+	return /^\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/.test(trimmed);
+}
+
+/**
+ * 当可视化下载卡片已渲染时，移除模型在正文中重复输出的同款文件 Markdown 表格或纯文件清单，
+ * 避免文件列表出现两次并打乱排版；保留版本说明、解压提示等非重复内容。
+ */
+export function stripDuplicateDownloadFileLists(
+	text: string,
+	downloads?: ChatDownloadWidget | null,
+): string {
+	if (!text || !downloads) return text;
+	const tokens = collectDownloadFileTokens(downloads);
+	if (tokens.length === 0) return text;
+
+	const lines = text.split("\n");
+	const out: string[] = [];
+	let i = 0;
+
+	while (i < lines.length) {
+		// 1. 检测 Markdown 表格块（表头 + 分隔行 + 若干数据行）
+		if (
+			i + 1 < lines.length &&
+			lines[i].includes("|") &&
+			isTableSeparatorLine(lines[i + 1])
+		) {
+			let end = i + 2;
+			while (end < lines.length && lines[end].trim().includes("|")) {
+				end++;
+			}
+			const dataRows = lines
+				.slice(i + 2, end)
+				.filter((l) => l.trim().length > 0);
+			const matchedRows = dataRows.filter((row) =>
+				lineMatchesDownloadFile(row, tokens),
+			).length;
+			const isDuplicateTable =
+				dataRows.length > 0 &&
+				(matchedRows >= 2 || matchedRows / dataRows.length >= 0.5);
+			if (isDuplicateTable) {
+				i = end;
+				continue;
+			}
+			out.push(...lines.slice(i, end));
+			i = end;
+			continue;
+		}
+
+		// 2. 检测整段都在重复列文件名的无序/有序列表块
+		if (/^\s*(?:[-*+]|\d+\.)\s+/.test(lines[i])) {
+			let end = i;
+			while (end < lines.length && /^\s*(?:[-*+]|\d+\.)\s+/.test(lines[end])) {
+				end++;
+			}
+			const listLines = lines.slice(i, end);
+			const allMatch =
+				listLines.length > 0 &&
+				listLines.every((l) => lineMatchesDownloadFile(l, tokens));
+			if (allMatch) {
+				i = end;
+				continue;
+			}
+			out.push(...listLines);
+			i = end;
+			continue;
+		}
+
+		out.push(lines[i]);
+		i++;
+	}
+
+	return out
+		.join("\n")
+		.replace(/\n{3,}/g, "\n\n")
+		.trim();
+}
 
 type Props = {
 	item: AssistantDisplayItem;
@@ -57,7 +168,11 @@ export function ChatAssistantMessage({ item, question, onRetry }: Props) {
 		!!item.downloads && item.downloads.games.some((g) => g.files.length > 0);
 	const hasRichWidget = showSources || showTagRanking || showDownloads;
 
-	const { intro, rest } = splitIntroAndRest(item.text, hasRichWidget);
+	const displayText = showDownloads
+		? stripDuplicateDownloadFileLists(item.text, item.downloads)
+		: item.text;
+
+	const { intro, rest } = splitIntroAndRest(displayText, hasRichWidget);
 	const linkedIntro = intro
 		? linkifyChatEntities(intro, {
 				sources: item.sources,
@@ -76,10 +191,10 @@ export function ChatAssistantMessage({ item, question, onRetry }: Props) {
 			{showTagRanking && item.tagRanking ? (
 				<ChatTagRankingCard widget={item.tagRanking} />
 			) : null}
+			{showSources ? <ChatSources items={item.sources} /> : null}
 			{showDownloads && item.downloads ? (
 				<ChatDownloadCard widget={item.downloads} />
 			) : null}
-			{showSources ? <ChatSources items={item.sources} /> : null}
 		</>
 	) : null;
 

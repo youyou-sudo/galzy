@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ChatAssistantMessage } from "./chat-assistant-message";
+import {
+	ChatAssistantMessage,
+	stripDuplicateDownloadFileLists,
+} from "./chat-assistant-message";
 
 vi.mock("@web/lib/nav", () => ({
 	Link: ({
@@ -154,5 +157,107 @@ describe("ChatAssistantMessage 富交互卡片与步骤折叠栏", () => {
 		});
 
 		openSpy.mockRestore();
+	});
+
+	it("下载卡片已渲染时自动移除正文中重复的文件 Markdown 表格与纯文件清单，并保留小提示", () => {
+		const downloads = {
+			kind: "game_downloads" as const,
+			title: "资源下载",
+			games: [
+				{
+					gameId: "v999",
+					title: "女仆教育",
+					url: "/v999",
+					files: [
+						{
+							hash: "h1",
+							name: "【补丁】【机翻】【PC】Gemini Neon 翻译补丁.7z",
+							path: "/Games/[vndb-v999]/【补丁】【机翻】【PC】Gemini Neon 翻译补丁.7z",
+							size: 139146035,
+							sizeText: "132.7MB",
+						},
+						{
+							hash: "h2",
+							name: "【KRKR模拟器版】女仆教育.7z",
+							path: "/Games/[vndb-v999]/【KRKR模拟器版】女仆教育.7z",
+							size: 2147483648,
+							sizeText: "2.0GB",
+						},
+						{
+							hash: "h3",
+							name: "【PC 生肉】【原版】メイド教育－没落貴族・瑠璃川椿とメイドたち－.7z",
+							path: "/Games/[vndb-v999]/【PC 生肉】【原版】メイド教育－没落貴族・瑠璃川椿とメイドたち－.7z",
+							size: 4831838208,
+							sizeText: "4.5GB",
+						},
+					],
+				},
+			],
+		};
+
+		const rawText = [
+			"查好啦喵！[女仆教育](/v999) 共有 3 个可下载文件，点按钮就能拿到喵：",
+			"",
+			"| 文件 | 说明 | 大小 |",
+			"| --- | --- | --- |",
+			"| 【补丁】【机翻】【PC】Gemini Neon 翻译补丁.7z | 给 PC 原版打的中文机翻补丁 | 132.7MB |",
+			"| 【KRKR模拟器版】女仆教育.7z | 手机端 KRKR 模拟器直接能跑的打包版 | 2.0GB |",
+			"| 【PC 生肉】【原版】メイド教育－没落貴族・瑠璃川椿とメイドたち－.7z | PC 原版生肉，需要配上面的补丁 | 4.5GB |",
+			"",
+			"几点小提示喵：",
+			"- 手机端直接下载 KRKR 版即可",
+			"- PC 端下载原版生肉后覆盖中文补丁",
+		].join("\n");
+
+		const stripped = stripDuplicateDownloadFileLists(rawText, downloads);
+		expect(stripped).not.toContain("| 文件 | 说明 | 大小 |");
+		expect(stripped).not.toContain("Gemini Neon 翻译补丁.7z");
+		expect(stripped).toContain("几点小提示喵：");
+		expect(stripped).toContain("手机端直接下载 KRKR 版即可");
+
+		const { container } = render(
+			<ChatAssistantMessage
+				question="你能给我这个游戏的文件吗"
+				onRetry={() => {}}
+				item={{
+					id: "a3",
+					role: "assistant",
+					status: "done",
+					text: rawText,
+					statusLines: [],
+					sources: [
+						{
+							id: "v999",
+							titles_obj: [{ lang: "zh-Hans", title: "女仆教育" }],
+							olang: "ja",
+							coverUrl: null,
+							rating: null,
+							releasedFirst: "2026-12-25",
+							url: "/v999",
+						},
+					],
+					downloads,
+				}}
+			/>,
+		);
+
+		// 文件名仅在下载卡片中出现一次，不会在正文表格里再出现一次
+		expect(screen.getAllByText("【KRKR模拟器版】女仆教育.7z").length).toBe(1);
+		expect(container.querySelector("table")).toBeNull();
+		expect(screen.getByText(/几点小提示喵/)).toBeTruthy();
+
+		// 作品封面卡片位于下载卡片之前，避免把封面插在下载卡片和提示之间
+		const sourcesEl = container.querySelector("[data-chat-sources]");
+		const downloadsEl = container.querySelector("[data-chat-downloads]");
+		expect(sourcesEl).toBeTruthy();
+		expect(downloadsEl).toBeTruthy();
+		expect(
+			Boolean(
+				sourcesEl &&
+					downloadsEl &&
+					sourcesEl.compareDocumentPosition(downloadsEl) &
+						Node.DOCUMENT_POSITION_FOLLOWING,
+			),
+		).toBe(true);
 	});
 });

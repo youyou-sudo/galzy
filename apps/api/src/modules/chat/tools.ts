@@ -1026,7 +1026,7 @@ async function runGetGameDownloads(
     label,
     resultText:
       games.length > 0
-        ? `已获取可下载文件列表（前端已渲染可视化下载按钮卡片，无需编造直链）：\n${lines.join('\n')}`
+        ? `已获取可下载文件列表（前端已自动渲染包含完整文件名、大小与「复制」「下载」按钮的可视化下载卡片。严禁在回复正文中再用 Markdown 表格或列表重复列出文件名与大小，只需简短引出并按需补充版本区别或安装提示，也不要编造直链）：\n${lines.join('\n')}`
         : `未获取到可下载文件：\n${lines.join('\n')}`,
     sources,
     downloads,
