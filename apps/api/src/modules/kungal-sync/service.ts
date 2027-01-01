@@ -61,6 +61,148 @@ const WALKTHROUGH_LOCAL_BATCH = 500
 const WALKTHROUGH_DELETE_BATCH = 500
 
 /**
+ * 将一批已解析的 Kungal 作品写入 galrc_kungal_works / galrc_kungal_work_titles / galrc_external_ids。
+ *
+ * 全量/增量同步与后台手动按 ID 抓取共用同一套逻辑：
+ * - 补拉单作品详情的完整多语言标题与别名（列表接口不含 titles）
+ * - 规避 vndb_id 唯一索引冲突与批内重复 work.id
+ * - 落库后同步登记 kungal/refs → vndb 外部别名
+ */
+async function upsertKungalWorksBatch(
+  batch: Array<[string | null, KungalWorkItem]>,
+): Promise<{
+  upserted: number
+  aliases: number
+  syncedWorks: Array<{ id: string; vndbId: string | null }>
+  aliasError?: unknown
+}> {
+  if (batch.length === 0) {
+    return { upserted: 0, aliases: 0, syncedWorks: [] }
+  }
+  const detailTitlesMap = await KungalClient.fetchWorkTitlesByIds(
+    batch.map(([, item]) => String(item.id)),
+  )
+  const normalized = batch.map(([vid, item]) => {
+    const detailTitles = detailTitlesMap.get(String(item.id))
+    return normalizeWork(
+      detailTitles ? { ...item, titles: detailTitles } : item,
+      vid,
+    )
+  })
+
+  const anchors = normalized
+    .map(({ work }) => work.vndbId)
+    .filter((v): v is string => v !== null)
+  const anchorOwner = new Map<string, string>()
+  if (anchors.length > 0) {
+    const existing = await db
+      .select({ id: kungalWorks.id, vndbId: kungalWorks.vndbId })
+      .from(kungalWorks)
+      .where(inArray(kungalWorks.vndbId, anchors))
+    for (const row of existing) {
+      if (row.vndbId) anchorOwner.set(row.vndbId, row.id)
+    }
+  }
+  const seenAnchors = new Set<string>()
+  const seenWorkIds = new Set<string>()
+  const kept = normalized.filter(({ work }) => {
+    if (seenWorkIds.has(work.id)) {
+      console.warn(`⚠️ Kungal work ${work.id} 在本批重复出现，跳过`)
+      return false
+    }
+    const anchor = work.vndbId
+    if (!anchor) {
+      seenWorkIds.add(work.id)
+      return true
+    }
+    const owner = anchorOwner.get(anchor)
+    if (owner !== undefined && owner !== work.id) {
+      console.warn(
+        `⚠️ Kungal 锚点冲突：work ${work.id} 的 ${anchor} 已被 ${owner} 占用，跳过`,
+      )
+      return false
+    }
+    if (seenAnchors.has(anchor)) return false
+    seenAnchors.add(anchor)
+    seenWorkIds.add(work.id)
+    return true
+  })
+
+  const works = kept.map(({ work }) => ({
+    ...work,
+    refs: jsonbArray(work.refs),
+    syncedAt: new Date(),
+  }))
+  const titles = kept.flatMap(({ titles }) => titles)
+  const batchIds = kept.map(({ work }) => work.id)
+  if (works.length > 0) {
+    await db.transaction(async (tx) => {
+      await tx
+        .insert(kungalWorks)
+        .values(works)
+        .onConflictDoUpdate({
+          target: kungalWorks.id,
+          set: {
+            vndbId: sql`excluded.vndb_id`,
+            olang: sql`excluded.olang`,
+            medium: sql`excluded.medium`,
+            contentRating: sql`excluded.content_rating`,
+            releasedFirst: sql`excluded.released_first`,
+            displayName: sql`excluded.display_name`,
+            coverUrl: sql`excluded.cover_url`,
+            coverWidth: sql`excluded.cover_width`,
+            coverHeight: sql`excluded.cover_height`,
+            coverThumbhash: sql`excluded.cover_thumbhash`,
+            intro: sql`excluded.intro`,
+            localized: sql`excluded.localized`,
+            covers: sql`excluded.covers`,
+            intros: sql`excluded.intros`,
+            ratings: sql`excluded.ratings`,
+            refs: sql`excluded.refs`,
+            syncedAt: sql`excluded.synced_at`,
+          },
+        })
+      await tx
+        .delete(kungalWorkTitles)
+        .where(inArray(kungalWorkTitles.workId, batchIds))
+      if (titles.length > 0) await tx.insert(kungalWorkTitles).values(titles)
+    })
+  }
+
+  let aliases = 0
+  let aliasError: unknown
+  const aliasPairs = kept.flatMap(({ work }) => {
+    if (!work.vndbId) return []
+    return [
+      {
+        kind: 'kungal',
+        externalId: work.id,
+        canonicalVid: work.vndbId,
+      },
+      ...refsToAliasPairs(parseRefs(work.refs), work.vndbId),
+    ]
+  })
+  if (aliasPairs.length > 0) {
+    try {
+      await linkAliases(aliasPairs)
+      aliases = aliasPairs.length
+    } catch (err) {
+      aliasError = err
+    }
+  }
+
+  return {
+    upserted: works.length,
+    aliases,
+    syncedWorks: kept.map(({ work }) => ({
+      id: work.id,
+      vndbId: work.vndbId,
+    })),
+    aliasError,
+  }
+}
+
+/**
  * 攻略 upsert 的 set 子句。
  *
  * 拆成两份：只有拿到 chart 的那批才写 chart 列。否则「只拿到列表行」的一批
@@ -1364,140 +1506,17 @@ export const KungalSync = {
     for (let i = 0; i < entries.length; i += RESOLVE_BATCH) {
       const batch = entries.slice(i, i + RESOLVE_BATCH)
       try {
-        // 批量列表接口（refs= / ids=）不下发 titles 数组，补拉单作品详情的完整标题（含别名/同语言多标题）。
-        // 单条详情失败会在 fetchWorkTitlesByIds 内静默降级回退 localized，不打断整批入库。
-        const detailTitlesMap = await KungalClient.fetchWorkTitlesByIds(
-          batch.map(([, item]) => String(item.id)),
-        )
-        // vid 为 null 的是 kungal-only 通道（网盘只有 [kungal-X] 目录）：
-        // vndbId 只由 refs 裁定，接不到就是纯 kungal 条目。
-        const normalized = batch.map(([vid, item]) => {
-          const detailTitles = detailTitlesMap.get(String(item.id))
-          return normalizeWork(
-            detailTitles ? { ...item, titles: detailTitles } : item,
-            vid,
+        const res = await upsertKungalWorksBatch(batch)
+        upserted += res.upserted
+        syncedWorkIds.push(...res.syncedWorks.map((w) => w.id))
+        aliases += res.aliases
+        if (res.aliasError) {
+          // 别名失败不计入 errors（作品本身已落库），但明细要留痕
+          failures.add(`锚点别名批 ${i / RESOLVE_BATCH + 1}`, res.aliasError, 0)
+          console.error(
+            `❌ Kungal alias batch ${i / RESOLVE_BATCH + 1} failed:`,
+            res.aliasError,
           )
-        })
-
-        // galrc_kungal_works.vndb_id 上有唯一索引（见迁移 0021）：同一 VNDB 锚点
-        // 只允许一行。若本批某个 work 与库中另一 work 共用锚点，直接 upsert 会抛
-        // 23505 让整批失败；先把这类冲突条目剔除（保留库中已有行），并做批内锚点
-        // 去重，避免一条脏数据拖垮整批同步。
-        const anchors = normalized
-          .map(({ work }) => work.vndbId)
-          .filter((v): v is string => v !== null)
-        const anchorOwner = new Map<string, string>()
-        if (anchors.length > 0) {
-          const existing = await db
-            .select({ id: kungalWorks.id, vndbId: kungalWorks.vndbId })
-            .from(kungalWorks)
-            .where(inArray(kungalWorks.vndbId, anchors))
-          for (const row of existing) {
-            if (row.vndbId) anchorOwner.set(row.vndbId, row.id)
-          }
-        }
-        const seenAnchors = new Set<string>()
-        // 同一个 kungal work.id 可能被两个不同的 vid 解析到（resolved 以 vid 为键，
-        // 而 vndbId 用的是各自的请求 vid，所以锚点去重抓不到）。若两条都留下：
-        // 1) works 的 `ON CONFLICT (id) DO UPDATE` 会在同一语句内二次命中同一行，
-        //    Postgres 直接报 21000 `cannot affect row a second time`；
-        // 2) titles 会写入重复的 (work_id, lang, title)，命中唯一索引 23505。
-        // 因此这里再按 work.id 去重（保留首条）。
-        const seenWorkIds = new Set<string>()
-        const kept = normalized.filter(({ work }) => {
-          if (seenWorkIds.has(work.id)) {
-            console.warn(`⚠️ Kungal work ${work.id} 在本批重复出现，跳过`)
-            return false
-          }
-          const anchor = work.vndbId
-          if (!anchor) {
-            seenWorkIds.add(work.id)
-            return true
-          }
-          const owner = anchorOwner.get(anchor)
-          if (owner !== undefined && owner !== work.id) {
-            console.warn(
-              `⚠️ Kungal 锚点冲突：work ${work.id} 的 ${anchor} 已被 ${owner} 占用，跳过`,
-            )
-            return false
-          }
-          if (seenAnchors.has(anchor)) return false
-          seenAnchors.add(anchor)
-          seenWorkIds.add(work.id)
-          return true
-        })
-        const works = kept.map(({ work }) => ({
-          ...work,
-          // refs 必须是「真 jsonb 数组」：直接传数组会被 drizzle 串化 + bun 再编码
-          // 成 jsonb 字符串（历史 bug），这里显式走 ::text::jsonb。
-          refs: jsonbArray(work.refs),
-          syncedAt: new Date(),
-        }))
-        const titles = kept.flatMap(({ titles }) => titles)
-        const batchIds = kept.map(({ work }) => work.id)
-        if (works.length > 0) {
-          await db.transaction(async (tx) => {
-            await tx
-              .insert(kungalWorks)
-              .values(works)
-              .onConflictDoUpdate({
-                target: kungalWorks.id,
-                set: {
-                  vndbId: sql`excluded.vndb_id`,
-                  olang: sql`excluded.olang`,
-                  medium: sql`excluded.medium`,
-                  contentRating: sql`excluded.content_rating`,
-                  releasedFirst: sql`excluded.released_first`,
-                  displayName: sql`excluded.display_name`,
-                  coverUrl: sql`excluded.cover_url`,
-                  coverWidth: sql`excluded.cover_width`,
-                  coverHeight: sql`excluded.cover_height`,
-                  coverThumbhash: sql`excluded.cover_thumbhash`,
-                  intro: sql`excluded.intro`,
-                  localized: sql`excluded.localized`,
-                  covers: sql`excluded.covers`,
-                  intros: sql`excluded.intros`,
-                  ratings: sql`excluded.ratings`,
-                  refs: sql`excluded.refs`,
-                  syncedAt: sql`excluded.synced_at`,
-                },
-              })
-            await tx
-              .delete(kungalWorkTitles)
-              .where(inArray(kungalWorkTitles.workId, batchIds))
-            if (titles.length > 0)
-              await tx.insert(kungalWorkTitles).values(titles)
-          })
-        }
-        upserted += works.length
-        syncedWorkIds.push(...kept.map(({ work }) => work.id))
-
-        // 锚点别名（kungal work id + refs 外部锚点 → vndb）：每批一条 upsert。
-        // 保证旧 /kgX 链接永久可解析、bangumi/dlsite/… 等外部 id 归一到 vndb；
-        // 只登记本批真正落库的 work，失败不影响已提交的 works。
-        const aliasPairs = kept.flatMap(({ work }) => {
-          if (!work.vndbId) return []
-          return [
-            {
-              kind: 'kungal',
-              externalId: work.id,
-              canonicalVid: work.vndbId,
-            },
-            ...refsToAliasPairs(parseRefs(work.refs), work.vndbId),
-          ]
-        })
-        if (aliasPairs.length > 0) {
-          try {
-            await linkAliases(aliasPairs)
-            aliases += aliasPairs.length
-          } catch (err) {
-            // 别名失败不计入 errors（作品本身已落库），但明细要留痕
-            failures.add(`锚点别名批 ${i / RESOLVE_BATCH + 1}`, err, 0)
-            console.error(
-              `❌ Kungal alias batch ${i / RESOLVE_BATCH + 1} failed:`,
-              err,
-            )
-          }
         }
       } catch (err) {
         errors += batch.length
@@ -1574,6 +1593,183 @@ export const KungalSync = {
       `✅ Kungal ${type} 同步完成: upsert ${upserted}, 失败 ${errors}, 别名 ${aliases}`,
     )
     await purgeAfterSync()
+  },
+
+  /**
+   * 仅向 Kungal API 解析指定 VNDB ID / Kungal ID 的作品数据与跨渠道 ID 关联，**不写库**。
+   * 供后台「手动抓取指定条目」先拿双渠道 ID 去 Cloudreve 并行查目录，确认网盘存在后再落库。
+   */
+  async resolveWorksByIds({
+    vndbIds = [],
+    kungalIds = [],
+  }: {
+    vndbIds?: string[]
+    kungalIds?: string[]
+  }): Promise<{
+    resolvedByVndb: Map<string, KungalWorkItem>
+    resolvedByKungal: Map<string, KungalWorkItem>
+    vndbToKungalId: Map<string, string>
+    kungalToVndbId: Map<string, string>
+    kungalCanonicalId: Map<string, string>
+    errors: string[]
+  }> {
+    const cleanVndb = [
+      ...new Set(
+        vndbIds
+          .map((v) => v.trim().toLowerCase())
+          .filter((v) => /^v\d+$/.test(v)),
+      ),
+    ]
+    const cleanKungal = [
+      ...new Set(kungalIds.map((id) => id.trim()).filter(Boolean)),
+    ]
+    const resolvedByVndb = new Map<string, KungalWorkItem>()
+    const resolvedByKungal = new Map<string, KungalWorkItem>()
+    const vndbToKungalId = new Map<string, string>()
+    const kungalToVndbId = new Map<string, string>()
+    const kungalCanonicalId = new Map<string, string>()
+    const errors: string[] = []
+    if (cleanVndb.length === 0 && cleanKungal.length === 0) {
+      return {
+        resolvedByVndb,
+        resolvedByKungal,
+        vndbToKungalId,
+        kungalToVndbId,
+        kungalCanonicalId,
+        errors,
+      }
+    }
+
+    try {
+      assertKungalKey()
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : String(err))
+      return {
+        resolvedByVndb,
+        resolvedByKungal,
+        vndbToKungalId,
+        kungalToVndbId,
+        kungalCanonicalId,
+        errors,
+      }
+    }
+
+    const [byVndb, byKungal] = await Promise.all([
+      cleanVndb.length > 0
+        ? KungalClient.resolveWorksByVndbIds(cleanVndb).catch((err) => {
+            errors.push(
+              `Kungal(VNDB反查)失败: ${err instanceof Error ? err.message : String(err)}`,
+            )
+            return new Map<string, KungalWorkItem>()
+          })
+        : Promise.resolve(new Map<string, KungalWorkItem>()),
+      cleanKungal.length > 0
+        ? KungalClient.resolveWorksByKungalIds(cleanKungal).catch((err) => {
+            errors.push(
+              `Kungal(ID查询)失败: ${err instanceof Error ? err.message : String(err)}`,
+            )
+            return new Map<string, KungalWorkItem>()
+          })
+        : Promise.resolve(new Map<string, KungalWorkItem>()),
+    ])
+
+    for (const [vid, item] of byVndb) {
+      const key = vid.toLowerCase()
+      const workId = String(item.id)
+      resolvedByVndb.set(key, item)
+      vndbToKungalId.set(key, workId)
+      kungalToVndbId.set(workId.toLowerCase(), key)
+      kungalCanonicalId.set(workId.toLowerCase(), workId)
+    }
+    for (const [reqId, item] of byKungal) {
+      const reqKey = reqId.toLowerCase()
+      const workId = String(item.id)
+      resolvedByKungal.set(reqKey, item)
+      kungalCanonicalId.set(reqKey, workId)
+      kungalCanonicalId.set(workId.toLowerCase(), workId)
+      const vid = extractVndbRef(item.refs)?.toLowerCase()
+      if (vid) {
+        kungalToVndbId.set(reqKey, vid)
+        kungalToVndbId.set(workId.toLowerCase(), vid)
+        if (!vndbToKungalId.has(vid)) vndbToKungalId.set(vid, workId)
+      }
+    }
+
+    return {
+      resolvedByVndb,
+      resolvedByKungal,
+      vndbToKungalId,
+      kungalToVndbId,
+      kungalCanonicalId,
+      errors,
+    }
+  },
+
+  /**
+   * 将已解析的 Kungal 作品条目批量落库（作品本体 + 多语言标题 + 外部别名）。
+   */
+  async upsertResolvedWorks(
+    entries: Array<[string | null, KungalWorkItem]>,
+  ): Promise<{
+    syncedWorkIds: string[]
+    errors: string[]
+  }> {
+    const syncedWorkIds: string[] = []
+    const errors: string[] = []
+    if (entries.length === 0) return { syncedWorkIds, errors }
+
+    for (let i = 0; i < entries.length; i += RESOLVE_BATCH) {
+      const batch = entries.slice(i, i + RESOLVE_BATCH)
+      try {
+        const res = await upsertKungalWorksBatch(batch)
+        for (const work of res.syncedWorks) {
+          syncedWorkIds.push(work.id)
+        }
+        if (res.aliasError) {
+          errors.push(
+            `Kungal 别名写入失败: ${res.aliasError instanceof Error ? res.aliasError.message : String(res.aliasError)}`,
+          )
+        }
+      } catch (err) {
+        errors.push(
+          `Kungal 作品写入失败: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
+    }
+    return { syncedWorkIds, errors }
+  },
+
+  /**
+   * 按指定 VNDB ID 或 Kungal work ID 同步 Kungal 作品元数据（作品本体 + 多语言标题 + 外部别名）。
+   */
+  async syncWorksByIds({
+    vndbIds = [],
+    kungalIds = [],
+  }: {
+    vndbIds?: string[]
+    kungalIds?: string[]
+  }): Promise<{
+    syncedWorkIds: string[]
+    vndbToKungalId: Map<string, string>
+    kungalToVndbId: Map<string, string>
+    kungalCanonicalId: Map<string, string>
+    errors: string[]
+  }> {
+    const resolved = await this.resolveWorksByIds({ vndbIds, kungalIds })
+    const entries: Array<[string | null, KungalWorkItem]> = [
+      ...resolved.resolvedByVndb.entries(),
+      ...[...resolved.resolvedByKungal.values()].map(
+        (item): [string | null, KungalWorkItem] => [null, item],
+      ),
+    ]
+    const writeRes = await this.upsertResolvedWorks(entries)
+    return {
+      syncedWorkIds: writeRes.syncedWorkIds,
+      vndbToKungalId: resolved.vndbToKungalId,
+      kungalToVndbId: resolved.kungalToVndbId,
+      kungalCanonicalId: resolved.kungalCanonicalId,
+      errors: [...resolved.errors, ...writeRes.errors],
+    }
   },
 
   /** delta 阶段 2.5 入口：消费 redirects feed；失败只记日志，不打断本次同步。 */

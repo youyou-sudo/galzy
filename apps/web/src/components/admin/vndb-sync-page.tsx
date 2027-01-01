@@ -377,10 +377,19 @@ export default function RouteComponent() {
 			return data;
 		},
 		affects: [adminKeys.vndbSyncCloudreve()],
-		successMessage: (data) =>
-			data && "notFound" in data && data.notFound.length > 0
-				? `抓取完成，${data.notFound.length} 个 ID 未找到目录`
-				: "抓取完成",
+		successMessage: (data) => {
+			if (!data || !("notFound" in data)) return "抓取完成";
+			const foundCount = data.requested.filter(
+				(r) => r.folders.length > 0,
+			).length;
+			if (foundCount === 0 && data.notFound.length > 0) {
+				return `未在网盘找到对应目录（${data.notFound.length} 个 ID），已跳过入库`;
+			}
+			if (data.notFound.length > 0) {
+				return `已入库 ${foundCount} 个条目并更新索引，${data.notFound.length} 个 ID 未找到目录已跳过`;
+			}
+			return `抓取完成，已入库并写入索引（${data.meiliDocs} 条）`;
+		},
 		errorMessage: (error) => `手动抓取失败：${describeError(error)}`,
 		onSuccess: (data) => setManualResult(data ?? null),
 	});
@@ -762,8 +771,10 @@ export default function RouteComponent() {
 						<div className="flex flex-col gap-1">
 							<p className="text-sm font-medium">手动抓取指定条目</p>
 							<p className="text-xs text-muted-foreground">
-								全量同步漏掉的目录在这里按 ID 精确抓取：多个 ID
-								用逗号分隔，只写入、不删除任何条目。
+								按 ID 精确抓取 Cloudreve 目录并同步元数据：输入 VNDB ID
+								时同步拉取 VNDB 与关联 Kungal 信息（Kungal 优先、无则回退
+								VNDB）；输入 Kungal ID 时仅拉取 Kungal 信息，若含 VNDB 锚点仍按
+								VNDB 路由。多个 ID 用逗号分隔，只写入、不删除任何条目。
 							</p>
 						</div>
 						<div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -829,6 +840,15 @@ function ManualSyncReport({ result }: { result: ManualSyncResult }) {
 		<div className="flex flex-col gap-2">
 			<div className="flex flex-wrap gap-2">
 				<Badge variant="secondary">命中目录 {result.foldersFound}</Badge>
+				{"vndbSynced" in result && result.vndbSynced > 0 && (
+					<Badge variant="secondary">VNDB 元数据 {result.vndbSynced}</Badge>
+				)}
+				{"kungalSynced" in result && result.kungalSynced > 0 && (
+					<Badge variant="secondary">Kungal 元数据 {result.kungalSynced}</Badge>
+				)}
+				{"meiliDocs" in result && result.meiliDocs > 0 && (
+					<Badge variant="secondary">Meili 索引 {result.meiliDocs}</Badge>
+				)}
 				<Badge variant="secondary">新增 {result.added}</Badge>
 				<Badge variant="secondary">路径更新 {result.updated}</Badge>
 				<Badge variant="secondary">无变化 {result.unchanged}</Badge>
@@ -842,10 +862,17 @@ function ManualSyncReport({ result }: { result: ManualSyncResult }) {
 					耗时 {(result.tookMs / 1000).toFixed(1)}s
 				</Badge>
 			</div>
+			{"metadataErrors" in result &&
+				Array.isArray(result.metadataErrors) &&
+				result.metadataErrors.length > 0 && (
+					<p className="text-xs text-destructive">
+						元数据同步告警：{result.metadataErrors.join("；")}
+					</p>
+				)}
 			{result.notFound.length > 0 && (
 				<p className="text-xs text-destructive">
-					未找到目录：{result.notFound.join(", ")}
-					（Cloudreve 搜索没命中：目录名不含该锚点，或搜索索引还没更新）
+					以下 ID 未在网盘找到对应目录，已跳过入库：{result.notFound.join(", ")}
+					（Cloudreve 中双渠道锚点均未命中，或搜索索引尚未更新）
 				</p>
 			)}
 			{result.invalid.length > 0 && (
@@ -857,8 +884,11 @@ function ManualSyncReport({ result }: { result: ManualSyncResult }) {
 				<ul className="flex flex-col gap-1 text-xs text-muted-foreground">
 					{found.map((r) => (
 						<li key={r.id} className="truncate">
-							<span className="font-medium text-foreground">{r.id}</span>：
-							{r.folders.map((f) => f.name).join(" / ")}
+							<span className="font-medium text-foreground">
+								{r.id}
+								{"linkedId" in r && r.linkedId ? ` ↔ ${r.linkedId}` : ""}
+							</span>
+							：{r.folders.map((f) => f.name).join(" / ")}
 						</li>
 					))}
 				</ul>

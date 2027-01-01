@@ -26,7 +26,7 @@ import {
   vnTitles,
   zhtags,
 } from '@api/libs'
-import { purgeByTags } from '@api/libs/cloudflare-cache'
+import { purgeByTags, purgeGamePages } from '@api/libs/cloudflare-cache'
 import { acquireLockKv, releaseLockKv } from '@api/libs/redis'
 import { and, asc, count, eq, inArray, isNull, or } from 'drizzle-orm'
 import { status } from 'elysia'
@@ -40,8 +40,10 @@ import {
   diffCloudreveScoped,
   extractAnchor,
   partitionCloudreveWrites,
+  processData,
   type RawDataItem,
   type RenameOp,
+  resolveAnchors,
 } from './lib'
 
 /** 读取 alistb 全量行，path jsonb 在 drizzle 中类型为 unknown，此处归一为 string[] | null */
@@ -629,10 +631,18 @@ export const CronService = {
 
     const invalid: string[] = []
     const targets: Array<{ id: string; keyword: string }> = []
+    const seenTargets = new Set<string>()
     for (const token of tokens) {
       const parsed = parseManualAnchor(category, token)
-      if (parsed) targets.push(parsed)
-      else invalid.push(token)
+      if (parsed) {
+        const key = parsed.id.toLowerCase()
+        if (!seenTargets.has(key)) {
+          seenTargets.add(key)
+          targets.push(parsed)
+        }
+      } else {
+        invalid.push(token)
+      }
     }
     if (targets.length === 0) {
       throw status(400, `没有可识别的 ${category} ID：${invalid.join(', ')}`)
@@ -648,30 +658,134 @@ export const CronService = {
 
     const startedAt = Date.now()
     try {
+      // 1) 先向渠道解析关联 ID（不写库）：无论输入 VNDB 还是 Kungal，先拿到双渠道 ID 映射
+      const targetIds = targets.map((t) => t.id)
+      const metadataErrors: string[] = []
+      const [{ VndbSync }, { KungalSync }] = await Promise.all([
+        import('@api/modules/vndb-sync/service'),
+        import('@api/modules/kungal-sync/service'),
+      ])
+
+      const [existing, initialKungalDisplay, resolvedKungal] =
+        await Promise.all([
+          getAlistbRows(),
+          getKungalDisplayMap(),
+          KungalSync.resolveWorksByIds(
+            category === 'vndb'
+              ? { vndbIds: targetIds }
+              : { kungalIds: targetIds },
+          ),
+        ])
+      metadataErrors.push(...resolvedKungal.errors)
+
+      const vndbToKungalId = new Map(resolvedKungal.vndbToKungalId)
+      const kungalToVndbId = new Map(resolvedKungal.kungalToVndbId)
+
+      // 用本地 kungalDisplay 补齐跨渠道关联映射（覆盖 Kungal 瞬时失败或已入库的场景）
+      if (category === 'vndb') {
+        for (const [kgLower, display] of initialKungalDisplay) {
+          if (
+            /^v\d+$/i.test(display) &&
+            !vndbToKungalId.has(display.toLowerCase())
+          ) {
+            vndbToKungalId.set(display.toLowerCase(), kgLower)
+          }
+        }
+      } else {
+        for (const target of targets) {
+          const key = target.id.toLowerCase()
+          const resolved = initialKungalDisplay.get(key)
+          if (
+            resolved &&
+            /^v\d+$/i.test(resolved) &&
+            !kungalToVndbId.has(key)
+          ) {
+            kungalToVndbId.set(key, resolved.toLowerCase())
+          }
+        }
+      }
+
+      // 2) 用主渠道 ID 与关联渠道 ID 并行搜索 Cloudreve 目录；只有网盘命中才入库
       const seen = new Set<string>()
       const items: RawDataItem[] = []
       const requested: Array<{
         id: string
         keyword: string
+        linkedId?: string
         folders: Array<{ name: string; path: string }>
+      }> = []
+      const foundTargets: Array<{
+        id: string
+        keyword: string
+        linkedId?: string
       }> = []
 
       for (const target of targets) {
-        const found = await searchCloudreveFolders(target.keyword)
-        // 搜索是子串命中，按锚点精确过滤，避免 `[kungal-28]` 之类误抓
-        const matched = found.filter((item) => {
-          const anchor = extractAnchor(item.name)
-          return (
-            anchor !== null &&
-            anchor.kind === category &&
-            anchor.id.toLowerCase() === target.id.toLowerCase()
-          )
-        })
+        const key = target.id.toLowerCase()
+        const linkedId =
+          category === 'vndb'
+            ? vndbToKungalId.get(key)
+            : kungalToVndbId.get(key)
+
+        const specs: Array<{
+          kind: 'vndb' | 'kungal'
+          id: string
+          keyword: string
+          secondary?: boolean
+        }> = [{ kind: category, id: target.id, keyword: target.keyword }]
+        if (linkedId) {
+          const linkedKind = category === 'vndb' ? 'kungal' : 'vndb'
+          specs.push({
+            kind: linkedKind,
+            id: linkedId,
+            keyword: `[${linkedKind}-${linkedId}]`,
+            secondary: true,
+          })
+        }
+
+        const searchResults = await Promise.all(
+          specs.map(async (spec) => {
+            try {
+              const found = await searchCloudreveFolders(spec.keyword)
+              // 搜索是子串命中，按锚点精确过滤，避免 `[kungal-28]` 之类误抓
+              return found.filter((item) => {
+                const anchor = extractAnchor(item.name)
+                return (
+                  anchor !== null &&
+                  anchor.kind === spec.kind &&
+                  anchor.id.toLowerCase() === spec.id.toLowerCase()
+                )
+              })
+            } catch (err) {
+              if (!spec.secondary) throw err
+              console.warn(
+                `[Cloudreve] 关联渠道 ${spec.keyword} 搜索失败，跳过: ${err instanceof Error ? err.message : String(err)}`,
+              )
+              return []
+            }
+          }),
+        )
+
+        const matchedMap = new Map<
+          string,
+          Awaited<ReturnType<typeof searchCloudreveFolders>>[number]
+        >()
+        for (const list of searchResults) {
+          for (const item of list) {
+            matchedMap.set(item.path, item)
+          }
+        }
+
+        const matched = [...matchedMap.values()]
         requested.push({
           id: target.id,
           keyword: target.keyword,
+          ...(linkedId ? { linkedId } : {}),
           folders: matched.map((f) => ({ name: f.name, path: f.path })),
         })
+        if (matched.length > 0) {
+          foundTargets.push({ ...target, ...(linkedId ? { linkedId } : {}) })
+        }
         for (const item of matched) {
           if (seen.has(item.path)) continue
           seen.add(item.path)
@@ -689,10 +803,84 @@ export const CronService = {
         .filter((r) => r.folders.length === 0)
         .map((r) => r.id)
 
-      const [existing, kungalDisplay] = await Promise.all([
-        getAlistbRows(),
-        getKungalDisplayMap(),
-      ])
+      // 没有任何 ID 命中网盘目录：不写入元数据，不写 alistb，直接返回给管理员提示
+      if (foundTargets.length === 0) {
+        const stats = {
+          foldersFound: 0,
+          added: 0,
+          updated: 0,
+          unchanged: 0,
+          renamed: 0,
+          wrote: 0,
+          blocked: 0,
+          blockedRows: [],
+          addedRows: [],
+          updatedRows: [],
+          renamedRows: [],
+          vndbSynced: 0,
+          kungalSynced: 0,
+          metadataErrors,
+          meiliDocs: 0,
+          tookMs: Date.now() - startedAt,
+        }
+        return {
+          ok: true,
+          category,
+          requested,
+          notFound,
+          invalid,
+          ...stats,
+        }
+      }
+
+      // 3) 仅对网盘命中的条目落库元数据：
+      //    - category === 'vndb'：同步 VNDB 完整数据 + 已解析的 Kungal 关联数据；
+      //    - category === 'kungal'：仅落库已解析的 Kungal 数据（不拉 VNDB）。
+      let vndbSynced = 0
+      let kungalSynced = 0
+      if (category === 'vndb') {
+        const foundVids = foundTargets.map((t) => t.id)
+        const foundKungalEntries: Array<
+          [
+            string | null,
+            typeof resolvedKungal.resolvedByVndb extends Map<string, infer V>
+              ? V
+              : never,
+          ]
+        > = []
+        for (const t of foundTargets) {
+          const item = resolvedKungal.resolvedByVndb.get(t.id.toLowerCase())
+          if (item) foundKungalEntries.push([t.id.toLowerCase(), item])
+        }
+        const [vndbRes, kungalRes] = await Promise.all([
+          VndbSync.syncVnsByIds(foundVids),
+          KungalSync.upsertResolvedWorks(foundKungalEntries),
+        ])
+        vndbSynced = vndbRes.synced
+        kungalSynced = kungalRes.syncedWorkIds.length
+        metadataErrors.push(...vndbRes.errors, ...kungalRes.errors)
+      } else {
+        const foundKungalEntries: Array<
+          [
+            string | null,
+            typeof resolvedKungal.resolvedByKungal extends Map<string, infer V>
+              ? V
+              : never,
+          ]
+        > = []
+        for (const t of foundTargets) {
+          const item = resolvedKungal.resolvedByKungal.get(t.id.toLowerCase())
+          if (item) foundKungalEntries.push([null, item])
+        }
+        const kungalRes =
+          await KungalSync.upsertResolvedWorks(foundKungalEntries)
+        kungalSynced = kungalRes.syncedWorkIds.length
+        metadataErrors.push(...kungalRes.errors)
+      }
+
+      // 重新读取 kungalDisplay（已包含刚刚落库的 Kungal→VNDB 锚点，保持 VNDB ID 优先路由）
+      const kungalDisplay = await getKungalDisplayMap()
+
       const diff = diffCloudreveScoped(items, existing, kungalDisplay)
 
       // 路径并集：库里已有的路径保留，只补上这次搜到的
@@ -719,14 +907,37 @@ export const CronService = {
         })
       }
 
+      // 4) 立即将本次命中的条目写入/更新到 Meilisearch 索引（无需等全量重建）
+      const resolvedDisplayIds = resolveAnchors(
+        processData(items),
+        kungalDisplay,
+      ).map((r) => r.id)
+      const foundDisplayIds = foundTargets.map((t) => {
+        if (category === 'vndb') return t.id.toLowerCase()
+        const mapped = kungalDisplay.get(t.id.toLowerCase())
+        return mapped ?? `kg${t.id.toLowerCase()}`
+      })
       const touched = [
-        ...upserts.map((r) => r.displayId),
-        ...diff.renames.map((r) => r.row.displayId),
+        ...new Set([
+          ...upserts.map((r) => r.displayId),
+          ...diff.renames.map((r) => r.row.displayId),
+          ...resolvedDisplayIds,
+          ...foundDisplayIds,
+        ]),
       ]
       const meiliDocs =
         touched.length > 0
-          ? await CronService.syncGamesByDisplayIds(touched)
+          ? await CronService.syncGamesByDisplayIds(touched, { wait: true })
           : 0
+      if (touched.length > 0) {
+        await Promise.all(touched.map((id) => purgeGamePages(id))).catch(
+          (err) => {
+            console.warn(
+              `[Cloudreve] 手动抓取后清理 CDN 缓存失败: ${err instanceof Error ? err.message : String(err)}`,
+            )
+          },
+        )
+      }
 
       const stats = {
         foldersFound: items.length,
@@ -740,6 +951,9 @@ export const CronService = {
         addedRows: diff.addedRows,
         updatedRows: diff.updatedRows,
         renamedRows: diff.renamedRows,
+        vndbSynced,
+        kungalSynced,
+        metadataErrors,
         meiliDocs,
         tookMs: Date.now() - startedAt,
       }
@@ -1333,13 +1547,17 @@ export const CronService = {
    * 「alistb 有 vid、vn 行还没同步到」的条目两条都覆盖不到：详情页因为读侧
    * 有 kungal 回退能正常打开，搜索/列表却永远缺这一条。
    */
-  async syncGamesByDisplayIds(displayIds: string[]) {
+  async syncGamesByDisplayIds(
+    displayIds: string[],
+    options?: { wait?: boolean },
+  ) {
     const ids = [...new Set(displayIds.filter((id): id is string => !!id))]
     if (ids.length === 0) return 0
     const index = MeiliClient.index(
       process.env.MEILISEARCH_INDEXNAME || 'galzy_games',
     )
     let total = 0
+    const taskUids: number[] = []
     try {
       for (let i = 0; i < ids.length; i += MEILI_INCREMENTAL_CHUNK) {
         const docs = await buildGameMeiliDocsByDisplayIds(
@@ -1348,8 +1566,16 @@ export const CronService = {
         if (docs.length === 0) continue
         // 传的是完整文档：updateDocuments 对已存在文档等价于整体替换，
         // 对不存在的文档直接新建，不会再产生「只有 8 个字段」的半截文档。
-        await index.updateDocuments(docs, { primaryKey: 'id' })
+        const task = await index.updateDocuments(docs, { primaryKey: 'id' })
+        taskUids.push(task.taskUid)
         total += docs.length
+      }
+      if (options?.wait && taskUids.length > 0) {
+        await Promise.all(
+          taskUids.map((uid) =>
+            MeiliClient.tasks.waitForTask(uid, { timeout: 30_000 }),
+          ),
+        )
       }
       if (total > 0) console.log(`[Meili] 游戏文档增量更新: ${total} docs`)
     } catch (e) {

@@ -217,4 +217,54 @@ describe('手动抓取（scoped diff）', () => {
     expect(scoped.renames).toEqual(full.renames)
     expect(scoped.added).toBe(full.added)
   })
+
+  test('手动抓取 Kungal 且带 VNDB 关联时保持 VNDB ID 优先作为路由，并合并双渠道目录', () => {
+    const kungalDisplay = new Map([['280232', 'v12345']])
+    const diff = diffCloudreveScoped(
+      [folder('[kungal-280232]'), folder('[vndb-v12345]')],
+      [],
+      kungalDisplay,
+    )
+    expect(diff.added).toBe(1)
+    expect(diff.chunks).toHaveLength(1)
+    expect(diff.chunks[0]).toMatchObject({
+      id: 'v12345',
+      vid: 'v12345',
+      kungalId: '280232',
+      anchorKind: 'vndb',
+      displayId: 'v12345',
+    })
+    expect(diff.chunks[0].path).toEqual([
+      '/Games/[vndb-v12345]',
+      '/Games/[kungal-280232]',
+    ])
+  })
+
+  test('手动抓取 Kungal 补齐 VNDB 关联后，存量 kg 行按 rename 原地升级到 vndb 路由', () => {
+    const existing: AlistbRow[] = [
+      {
+        ...legacyMixedCase,
+        id: 'kg280232',
+        displayId: 'kg280232',
+        kungalId: '280232',
+        path: ['/Games/[kungal-280232]'],
+      },
+    ]
+    const kungalDisplay = new Map([['280232', 'v12345']])
+    const diff = diffCloudreveScoped(
+      [folder('[kungal-280232]')],
+      existing,
+      kungalDisplay,
+    )
+    expect(diff.renamed).toBe(1)
+    expect(diff.renames).toHaveLength(1)
+    expect(diff.renames[0].fromId).toBe('kg280232')
+    expect(diff.renames[0].row).toMatchObject({
+      id: 'v12345',
+      vid: 'v12345',
+      kungalId: '280232',
+      anchorKind: 'vndb',
+      displayId: 'v12345',
+    })
+  })
 })

@@ -38,7 +38,7 @@ import {
   type CloudreveSyncStats,
 } from '@api/modules/cron/lib'
 import { CronService } from '@api/modules/cron/service'
-import { eq, isNotNull } from 'drizzle-orm'
+import { eq, inArray, isNotNull } from 'drizzle-orm'
 
 const BATCH_SIZE = 100
 
@@ -559,7 +559,10 @@ export const VndbSync = {
 
   // ========== VN Sync ==========
 
-  async syncVnBatch(vids: string[]): Promise<string[]> {
+  async syncVnBatch(
+    vids: string[],
+    options?: { skipMeiliSync?: boolean },
+  ): Promise<string[]> {
     console.log(`  → syncVnBatch: ${vids.length} vids`)
     const fields = [
       'id',
@@ -715,12 +718,167 @@ export const VndbSync = {
     // 新 vn 会留下半截文档（缺 titles_obj/images/released_first/has_download）；
     // 对已存在的完整文档则会把 titles/description 覆盖成 VNDB-only，
     // 把 kungal 的中文标题冲掉，直到下一次全量重建才自愈。
-    if (vids.length > 0) {
+    if (vids.length > 0 && !options?.skipMeiliSync) {
       await CronService.syncGamesByDisplayIds(vids)
     }
 
     console.log(`  ← syncVnBatch returning ${tagIds.size} tagIds`)
     return [...tagIds]
+  },
+
+  /**
+   * 按指定 VNDB ID 同步完整元数据（VN 本体/封面/简介/标题/标签/发行版/开发者）。
+   *
+   * 供后台「手动抓取指定条目」调用：不占用全量/增量全局锁，也不覆写全局进度卡；
+   * 标签只补库里缺失的 ID（不顺带重扫全量 zhtags），发行版/开发者异常不打断已落库的 VN 本体。
+   */
+  async syncVnsByIds(rawVids: string[]): Promise<{
+    requested: number
+    synced: number
+    tagsSynced: number
+    producersSynced: number
+    errors: string[]
+  }> {
+    const vids = [
+      ...new Set(
+        rawVids
+          .map((v) => v.trim().toLowerCase())
+          .filter((v) => /^v\d+$/.test(v)),
+      ),
+    ]
+    if (vids.length === 0) {
+      return {
+        requested: 0,
+        synced: 0,
+        tagsSynced: 0,
+        producersSynced: 0,
+        errors: [],
+      }
+    }
+
+    const errors: string[] = []
+    const allTagIds = new Set<string>()
+    for (let i = 0; i < vids.length; i += BATCH_SIZE) {
+      const batch = vids.slice(i, i + BATCH_SIZE)
+      try {
+        const tagIds = await this.syncVnBatch(batch, { skipMeiliSync: true })
+        for (const tagId of tagIds) allTagIds.add(tagId)
+      } catch (err) {
+        errors.push(
+          `VNDB 作品拉取失败(${batch[0]}…): ${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
+    }
+
+    const syncedRows = await db
+      .select({ id: vn.id })
+      .from(vn)
+      .where(inArray(vn.id, vids))
+
+    let tagsSynced = 0
+    if (allTagIds.size > 0) {
+      try {
+        const tagIdList = [...allTagIds]
+        const existingTags = new Set(
+          (
+            await db
+              .select({ id: tags.id })
+              .from(tags)
+              .where(inArray(tags.id, tagIdList))
+          ).map((r) => r.id),
+        )
+        const missingTagIds = tagIdList.filter((id) => !existingTags.has(id))
+        if (missingTagIds.length > 0) {
+          await this.syncTagsExactIds(missingTagIds)
+          tagsSynced = missingTagIds.length
+        }
+      } catch (err) {
+        errors.push(
+          `VNDB 标签补齐失败: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
+    }
+
+    const allProducerIds = new Set<string>()
+    const RELEASE_BATCH = 10
+    for (let i = 0; i < vids.length; i += RELEASE_BATCH) {
+      const batch = vids.slice(i, i + RELEASE_BATCH)
+      try {
+        const pids = await this.syncReleaseBatch(batch)
+        for (const pid of pids) allProducerIds.add(pid)
+      } catch (err) {
+        errors.push(
+          `VNDB 发行版拉取失败(${batch[0]}…): ${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
+    }
+
+    let producersSynced = 0
+    if (allProducerIds.size > 0) {
+      try {
+        const pids = [...allProducerIds]
+        await this.syncProducersByIds(pids)
+        producersSynced = pids.length
+      } catch (err) {
+        errors.push(
+          `VNDB 开发者拉取失败: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
+    }
+
+    return {
+      requested: vids.length,
+      synced: syncedRows.length,
+      tagsSynced,
+      producersSynced,
+      errors,
+    }
+  },
+
+  /** 只同步给定 tag IDs（不合并全量 zhtags），供手动抓取补齐缺失标签。 */
+  async syncTagsExactIds(tagIds: string[]) {
+    if (tagIds.length === 0) return
+    const fields =
+      'id,name,aliases,description,category,searchable,applicable,vn_count'
+    for (let i = 0; i < tagIds.length; i += BATCH_SIZE) {
+      const batch = tagIds.slice(i, i + BATCH_SIZE)
+      for await (const results of VndbClient.paginateAll<TagResult>(
+        'tag',
+        fields,
+        idOrFilter(batch),
+        BATCH_SIZE,
+      )) {
+        if (results.length > 0) {
+          const syncedAt = new Date()
+          await db
+            .insert(tags)
+            .values(
+              results.map((tag) => ({
+                id: tag.id,
+                cat: tag.category,
+                name: tag.name,
+                alias: tag.aliases?.join(',') ?? null,
+                description: tag.description,
+                searchable: tag.searchable,
+                applicable: tag.applicable,
+                syncedAt,
+              })),
+            )
+            .onConflictDoUpdate({
+              target: tags.id,
+              set: {
+                cat: sql`excluded.cat`,
+                name: sql`excluded.name`,
+                alias: sql`excluded.alias`,
+                description: sql`excluded.description`,
+                searchable: sql`excluded.searchable`,
+                applicable: sql`excluded.applicable`,
+                syncedAt: sql`excluded.synced_at`,
+              },
+            })
+        }
+      }
+    }
   },
 
   // ========== Tag Sync ==========
