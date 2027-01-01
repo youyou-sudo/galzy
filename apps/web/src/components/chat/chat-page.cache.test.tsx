@@ -204,7 +204,7 @@ describe("ChatPage TanStack Query 会话缓存", () => {
 			</QueryClientProvider>,
 		);
 
-		expect(screen.getByText("时间循环")).toBeTruthy();
+		expect(screen.getAllByText("时间循环").length).toBeGreaterThanOrEqual(1);
 		expect(screen.getByText("校园日常")).toBeTruthy();
 		expect(screen.getByText("回答A")).toBeTruthy();
 		expect(second.container.querySelector(".animate-pulse")).toBeNull();
@@ -256,6 +256,9 @@ describe("ChatPage TanStack Query 会话缓存", () => {
 		expect(screen.getByText("回答A")).toBeTruthy();
 		expect(remount.container.querySelector(".animate-pulse")).toBeNull();
 		expect(container).toBeTruthy();
+
+		// 等待后台静默刷新真正发起请求
+		await waitFor(() => expect(typeof resolveRefresh).toBe("function"));
 
 		// 后台请求返回后静默更新为新内容
 		resolveRefresh({

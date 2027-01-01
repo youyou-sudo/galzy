@@ -1031,9 +1031,11 @@ export function ChatSurface({
 		) {
 			return;
 		}
+		const existingCached = getCachedConversation(queryClient, userId, activeId);
 		const activeMeta = conversationsRef.current.find((c) => c.id === activeId);
 		setCachedConversation(queryClient, userId, activeId, {
-			conversation: activeMeta,
+			// 保留缓存里已有的 conversation 元数据，避免列表先于消息体更新时把旧消息误标成最新 updatedAt
+			conversation: existingCached?.conversation ?? activeMeta,
 			items,
 			history,
 			questionByAssistant: Array.from(questionByAssistantRef.current.entries()),
