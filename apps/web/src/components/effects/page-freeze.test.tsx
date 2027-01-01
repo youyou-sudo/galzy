@@ -278,6 +278,72 @@ describe("mountPageFreeze pass-through & auto-unfreeze", () => {
 			host.remove();
 		}
 	});
+
+	it("keeps the canvas hidden until the first fresh frame is rendered to prevent flashing stale frozen frames", () => {
+		Object.defineProperty(window, "innerWidth", {
+			configurable: true,
+			value: 1280,
+		});
+		Object.defineProperty(window, "innerHeight", {
+			configurable: true,
+			value: 800,
+		});
+
+		const rafQueue: FrameRequestCallback[] = [];
+		const rafSpy = vi
+			.spyOn(window, "requestAnimationFrame")
+			.mockImplementation((cb) => {
+				rafQueue.push(cb);
+				return rafQueue.length;
+			});
+		const cancelSpy = vi
+			.spyOn(window, "cancelAnimationFrame")
+			.mockImplementation(() => {});
+
+		const mock2d = {
+			save: vi.fn(),
+			restore: vi.fn(),
+			setTransform: vi.fn(),
+			clearRect: vi.fn(),
+			createRadialGradient: vi.fn(() => ({
+				addColorStop: vi.fn(),
+			})),
+			fillRect: vi.fn(),
+			fillStyle: "",
+		};
+		const getContextSpy = vi
+			.spyOn(HTMLCanvasElement.prototype, "getContext")
+			.mockImplementation((type: string) =>
+				type === "2d" ? (mock2d as unknown as CanvasRenderingContext2D) : null,
+			);
+
+		const ctrl = mountPageFreeze();
+		try {
+			ctrl.freeze(0);
+			const overlay = document.querySelector<HTMLElement>(
+				"[data-page-freeze-overlay]",
+			);
+			expect(overlay?.style.display).toBe("block");
+			// Before the first animation frame actually paints, keep canvas hidden
+			expect(overlay?.style.visibility).toBe("hidden");
+			expect(mock2d.clearRect).toHaveBeenCalled();
+
+			// Run first rAF frame -> paints frame and reveals canvas
+			const firstCb = rafQueue.shift();
+			expect(firstCb).toBeTypeOf("function");
+			firstCb?.(performance.now() + 16);
+			expect(overlay?.style.visibility).toBe("visible");
+
+			// Restarting a new session hides again until the next fresh frame paints
+			ctrl.freeze(0);
+			expect(overlay?.style.visibility).toBe("hidden");
+		} finally {
+			ctrl.dispose();
+			rafSpy.mockRestore();
+			cancelSpy.mockRestore();
+			getContextSpy.mockRestore();
+		}
+	});
 });
 
 describe("PageFreezeLoader", () => {

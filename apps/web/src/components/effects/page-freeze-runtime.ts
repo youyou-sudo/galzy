@@ -1236,6 +1236,7 @@ interface FrostSession {
 	readonly done: boolean;
 	readonly elapsed: number;
 	readonly exiting: boolean;
+	readonly rendered: boolean;
 	dispose: () => void;
 }
 
@@ -1264,6 +1265,7 @@ function createFallbackFrostSession(
 	let exitElapsed = -1;
 	let disposed = false;
 	let done = false;
+	let rendered = false;
 	const ctx = canvas.getContext("2d");
 
 	const clearCanvas = () => {
@@ -1273,6 +1275,7 @@ function createFallbackFrostSession(
 		ctx.clearRect(0, 0, canvas.width, canvas.height);
 		ctx.restore();
 	};
+	clearCanvas();
 
 	return {
 		frame(dt: number) {
@@ -1328,6 +1331,7 @@ function createFallbackFrostSession(
 			ctx.fillStyle = grad;
 			ctx.fillRect(0, 0, w, h);
 			ctx.restore();
+			rendered = true;
 		},
 		pointer() {},
 		exit() {
@@ -1341,6 +1345,9 @@ function createFallbackFrostSession(
 		},
 		get exiting() {
 			return exitElapsed >= 0;
+		},
+		get rendered() {
+			return rendered;
 		},
 		dispose() {
 			if (disposed) return;
@@ -1394,6 +1401,12 @@ function createFrostSession(
 			initialTimeSec,
 		);
 	}
+
+	// 新会话创建时立即清空默认帧缓冲，避免复用同一 <canvas> 时残留上一轮已冻结画面
+	gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+	gl.viewport(0, 0, W, H);
+	gl.clearColor(0, 0, 0, 0);
+	gl.clear(gl.COLOR_BUFFER_BIT);
 
 	const parallelExt = gl.getExtension("KHR_parallel_shader_compile");
 	const COMPLETION_STATUS_KHR = 0x91b1;
@@ -1773,6 +1786,7 @@ function createFrostSession(
 	);
 	let needlesBaked = false;
 	let ready = false;
+	let rendered = false;
 	let disposed = false;
 	let done = false;
 
@@ -1947,6 +1961,7 @@ function createFrostSession(
 			gl.clearColor(0, 0, 0, 0);
 			gl.clear(gl.COLOR_BUFFER_BIT);
 			drawQuad(null);
+			rendered = true;
 
 			if (exitElapsed >= 3.6 && mixVal <= 0) {
 				done = true;
@@ -1969,11 +1984,20 @@ function createFrostSession(
 		get exiting() {
 			return exitElapsed >= 0;
 		},
+		get rendered() {
+			return rendered;
+		},
 		dispose() {
 			if (disposed) return;
 			disposed = true;
 			grower = null;
 			if (!gl.isContextLost()) {
+				// 销毁前清空默认帧缓冲，避免下次显示 canvas 时闪现上一轮冻结的最后一帧
+				gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+				gl.viewport(0, 0, W, H);
+				gl.clearColor(0, 0, 0, 0);
+				gl.clear(gl.COLOR_BUFFER_BIT);
+				gl.flush();
 				finishFernBaker();
 				for (const p of programs) gl.deleteProgram(p);
 				for (const fb of framebuffers) gl.deleteFramebuffer(fb);
@@ -2063,7 +2087,7 @@ export function mountPageFreeze(
 	canvas.setAttribute("data-page-freeze-overlay", "");
 	canvas.setAttribute("aria-hidden", "true");
 	canvas.style.cssText =
-		"position:fixed;top:0;left:0;width:100%;height:100%;z-index:9990;display:none;opacity:1;pointer-events:none;touch-action:auto;user-select:none;-webkit-user-select:none;";
+		"position:fixed;top:0;left:0;width:100%;height:100%;z-index:9990;display:none;visibility:hidden;opacity:1;pointer-events:none;touch-action:auto;user-select:none;-webkit-user-select:none;";
 	canvas.style.setProperty("pointer-events", "none", "important");
 	canvas.style.setProperty("touch-action", "auto", "important");
 	document.body.appendChild(canvas);
@@ -2107,6 +2131,7 @@ export function mountPageFreeze(
 		}
 		canvas.style.transition = "";
 		canvas.style.opacity = "1";
+		canvas.style.visibility = "hidden";
 		canvas.style.display = "none";
 		state.stage = "reading";
 		state.progress = 0;
@@ -2189,6 +2214,10 @@ export function mountPageFreeze(
 			return;
 		}
 
+		if (session.rendered && canvas.style.visibility !== "visible") {
+			canvas.style.visibility = "visible";
+		}
+
 		state.elapsed = session.elapsed;
 		state.progress = session.exiting
 			? clamp(1 - state.exitElapsed / 3.6, 0, 1)
@@ -2240,6 +2269,8 @@ export function mountPageFreeze(
 		state.exitElapsed = 0;
 		canvas.style.transition = "";
 		canvas.style.opacity = "1";
+		// 在离屏烘焙完成并真正绘制出第一帧之前保持隐藏，避免复用 canvas 时闪现旧帧
+		canvas.style.visibility = "hidden";
 		canvas.style.display = "block";
 		startDomUpdateObserver();
 		lastFrameMs = performance.now();
