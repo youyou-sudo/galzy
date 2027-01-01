@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { UserPage } from '@web/pages/user'
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { UserPage } from "@web/pages/user";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * 回归测试：/user 的页签必须能在**不触发页面导航**的前提下切换。
@@ -18,62 +18,72 @@ import { UserPage } from '@web/pages/user'
  * 切换，用例失败；新实现下是纯状态更新，立即生效。
  */
 
-vi.mock('@web/server/topics', () => ({
+vi.mock("@web/server/topics", () => ({
 	getUserFavorites: vi.fn(async () => ({
 		topics: [],
 		total: 0,
 		totalPages: 0,
 	})),
 	getUserLikes: vi.fn(async () => ({ topics: [], total: 0, totalPages: 0 })),
-}))
+}));
 
-vi.mock('@web/server/auth/auth-client', () => ({
+vi.mock("@web/server/game", () => ({
+	getUserGameFavorites: vi.fn(async () => ({
+		games: [],
+		total: 0,
+		page: 1,
+		limit: 12,
+		totalPages: 0,
+	})),
+}));
+
+vi.mock("@web/server/auth/auth-client", () => ({
 	authClient: { useSession: () => ({ data: undefined, refetch: () => {} }) },
-}))
+}));
 
-vi.mock('@web/server/auth/auth.functions', () => ({
+vi.mock("@web/server/auth/auth.functions", () => ({
 	getSession: vi.fn(async () => null),
 	listAccounts: vi.fn(async () => ({ data: [], error: null })),
-}))
+}));
 
-vi.mock('@web/lib/nav', () => ({
+vi.mock("@web/lib/nav", () => ({
 	Link: ({ children, ...rest }: { children?: React.ReactNode }) => (
 		<a {...rest}>{children}</a>
 	),
 	redirect: () => {
-		throw new Error('redirect in render')
+		throw new Error("redirect in render");
 	},
-}))
+}));
 
-vi.mock('@web/components/user/ProfileMenu/AvatarEditor', () => ({
+vi.mock("@web/components/user/ProfileMenu/AvatarEditor", () => ({
 	default: () => <div data-testid="avatar-editor" />,
-}))
+}));
 
-vi.mock('@web/components/user/ProfileMenu/ProfileTab', () => ({
+vi.mock("@web/components/user/ProfileMenu/ProfileTab", () => ({
 	default: () => <div>panel-profile</div>,
-}))
+}));
 
-vi.mock('@web/components/user/ProfileMenu/SecurityTab', () => ({
+vi.mock("@web/components/user/ProfileMenu/SecurityTab", () => ({
 	default: () => <div>panel-security</div>,
-}))
+}));
 
-const EMPTY_LIST = { topics: [], total: 0, totalPages: 0 }
+const EMPTY_LIST = { topics: [], total: 0, totalPages: 0 };
 
 function renderPage(
-	search: { tab: string; page: number } = { tab: 'profile', page: 1 },
+	search: { tab: string; page: number } = { tab: "profile", page: 1 },
 ) {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
-	})
+	});
 	return render(
 		<QueryClientProvider client={client}>
 			<UserPage
 				session={
 					{
 						user: {
-							id: 'u1',
-							name: '小忧忧',
-							email: 'u1@example.com',
+							id: "u1",
+							name: "小忧忧",
+							email: "u1@example.com",
 							image: null,
 						},
 					} as never
@@ -84,38 +94,52 @@ function renderPage(
 				search={search as never}
 			/>
 		</QueryClientProvider>,
-	)
+	);
 }
 
-describe('/user 页签', () => {
+describe("/user 页签", () => {
 	beforeEach(() => {
-		window.history.replaceState(null, '', '/user?tab=profile')
-	})
+		window.history.replaceState(null, "", "/user?tab=profile");
+	});
 
 	afterEach(() => {
-		cleanup()
-	})
+		cleanup();
+	});
 
-	it('点「安全」立即切到安全设置面板，并把 tab 写进地址栏', () => {
-		renderPage()
-		expect(screen.getByText('panel-profile')).toBeTruthy()
+	it("点「安全」立即切到安全设置面板，并把 tab 写进地址栏", () => {
+		renderPage();
+		expect(screen.getByText("panel-profile")).toBeTruthy();
 
-		fireEvent.click(screen.getByRole('tab', { name: '安全' }))
+		fireEvent.click(screen.getByRole("tab", { name: "安全" }));
 
-		expect(screen.getByText('panel-security')).toBeTruthy()
-		expect(screen.queryByText('panel-profile')).toBeNull()
-		expect(new URLSearchParams(window.location.search).get('tab')).toBe(
-			'security',
-		)
-	})
+		expect(screen.getByText("panel-security")).toBeTruthy();
+		expect(screen.queryByText("panel-profile")).toBeNull();
+		expect(new URLSearchParams(window.location.search).get("tab")).toBe(
+			"security",
+		);
+	});
 
-	it('切回「个人资料」时把默认 tab 从地址栏剥掉', () => {
-		window.history.replaceState(null, '', '/user?tab=security')
-		renderPage({ tab: 'security', page: 1 })
+	it("切回「个人资料」时把默认 tab 从地址栏剥掉", () => {
+		window.history.replaceState(null, "", "/user?tab=security");
+		renderPage({ tab: "security", page: 1 });
 
-		fireEvent.click(screen.getByRole('tab', { name: '个人资料' }))
+		fireEvent.click(screen.getByRole("tab", { name: "个人资料" }));
 
-		expect(screen.getByText('panel-profile')).toBeTruthy()
-		expect(new URLSearchParams(window.location.search).has('tab')).toBe(false)
-	})
-})
+		expect(screen.getByText("panel-profile")).toBeTruthy();
+		expect(new URLSearchParams(window.location.search).has("tab")).toBe(false);
+	});
+
+	it("进入「收藏」后可在「帖子」与「游戏」两个子标签间即时切换", () => {
+		window.history.replaceState(null, "", "/user?tab=favorites");
+		renderPage({ tab: "favorites", page: 1 });
+
+		expect(screen.getByText("还没有收藏任何帖子")).toBeTruthy();
+
+		fireEvent.click(screen.getByRole("tab", { name: /游戏/ }));
+
+		expect(screen.getByText("还没有收藏任何游戏")).toBeTruthy();
+		expect(new URLSearchParams(window.location.search).get("favType")).toBe(
+			"games",
+		);
+	});
+});

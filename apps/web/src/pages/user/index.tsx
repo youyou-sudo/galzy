@@ -1,430 +1,738 @@
-import { useQuery } from '@tanstack/react-query'
-import { defineRoute } from '@teyik0/furin'
-import { useShallowSearch } from '@web/lib/admin/use-shallow-search'
-import { Link, redirect } from '@web/lib/nav'
-import { useSeedQueries } from '@web/lib/query-seed'
-import { EmptyState } from '@web/components/shared/empty-state'
-import { PageHeader } from '@web/components/shared/page-header'
-import { Pagination } from '@web/components/shared/pagination'
-import { TopicCard } from '@web/components/topics/topic-card'
-import { Button } from '@web/components/ui/button'
+import { useQuery } from "@tanstack/react-query";
+import { useSelector } from "@tanstack/react-store";
+import { defineRoute } from "@teyik0/furin";
+import { GameCard } from "@web/components/home/card";
 import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from '@web/components/ui/card'
-import { Skeleton } from '@web/components/ui/skeleton'
+	Breadcrumb,
+	BreadcrumbItem,
+	BreadcrumbLink,
+	BreadcrumbList,
+	BreadcrumbPage,
+	BreadcrumbSeparator,
+} from "@web/components/shared/breadcrumb";
+import { EmptyState } from "@web/components/shared/empty-state";
+import { Pagination } from "@web/components/shared/pagination";
+import { TopicCard } from "@web/components/topics/topic-card";
+import { Button } from "@web/components/ui/button";
 import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from '@web/components/ui/tabs'
-import AvatarComp from '@web/components/user/ProfileMenu/AvatarEditor'
-import ProfileTab from '@web/components/user/ProfileMenu/ProfileTab'
-import SecurityTab from '@web/components/user/ProfileMenu/SecurityTab'
-import { elysiaErrorF } from '@web/lib'
-import { seoMeta } from '@web/lib/seo'
-import { getSession, listAccounts } from '@web/server/auth/auth.functions'
-import { authClient } from '@web/server/auth/auth-client'
-import { getUserFavorites, getUserLikes } from '@web/server/topics'
-import { Bookmark, Heart, Mail, Shield, User } from 'lucide-react'
-import { useEffect } from 'react'
-import type { ReactNode } from 'react'
-import { toast } from 'sonner'
-import * as z from 'zod/mini'
+	Card,
+	CardContent,
+	CardHeader,
+	CardTitle,
+} from "@web/components/ui/card";
+import { Sheet, SheetContent, SheetTitle } from "@web/components/ui/sheet";
+import { Skeleton } from "@web/components/ui/skeleton";
+import {
+	Tabs,
+	TabsContent,
+	TabsList,
+	TabsTrigger,
+} from "@web/components/ui/tabs";
+import AvatarComp from "@web/components/user/ProfileMenu/AvatarEditor";
+import ProfileTab from "@web/components/user/ProfileMenu/ProfileTab";
+import SecurityTab from "@web/components/user/ProfileMenu/SecurityTab";
+import { elysiaErrorF } from "@web/lib";
+import { useShallowSearch } from "@web/lib/admin/use-shallow-search";
+import { preferredTitleFrom } from "@web/lib/game-title";
+import { Link, redirect } from "@web/lib/nav";
+import { useSeedQueries } from "@web/lib/query-seed";
+import { seoMeta } from "@web/lib/seo";
+import { cn } from "@web/lib/utils";
+import { getSession, listAccounts } from "@web/server/auth/auth.functions";
+import { authClient } from "@web/server/auth/auth-client";
+import { getUserGameFavorites } from "@web/server/game";
+import { getUserFavorites, getUserLikes } from "@web/server/topics";
+import { r18Store } from "@web/stores/r18Store";
+import {
+	Bookmark,
+	FileText,
+	Gamepad2,
+	Heart,
+	Mail,
+	MenuIcon,
+	Shield,
+	User,
+} from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
+import { toast } from "sonner";
+import * as z from "zod/mini";
 
 const errorMessages: Record<string, string> = {
-  "email_doesn't_match":
-    '当前账户邮箱与第三方账户邮箱不一致，无法绑定。如需绑定不同邮箱的账户，请联系管理员喵～',
-  account_already_linked_to_different_user:
-    '该第三方账户已绑定到其他用户，无法重复绑定。',
-  unable_to_link_account: '账户关联失败，请稍后重试。',
-}
+	"email_doesn't_match":
+		"当前账户邮箱与第三方账户邮箱不一致，无法绑定。如需绑定不同邮箱的账户，请联系管理员喵～",
+	account_already_linked_to_different_user:
+		"该第三方账户已绑定到其他用户，无法重复绑定。",
+	unable_to_link_account: "账户关联失败，请稍后重试。",
+};
 
 const UserSearchSchema = z.object({
-  error: z.optional(z.string()),
-  error_description: z.optional(z.string()),
-  tab: z._default(
-    z.optional(z.enum(['profile', 'security', 'favorites', 'likes'])),
-    'profile',
-  ),
-  page: z._default(z.optional(z.coerce.number()), 1),
-})
+	error: z.optional(z.string()),
+	error_description: z.optional(z.string()),
+	tab: z._default(
+		z.optional(z.enum(["profile", "security", "favorites", "likes"])),
+		"profile",
+	),
+	favType: z._default(z.optional(z.enum(["topics", "games"])), "topics"),
+	page: z._default(z.optional(z.coerce.number()), 1),
+});
 
-/** 账户页的静态标签页配置：真实页与 pending 骨架共用，标签文案/图标只写一份 */
+/** 账户页的静态导航配置：真实页与 pending 骨架共用，标签文案/图标只写一份 */
 const USER_TABS = [
-  { value: 'profile', label: '个人资料', icon: User, cardTitle: '个人资料' },
-  { value: 'security', label: '安全', icon: Shield, cardTitle: '安全设置' },
-  { value: 'likes', label: '喜欢', icon: Heart, cardTitle: '喜欢的帖子' },
-  { value: 'favorites', label: '收藏', icon: Bookmark, cardTitle: '收藏的帖子' },
-] as const
+	{
+		value: "profile",
+		label: "个人资料",
+		icon: User,
+		cardTitle: "个人资料",
+		description: "修改昵称、头像与基础账户信息",
+	},
+	{
+		value: "security",
+		label: "安全",
+		icon: Shield,
+		cardTitle: "安全设置",
+		description: "管理登录密码与第三方绑定账号",
+	},
+	{
+		value: "likes",
+		label: "喜欢",
+		icon: Heart,
+		cardTitle: "喜欢的帖子",
+		description: "你点过赞的社区帖子",
+	},
+	{
+		value: "favorites",
+		label: "收藏",
+		icon: Bookmark,
+		cardTitle: "我的收藏",
+		description: "管理收藏的帖子与游戏作品",
+	},
+] as const;
 
-/** 页签值的联合类型（与 route 的 query schema 同源，改 schema 这里自动跟着变）。 */
-type UserTab = UserSearch['tab']
+type UserSearch = z.infer<typeof UserSearchSchema>;
+type UserTab = UserSearch["tab"];
+type FavoriteCategory = UserSearch["favType"];
 
-/** Base UI 的 value 是 `any`：只接受 USER_TABS 里登记过的值，避免写进脏 query。 */
 function isUserTab(value: unknown): value is UserTab {
-  return USER_TABS.some((tab) => tab.value === value)
+	return USER_TABS.some((tab) => tab.value === value);
 }
 
-/** 页签栏：真实页和 pending 态共用，加载时标签也是可读的真实 HTML */
-function UserTabsList() {
-  return (
-    <TabsList variant="line" className="w-full">
-      {USER_TABS.map(({ value, label, icon: Icon }) => (
-        <TabsTrigger key={value} value={value} className="flex-1">
-          <Icon className="size-4" />
-          {label}
-        </TabsTrigger>
-      ))}
-    </TabsList>
-  )
+function isFavoriteCategory(value: unknown): value is FavoriteCategory {
+	return value === "topics" || value === "games";
 }
 
-/** 当前标签页对应的卡片外壳：标题来自静态配置，真实页与 pending 共用 */
-function UserTabCard({
-  value,
-  children,
+const EMPTY_GAME_FAVORITES = {
+	games: [] as Array<{
+		id: string;
+		olang: string | null;
+		titles: Array<Record<string, unknown>>;
+		images: Record<string, unknown> | null;
+		favoritedAt: string | null;
+	}>,
+	total: 0,
+	page: 1,
+	limit: 12,
+	totalPages: 0,
+};
+
+/** 左侧栏导航主体（桌面侧栏与移动抽屉共用，对齐 AI 问答页面结构） */
+function UserSidebarNav({
+	user,
+	activeTab,
+	onSelect,
+	counts,
+	onAfterSelect,
 }: {
-  value: (typeof USER_TABS)[number]['value']
-  children: ReactNode
+	user?: { name?: string | null; email?: string | null; image?: string | null };
+	activeTab: UserTab;
+	onSelect: (tab: UserTab) => void;
+	counts?: Partial<Record<UserTab, number>>;
+	onAfterSelect?: () => void;
 }) {
-  const tab = USER_TABS.find((item) => item.value === value)
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-lg font-semibold tracking-tight">
-          {tab?.cardTitle}
-        </CardTitle>
-      </CardHeader>
-      <CardContent>{children}</CardContent>
-    </Card>
-  )
+	return (
+		<div className="flex flex-col h-full min-h-0">
+			{/* 侧栏顶部：用户头像与基础身份信息 */}
+			<div className="p-3 border-b border-border/60">
+				{user ? (
+					<div className="flex gap-3 items-center">
+						<div className="shrink-0">
+							<AvatarComp
+								name={user.name ?? ""}
+								image={user.image ?? undefined}
+								editor
+							/>
+						</div>
+						<div className="flex-1 min-w-0">
+							<p className="text-sm font-semibold tracking-tight truncate text-foreground">
+								{user.name}
+							</p>
+							<p className="flex gap-1 items-center mt-0.5 text-xs text-muted-foreground">
+								<Mail className="shrink-0 size-3" aria-hidden="true" />
+								<span className="truncate">{user.email}</span>
+							</p>
+							<p className="mt-1 text-[11px] text-muted-foreground/70 select-none">
+								点击头像可更换
+							</p>
+						</div>
+					</div>
+				) : (
+					<div className="flex gap-3 items-center">
+						<Skeleton className="rounded-full size-10 shrink-0" />
+						<div className="flex-1 space-y-1.5 min-w-0">
+							<Skeleton className="w-24 h-4" />
+							<Skeleton className="w-36 h-3" />
+						</div>
+					</div>
+				)}
+			</div>
+
+			{/* 侧栏导航列表：与 AI 问答侧栏一致的选中竖条样式 */}
+			<nav
+				aria-label="个人中心导航"
+				className="flex-1 overflow-y-auto p-2 min-h-0"
+			>
+				<div
+					role="tablist"
+					aria-orientation="vertical"
+					className="flex flex-col gap-0.5"
+				>
+					{USER_TABS.map(({ value, label, icon: Icon }) => {
+						const active = activeTab === value;
+						const badgeCount = counts?.[value];
+						return (
+							<button
+								key={value}
+								type="button"
+								role="tab"
+								aria-selected={active}
+								aria-current={active ? "page" : undefined}
+								onClick={() => {
+									onSelect(value);
+									onAfterSelect?.();
+								}}
+								className={cn(
+									"flex gap-2.5 items-center px-3 py-2.5 w-full min-h-10 rounded-lg text-left text-sm transition-colors hover:bg-muted",
+									active
+										? "bg-muted font-medium text-foreground relative pl-3.5 before:absolute before:left-0 before:top-2 before:bottom-2 before:w-0.5 before:rounded before:bg-primary"
+										: "text-muted-foreground hover:text-foreground",
+								)}
+							>
+								<Icon className="size-4 shrink-0" aria-hidden="true" />
+								<span className="flex-1 truncate">{label}</span>
+								{typeof badgeCount === "number" && badgeCount > 0 ? (
+									<span className="px-1.5 py-0.5 text-[11px] font-mono tabular-nums rounded-md bg-background/80 text-muted-foreground">
+										{badgeCount}
+									</span>
+								) : null}
+							</button>
+						);
+					})}
+				</div>
+			</nav>
+		</div>
+	);
 }
 
-/** 用户信息卡的静态外壳：卡片本身不依赖请求，pending 时也直接渲染 */
-function UserCardShell({ children }: { children: ReactNode }) {
-  return (
-    // Card 自带 py-4，CardContent 再写 pt-6 会叠出 40px 顶部留白、底部却只有 16px。
-    // 这里把 Card 的纵向内边距归零，由 CardContent 统一给 16/20px 的对称留白。
-    <Card className="py-0">
-      <CardContent className="p-4 sm:p-5">{children}</CardContent>
-    </Card>
-  )
+/** 右侧主内容卡片外壳 */
+function UserSectionCard({
+	tab,
+	headerRight,
+	children,
+}: {
+	tab: UserTab;
+	headerRight?: ReactNode;
+	children: ReactNode;
+}) {
+	const meta = USER_TABS.find((item) => item.value === tab);
+	return (
+		<Card className="ring-border/60">
+			<CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+				<div className="min-w-0">
+					<CardTitle className="text-lg font-semibold tracking-tight">
+						{meta?.cardTitle}
+					</CardTitle>
+					{meta?.description ? (
+						<p className="mt-0.5 text-xs text-muted-foreground">
+							{meta.description}
+						</p>
+					) : null}
+				</div>
+				{headerRight ? <div className="shrink-0">{headerRight}</div> : null}
+			</CardHeader>
+			<CardContent>{children}</CardContent>
+		</Card>
+	);
 }
 
-/** 收藏/喜欢列表的加载态：真实页和 pending 态共用同一份 */
+/** 帖子列表加载态 */
 function TopicListSkeleton() {
-  return (
-    <div className="space-y-3" aria-busy="true">
-      {[0, 1, 2].map((i) => (
-        <Skeleton key={i} className="w-full h-28 rounded-2xl" />
-      ))}
-    </div>
-  )
+	return (
+		<div className="space-y-3" aria-busy="true">
+			{[0, 1, 2].map((i) => (
+				<Skeleton key={i} className="w-full h-28 rounded-2xl" />
+			))}
+		</div>
+	);
+}
+
+/** 游戏网格加载态 */
+function GameGridSkeleton() {
+	return (
+		<div
+			className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 sm:gap-4"
+			aria-busy="true"
+		>
+			{[0, 1, 2, 3].map((i) => (
+				<div key={i} className="space-y-2">
+					<Skeleton className="w-full aspect-[9/13] rounded-xl" />
+					<Skeleton className="w-4/5 h-4 rounded-md" />
+				</div>
+			))}
+		</div>
+	);
 }
 
 /** 个人资料/安全设置的表单加载态 */
 function FormSkeleton() {
-  return (
-    <div className="space-y-4" aria-busy="true">
-      {[0, 1, 2].map((i) => (
-        <div key={i} className="space-y-2">
-          <Skeleton className="w-16 h-3" />
-          <Skeleton className="w-full h-9 rounded-xl" />
-        </div>
-      ))}
-      <Skeleton className="w-24 h-9 rounded-lg" />
-    </div>
-  )
+	return (
+		<div className="space-y-4" aria-busy="true">
+			{[0, 1, 2].map((i) => (
+				<div key={i} className="space-y-2">
+					<Skeleton className="w-16 h-3" />
+					<Skeleton className="w-full h-9 rounded-xl" />
+				</div>
+			))}
+			<Skeleton className="w-24 h-9 rounded-lg" />
+		</div>
+	);
 }
 
-export const route = defineRoute('/user/')
-  .config({ mode: 'ssr', query: UserSearchSchema })
-  .loader(async ({ query }) => {
-    const session = await getSession()
-    if (!session) {
-      throw redirect({ to: '/auth/login' })
-    }
+export const route = defineRoute("/user/")
+	.config({ mode: "ssr", query: UserSearchSchema })
+	.loader(async ({ query }) => {
+		const session = await getSession();
+		if (!session) {
+			throw redirect({ to: "/auth/login" });
+		}
 
-    const page = query.page
-    const [accounts, favorites, likes] = await Promise.all([
-      listAccounts().then(({ data, error }) => {
-        elysiaErrorF(error)
-        return data ?? []
-      }),
-      getUserFavorites({ data: { page, limit: 10 } }),
-      getUserLikes({ data: { page, limit: 10 } }),
-    ])
+		const page = query.page;
+		const [accounts, favorites, gameFavorites, likes] = await Promise.all([
+			listAccounts().then(({ data, error }) => {
+				elysiaErrorF(error);
+				return data ?? [];
+			}),
+			getUserFavorites({ data: { page, limit: 10 } }),
+			getUserGameFavorites({ data: { page, limit: 12 } }).catch(
+				() => EMPTY_GAME_FAVORITES,
+			),
+			getUserLikes({ data: { page, limit: 10 } }),
+		]);
 
-    return { session, accounts, favorites, likes }
-  })
-  .head(() =>
-    seoMeta({
-      title: '个人中心 | GalZY - Galgame 资源站',
-      noindex: true,
-    }),
-  )
-  .page(({ session, accounts, favorites, likes, query }) => (
-    <UserPage
-      session={session}
-      accounts={accounts}
-      favorites={favorites}
-      likes={likes}
-      search={query}
-    />
-  ))
-
-type UserSearch = z.infer<typeof UserSearchSchema>
+		return { session, accounts, favorites, gameFavorites, likes };
+	})
+	.head(() =>
+		seoMeta({
+			title: "个人中心 | GalZY - Galgame 资源站",
+			noindex: true,
+		}),
+	)
+	.page(({ session, accounts, favorites, gameFavorites, likes, query }) => (
+		<UserPage
+			session={session}
+			accounts={accounts}
+			favorites={favorites}
+			gameFavorites={gameFavorites}
+			likes={likes}
+			search={query}
+		/>
+	));
 
 /** 个人中心主体（导出以便单测直接渲染；路由只认本文件的 `route`）。 */
 export function UserPage({
-  session,
-  accounts,
-  favorites,
-  likes,
-  search,
+	session,
+	accounts,
+	favorites,
+	gameFavorites = EMPTY_GAME_FAVORITES,
+	likes,
+	search,
 }: {
-  session: Awaited<ReturnType<typeof getSession>>
-  accounts: Awaited<ReturnType<typeof listAccounts>>['data']
-  favorites: Awaited<ReturnType<typeof getUserFavorites>>
-  likes: Awaited<ReturnType<typeof getUserLikes>>
-  search: UserSearch
+	session: Awaited<ReturnType<typeof getSession>>;
+	accounts: Awaited<ReturnType<typeof listAccounts>>["data"];
+	favorites: Awaited<ReturnType<typeof getUserFavorites>>;
+	gameFavorites?: Awaited<ReturnType<typeof getUserGameFavorites>>;
+	likes: Awaited<ReturnType<typeof getUserLikes>>;
+	search: UserSearch;
 }) {
-  useSeedQueries([
-    [['linked-accounts'], accounts],
-    [['userFavorites', search.page], favorites],
-    [['userLikes', search.page], likes],
-  ] as never)
-  const { error: errorCode, error_description: errorDescription } = search
-  /**
-   * 页签 / 分页是**页内状态**：写进地址栏（可分享、刷新可还原），但改地址栏用
-   * `history.replaceState` 而不是 furin 导航。
-   *
-   * 之前这里走 `navigate({ to: '/user', search: ... })`，一次点击会重新请求
-   * `?_furin=data`、重跑整条 loader（会话 + 账号列表 + 收藏/喜欢两个列表），
-   * 等于切个页签要等一轮 web → API → DB；这期间界面没有任何反馈（没有 pending
-   * 组件，旧内容原样留在屏上），点起来就像「页签点不动」。面板本身是纯客户端
-   * 数据（`useQuery` 已按 page 缓存），根本不需要重新取页面。
-   */
-  const [{ tab, page }, patchSearch] = useShallowSearch<{
-    tab: UserTab
-    page: number
-  }>({ tab: search.tab, page: search.page }, { tab: 'profile', page: 1 })
+	const initialFavType: FavoriteCategory = isFavoriteCategory(search.favType)
+		? search.favType
+		: "topics";
 
-  const { data: clientSession, refetch: refetchSession } =
-    authClient.useSession()
-  const user = clientSession?.user ?? session?.user
+	useSeedQueries([
+		[["linked-accounts"], accounts],
+		[["userFavorites", search.page], favorites],
+		[["userGameFavorites", search.page], gameFavorites],
+		[["userLikes", search.page], likes],
+	] as never);
 
-  useEffect(() => {
-    if (errorCode) {
-      const message =
-        errorMessages[errorCode] ??
-        errorDescription ??
-        `账户关联时发生错误（${errorCode}），请稍后重试或联系管理员喵～`
-      toast.error(message)
-    }
-  }, [errorCode, errorDescription])
+	const { error: errorCode, error_description: errorDescription } = search;
+	const [sidebarOpen, setSidebarOpen] = useState(false);
+	const showR18 = useSelector(r18Store, (s) => s.showR18);
 
-  const { data: favData, isFetching: favLoading } = useQuery({
-    queryKey: ['userFavorites', page],
-    queryFn: async () => await getUserFavorites({ data: { page, limit: 10 } }),
-  })
+	/**
+	 * 页签 / 收藏分类 / 分页为页内状态：使用 `useShallowSearch` 同步地址栏，
+	 * 切换侧栏与收藏子页签不触发整页 SSR 重跑。
+	 */
+	const [{ tab, favType, page }, patchSearch] = useShallowSearch<{
+		tab: UserTab;
+		favType: FavoriteCategory;
+		page: number;
+	}>(
+		{ tab: search.tab, favType: initialFavType, page: search.page },
+		{ tab: "profile", favType: "topics", page: 1 },
+	);
 
-  const { data: likeData, isFetching: likeLoading } = useQuery({
-    queryKey: ['userLikes', page],
-    queryFn: async () => await getUserLikes({ data: { page, limit: 10 } }),
-  })
+	const { data: clientSession, refetch: refetchSession } =
+		authClient.useSession();
+	const user = clientSession?.user ?? session?.user;
 
-  const goPage = (next: number) => patchSearch({ page: next })
+	useEffect(() => {
+		if (errorCode) {
+			const message =
+				errorMessages[errorCode] ??
+				errorDescription ??
+				`账户关联时发生错误（${errorCode}），请稍后重试或联系管理员喵～`;
+			toast.error(message);
+		}
+	}, [errorCode, errorDescription]);
 
-  if (!user) return null
+	const { data: favTopicData, isFetching: favTopicFetching } = useQuery({
+		queryKey: ["userFavorites", page],
+		queryFn: async () => await getUserFavorites({ data: { page, limit: 10 } }),
+	});
+	const favTopicLoading = favTopicFetching && !favTopicData;
 
-  return (
-    <div className="mx-auto w-full max-w-3xl">
-      <PageHeader
-        icon={User}
-        title="个人中心"
-        description="管理头像、账户安全，以及收藏和喜欢的帖子"
-      />
+	const { data: favGameData, isFetching: favGameFetching } = useQuery({
+		queryKey: ["userGameFavorites", page],
+		queryFn: async () =>
+			await getUserGameFavorites({ data: { page, limit: 12 } }),
+	});
+	const favGameLoading = favGameFetching && !favGameData;
 
-      <div className="space-y-6">
-        {/* 用户头部信息 */}
-        <UserCardShell>
-          <div className="flex flex-col gap-4 items-center sm:flex-row sm:items-start">
-              <div className="flex flex-col gap-1.5 items-center">
-                <AvatarComp name={user.name} image={user.image} editor />
-                <span className="text-xs text-muted-foreground/70 cursor-default select-none">
-                  点击更换头像
-                </span>
-              </div>
-              <div className="flex-1 min-w-0 text-center sm:text-left">
-                <h2 className="text-lg font-semibold tracking-tight truncate">
-                  {user.name}
-                </h2>
-                <p className="flex gap-1 justify-center items-center mt-1 text-xs text-muted-foreground sm:justify-start">
-                  <Mail className="shrink-0 size-3.5" aria-hidden="true" />
-                  <span className="truncate">{user.email}</span>
-                </p>
-            </div>
-          </div>
-        </UserCardShell>
+	const { data: likeData, isFetching: likeFetching } = useQuery({
+		queryKey: ["userLikes", page],
+		queryFn: async () => await getUserLikes({ data: { page, limit: 10 } }),
+	});
+	const likeLoading = likeFetching && !likeData;
 
-        {/* 标签页：个人资料 & 安全 & 收藏 & 喜欢 */}
-        <Tabs
-          value={tab}
-          onValueChange={(v) => {
-            if (isUserTab(v)) patchSearch({ tab: v })
-          }}
-        >
-          <UserTabsList />
+	const goPage = (next: number) => patchSearch({ page: next });
 
-          <TabsContent value="profile" className="mt-4">
-            <UserTabCard value="profile">
-              <ProfileTab user={user} onProfileUpdated={refetchSession} />
-            </UserTabCard>
-          </TabsContent>
+	const handleSelectTab = (nextTab: UserTab) => {
+		if (!isUserTab(nextTab)) return;
+		patchSearch({ tab: nextTab, page: 1 });
+	};
 
-          <TabsContent value="security" className="mt-4">
-            <UserTabCard value="security">
-              <SecurityTab />
-            </UserTabCard>
-          </TabsContent>
+	const handleSelectFavType = (nextFavType: unknown) => {
+		if (!isFavoriteCategory(nextFavType)) return;
+		patchSearch({ favType: nextFavType, page: 1 });
+	};
 
-          <TabsContent value="favorites" className="mt-4">
-            <UserTabCard value="favorites">
-                {favLoading ? (
-                  <TopicListSkeleton />
-                ) : !favData?.topics?.length ? (
-                  <EmptyState
-                    size="sm"
-                    icon={Bookmark}
-                    title="还没有收藏任何帖子"
-                    description="在帖子详情页点收藏，这里就能找回来"
-                    action={
-                      <Button
-                        variant="outline"
-                        render={<Link to="/topics" search={{ page: 1 }} />}
-                      >
-                        去论坛逛逛
-                      </Button>
-                    }
-                  />
-                ) : (
-                  <div className="space-y-3">
-                    {favData.topics.map((topic: any) => (
-                      <TopicCard key={topic.id} topic={topic} />
-                    ))}
-                    <Pagination
-                      page={page}
-                      totalPages={favData.totalPages}
-                      totalItems={favData.total}
-                      onPageChange={goPage}
-                    />
-                  </div>
-                )}
-            </UserTabCard>
-          </TabsContent>
+	if (!user) return null;
 
-          <TabsContent value="likes" className="mt-4">
-            <UserTabCard value="likes">
-                {likeLoading ? (
-                  <TopicListSkeleton />
-                ) : !likeData?.topics?.length ? (
-                  <EmptyState
-                    size="sm"
-                    icon={Heart}
-                    title="还没有喜欢任何帖子"
-                    description="看到喜欢的帖子点个赞，就会出现在这里"
-                    action={
-                      <Button
-                        variant="outline"
-                        render={<Link to="/topics" search={{ page: 1 }} />}
-                      >
-                        去论坛逛逛
-                      </Button>
-                    }
-                  />
-                ) : (
-                  <div className="space-y-3">
-                    {likeData.topics.map((topic: any) => (
-                      <TopicCard key={topic.id} topic={topic} />
-                    ))}
-                    <Pagination
-                      page={page}
-                      totalPages={likeData.totalPages}
-                      totalItems={likeData.total}
-                      onPageChange={goPage}
-                    />
-                  </div>
-                )}
-            </UserTabCard>
-          </TabsContent>
-        </Tabs>
-      </div>
-    </div>
-  )
+	const topicFavTotal = Number(favTopicData?.total ?? favorites?.total ?? 0);
+	const gameFavTotal = Number(favGameData?.total ?? gameFavorites?.total ?? 0);
+	const likeTotal = Number(likeData?.total ?? likes?.total ?? 0);
+	const activeMeta = USER_TABS.find((item) => item.value === tab);
+
+	const navProps = {
+		user,
+		activeTab: tab,
+		onSelect: handleSelectTab,
+		counts: {
+			likes: likeTotal,
+			favorites: topicFavTotal + gameFavTotal,
+		},
+	};
+
+	return (
+		<div className="flex flex-col flex-1 pt-2 pb-6 w-full min-h-0">
+			<Breadcrumb className="mb-3 w-full shrink-0">
+				<BreadcrumbList>
+					<BreadcrumbItem>
+						<BreadcrumbLink render={<Link to="/" />}>首页</BreadcrumbLink>
+					</BreadcrumbItem>
+					<BreadcrumbSeparator />
+					<BreadcrumbItem>
+						<BreadcrumbPage>个人中心</BreadcrumbPage>
+					</BreadcrumbItem>
+				</BreadcrumbList>
+			</Breadcrumb>
+
+			<div className="flex flex-1 gap-5 w-full min-h-0 min-w-0">
+				{/* 桌面左侧栏：与 AI 问答页面一致的 260px 侧栏结构 */}
+				<aside className="hidden pr-3 border-r md:flex md:flex-col md:w-[260px] shrink-0 border-border/60">
+					<UserSidebarNav {...navProps} />
+				</aside>
+
+				{/* 移动端侧栏抽屉 */}
+				<Sheet open={sidebarOpen} onOpenChange={setSidebarOpen}>
+					<SheetContent
+						side="left"
+						showCloseButton={false}
+						className="flex flex-col p-0 w-[280px]"
+					>
+						<SheetTitle className="sr-only">个人中心导航</SheetTitle>
+						<UserSidebarNav
+							{...navProps}
+							onAfterSelect={() => setSidebarOpen(false)}
+						/>
+					</SheetContent>
+				</Sheet>
+
+				{/* 右侧主内容区 */}
+				<div className="flex flex-col flex-1 min-w-0 min-h-0">
+					{/* 移动端顶栏：打开侧栏抽屉 + 当前栏目名 */}
+					<div className="flex gap-2 items-center mb-3 shrink-0 md:hidden">
+						<button
+							type="button"
+							aria-label="打开个人中心菜单"
+							onClick={() => setSidebarOpen(true)}
+							className="inline-flex justify-center items-center rounded-lg border border-border size-9"
+						>
+							<MenuIcon className="size-4" />
+						</button>
+						<span className="flex-1 text-sm font-medium truncate">
+							{activeMeta?.cardTitle ?? "个人中心"}
+						</span>
+					</div>
+
+					{tab === "profile" ? (
+						<UserSectionCard tab="profile">
+							<ProfileTab user={user} onProfileUpdated={refetchSession} />
+						</UserSectionCard>
+					) : null}
+
+					{tab === "security" ? (
+						<UserSectionCard tab="security">
+							<SecurityTab />
+						</UserSectionCard>
+					) : null}
+
+					{tab === "likes" ? (
+						<UserSectionCard tab="likes">
+							{likeLoading ? (
+								<TopicListSkeleton />
+							) : !likeData?.topics?.length ? (
+								<EmptyState
+									size="sm"
+									icon={Heart}
+									title="还没有喜欢任何帖子"
+									description="看到喜欢的帖子点个赞，就会出现在这里"
+									action={
+										<Button
+											variant="outline"
+											render={<Link to="/topics" search={{ page: 1 }} />}
+										>
+											去论坛逛逛
+										</Button>
+									}
+								/>
+							) : (
+								<div className="space-y-3">
+									{likeData.topics.map((topic: any) => (
+										<TopicCard key={topic.id} topic={topic} />
+									))}
+									<Pagination
+										page={page}
+										totalPages={likeData.totalPages}
+										totalItems={likeData.total}
+										onPageChange={goPage}
+									/>
+								</div>
+							)}
+						</UserSectionCard>
+					) : null}
+
+					{tab === "favorites" ? (
+						<Tabs
+							value={favType}
+							onValueChange={handleSelectFavType}
+							className="w-full"
+						>
+							<UserSectionCard
+								tab="favorites"
+								headerRight={
+									<TabsList>
+										<TabsTrigger value="topics" className="gap-1.5">
+											<FileText className="size-3.5" aria-hidden="true" />
+											<span>帖子</span>
+											{topicFavTotal > 0 ? (
+												<span className="text-[11px] opacity-75 tabular-nums">
+													{topicFavTotal}
+												</span>
+											) : null}
+										</TabsTrigger>
+										<TabsTrigger value="games" className="gap-1.5">
+											<Gamepad2 className="size-3.5" aria-hidden="true" />
+											<span>游戏</span>
+											{gameFavTotal > 0 ? (
+												<span className="text-[11px] opacity-75 tabular-nums">
+													{gameFavTotal}
+												</span>
+											) : null}
+										</TabsTrigger>
+									</TabsList>
+								}
+							>
+								<TabsContent value="topics" className="mt-0">
+									{favTopicLoading ? (
+										<TopicListSkeleton />
+									) : !favTopicData?.topics?.length ? (
+										<EmptyState
+											size="sm"
+											icon={Bookmark}
+											title="还没有收藏任何帖子"
+											description="在帖子详情页点收藏，这里就能找回来"
+											action={
+												<Button
+													variant="outline"
+													render={<Link to="/topics" search={{ page: 1 }} />}
+												>
+													去论坛逛逛
+												</Button>
+											}
+										/>
+									) : (
+										<div className="space-y-3">
+											{favTopicData.topics.map((topic: any) => (
+												<TopicCard key={topic.id} topic={topic} />
+											))}
+											<Pagination
+												page={page}
+												totalPages={favTopicData.totalPages}
+												totalItems={favTopicData.total}
+												onPageChange={goPage}
+											/>
+										</div>
+									)}
+								</TabsContent>
+
+								<TabsContent value="games" className="mt-0">
+									{favGameLoading ? (
+										<GameGridSkeleton />
+									) : !favGameData?.games?.length ? (
+										<EmptyState
+											size="sm"
+											icon={Gamepad2}
+											title="还没有收藏任何游戏"
+											description="在游戏详情页封面下方点击收藏，这里就能快速找到"
+											action={
+												<Button variant="outline" render={<Link to="/games" />}>
+													去游戏库逛逛
+												</Button>
+											}
+										/>
+									) : (
+										<div className="space-y-4">
+											<div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 sm:gap-4">
+												{favGameData.games.map((game: any) => {
+													const title =
+														preferredTitleFrom(game.titles, game.olang) ||
+														game.id;
+													const img = game.images as Record<
+														string,
+														unknown
+													> | null;
+													const src =
+														(typeof img?.imageUrl === "string" &&
+															img.imageUrl) ||
+														(typeof img?.url === "string" && img.url) ||
+														"/public/No-Image-Placeholder.svg.webp";
+													return (
+														<GameCard.Item
+															key={game.id}
+															gameid={game.id}
+															title={title}
+															src={src}
+															width={
+																typeof img?.width === "number"
+																	? img.width
+																	: undefined
+															}
+															height={
+																typeof img?.height === "number"
+																	? img.height
+																	: undefined
+															}
+															thumbhash={
+																typeof img?.thumbhash === "string"
+																	? img.thumbhash
+																	: undefined
+															}
+															cSexualAvg={
+																typeof img?.c_sexual_avg === "number"
+																	? img.c_sexual_avg
+																	: undefined
+															}
+															showR18={showR18}
+														/>
+													);
+												})}
+											</div>
+											<Pagination
+												page={page}
+												totalPages={favGameData.totalPages}
+												totalItems={favGameData.total}
+												onPageChange={goPage}
+											/>
+										</div>
+									)}
+								</TabsContent>
+							</UserSectionCard>
+						</Tabs>
+					) : null}
+				</div>
+			</div>
+		</div>
+	);
 }
 
 /**
- * 路由 pending：标题、页签、卡片外壳都是静态 HTML，直接渲染真实组件；
- * 只有用户资料（头像/昵称/邮箱）和表单/帖子内容出骨架。
- * 这样加载完成时只换内容，不会整页重排，也不会把「个人中心」标题变成灰条。
+ * 路由 pending 骨架：与真实页共享左侧栏 + 右侧主内容区的双栏结构。
  */
 export function UserPageSkeleton({
-  tab,
-  onTabChange,
+	tab,
+	onTabChange,
 }: {
-  tab: UserSearch['tab']
-  onTabChange: (value: UserSearch['tab']) => void
+	tab: UserSearch["tab"];
+	onTabChange: (value: UserSearch["tab"]) => void;
 }) {
+	return (
+		<div className="flex flex-col flex-1 pt-2 pb-6 w-full min-h-0">
+			<Breadcrumb className="mb-3 w-full shrink-0">
+				<BreadcrumbList>
+					<BreadcrumbItem>
+						<BreadcrumbLink render={<Link to="/" />}>首页</BreadcrumbLink>
+					</BreadcrumbItem>
+					<BreadcrumbSeparator />
+					<BreadcrumbItem>
+						<BreadcrumbPage>个人中心</BreadcrumbPage>
+					</BreadcrumbItem>
+				</BreadcrumbList>
+			</Breadcrumb>
 
-  return (
-    <div className="mx-auto w-full max-w-3xl">
-      <PageHeader
-        icon={User}
-        title="个人中心"
-        description="管理头像、账户安全，以及收藏和喜欢的帖子"
-      />
-
-      <div className="space-y-6">
-        {/* 用户资料卡：卡片外壳固定，只有头像和文字出骨架 */}
-        <UserCardShell>
-          <div className="flex flex-col gap-4 items-center sm:flex-row sm:items-start">
-            <div className="flex flex-col gap-1.5 items-center">
-              <Skeleton className="size-10 rounded-full" />
-              <Skeleton className="w-20 h-3" />
-            </div>
-            <div className="flex-1 space-y-2">
-              <Skeleton className="w-32 h-5" />
-              <Skeleton className="w-48 h-3.5" />
-            </div>
-          </div>
-        </UserCardShell>
-
-        {/* 页签栏是静态导航，加载中也可用；内容区按当前 tab 出对应骨架 */}
-        <Tabs
-          value={tab}
-          onValueChange={(v) =>
-            onTabChange(v as typeof tab)
-          }
-        >
-          <UserTabsList />
-          {USER_TABS.map(({ value }) => (
-            <TabsContent key={value} value={value} className="mt-4">
-              <UserTabCard value={value}>
-                {value === "profile" || value === "security" ? (
-                  <FormSkeleton />
-                ) : (
-                  <TopicListSkeleton />
-                )}
-              </UserTabCard>
-            </TabsContent>
-          ))}
-        </Tabs>
-      </div>
-    </div>
-  )
+			<div className="flex flex-1 gap-5 w-full min-h-0 min-w-0">
+				<aside className="hidden pr-3 border-r md:flex md:flex-col md:w-[260px] shrink-0 border-border/60">
+					<UserSidebarNav activeTab={tab} onSelect={onTabChange} />
+				</aside>
+				<div className="flex-1 min-w-0">
+					<UserSectionCard tab={tab}>
+						{tab === "profile" || tab === "security" ? (
+							<FormSkeleton />
+						) : (
+							<TopicListSkeleton />
+						)}
+					</UserSectionCard>
+				</div>
+			</div>
+		</div>
+	);
 }

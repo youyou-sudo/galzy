@@ -2,6 +2,7 @@ import { DownloadSpotlight } from "@web/components/home/game/download-spotlight"
 import { GameCover, GameTitle } from "@web/components/home/game/GameHeader";
 import { GameInfo } from "@web/components/home/game/GameInfo";
 import { GameTabs, gameTabOf } from "@web/components/home/game/GameTabs";
+import { GameFavoriteButton } from "@web/components/home/game/game-favorite-button";
 import { PurchaseLinks } from "@web/components/home/game/purchase-links";
 import { DownloadTips, Glgczujm } from "@web/components/home/game/tips";
 import { Card, CardContent } from "@web/components/ui/card";
@@ -80,6 +81,7 @@ export default function GameLayoutPage({
 							</div>
 							<PurchaseLinks links={game?.storeLinks} />
 						</div>
+						<GameFavoriteButton gameId={id} />
 					</div>
 				</CardContent>
 			</Card>

@@ -4,6 +4,7 @@ import {
   db,
   eventViewCountSql,
   gameDownloadCountSql,
+  gameFavorites,
   getWriteWeekKey,
   kungalWorks,
   kungalWorkTitles,
@@ -1673,5 +1674,269 @@ export const Game = {
       })),
     }
     return data
+  },
+
+  /** 获取游戏条目的收藏总数与当前用户是否已收藏 */
+  async FavoriteStatus({ id }: GameModel.infoId, userId?: string) {
+    const canonicalId = (await resolveDisplayId(id)) ?? id
+    const [summary] = await db
+      .select({
+        count: countAll(),
+        userFavorited: userId
+          ? sql<boolean>`COALESCE(bool_or(${gameFavorites.userId} = ${userId}), false)`
+          : sql<boolean>`false`,
+      })
+      .from(gameFavorites)
+      .where(eq(gameFavorites.gameId, canonicalId))
+    return {
+      gameId: canonicalId,
+      favorited: Boolean(summary?.userFavorited),
+      favoriteCount: Number(summary?.count ?? 0),
+    }
+  },
+
+  /** 切换游戏条目收藏状态（存在则取消，不存在则新增） */
+  async ToggleFavorite({ id }: GameModel.favoriteToggle, userId: string) {
+    const canonicalId = (await resolveDisplayId(id)) ?? id
+    const deleted = await db
+      .delete(gameFavorites)
+      .where(
+        and(
+          eq(gameFavorites.gameId, canonicalId),
+          eq(gameFavorites.userId, userId),
+        ),
+      )
+      .returning({ id: gameFavorites.id })
+
+    const favorited = deleted.length === 0
+    if (favorited) {
+      await db
+        .insert(gameFavorites)
+        .values({ gameId: canonicalId, userId })
+        .onConflictDoNothing()
+    }
+
+    const [countResult] = await db
+      .select({ count: countAll() })
+      .from(gameFavorites)
+      .where(eq(gameFavorites.gameId, canonicalId))
+
+    return {
+      gameId: canonicalId,
+      favorited,
+      favoriteCount: Number(countResult?.count ?? 0),
+    }
+  },
+
+  /** 分页获取当前用户收藏的游戏条目列表（按收藏时间倒序，水合标题与封面） */
+  async GetFavorites(
+    { page = 1, limit = 12 }: GameModel.favoritesList,
+    userId: string,
+  ) {
+    const safePage = Math.max(1, Math.floor(page))
+    const safeLimit = Math.min(50, Math.max(1, Math.floor(limit)))
+    const offset = (safePage - 1) * safeLimit
+
+    const [favRows, totalRows] = await Promise.all([
+      db
+        .select({
+          gameId: gameFavorites.gameId,
+          favoritedAt: gameFavorites.createdAt,
+        })
+        .from(gameFavorites)
+        .where(eq(gameFavorites.userId, userId))
+        .orderBy(desc(gameFavorites.createdAt), desc(gameFavorites.id))
+        .limit(safeLimit)
+        .offset(offset),
+      db
+        .select({ count: countAll() })
+        .from(gameFavorites)
+        .where(eq(gameFavorites.userId, userId)),
+    ])
+
+    const total = Number(totalRows[0]?.count ?? 0)
+    const totalPages = Math.ceil(total / safeLimit)
+    if (favRows.length === 0) {
+      return {
+        games: [],
+        total,
+        page: safePage,
+        limit: safeLimit,
+        totalPages,
+      }
+    }
+
+    const gameIds = favRows.map((r) => r.gameId)
+    const hydrated = (await db
+      .select({
+        id: alistb.displayId,
+        olang: vn.olang,
+        titles: sql`
+          COALESCE(
+            (SELECT json_agg(row_to_json(t.*)) FROM vn_titles t WHERE t.id = vn.id),
+            '[]'::json
+          )
+        `,
+        images: sql`
+          (SELECT row_to_json(i.*) FROM (SELECT id, height, width, COALESCE(c_sexual_avg, 0) AS c_sexual_avg, url FROM images i WHERE i.id = vn.c_image) i)
+        `,
+        kungalWorkId: sql<
+          string | null
+        >`COALESCE(${kungalByAnchorId.id}, ${kungalByVndbId.id})`,
+      })
+      .from(alistb)
+      .leftJoin(vn, eq(alistb.vid, vn.id))
+      .leftJoin(kungalByAnchorId, eq(kungalByAnchorId.id, alistb.kungalId))
+      .leftJoin(
+        kungalByVndbId,
+        and(eq(kungalByVndbId.vndbId, alistb.vid), isNull(kungalByAnchorId.id)),
+      )
+      .where(inArray(alistb.displayId, gameIds))) as unknown as Array<{
+      id: string
+      olang: string | null
+      titles: unknown
+      images: Record<string, unknown> | null
+      kungalWorkId: string | null
+    }>
+
+    const workIds = hydrated
+      .map((row) => row.kungalWorkId)
+      .filter((id): id is string => !!id)
+    const kungalRows = workIds.length
+      ? await db
+          .select({
+            id: kungalWorks.id,
+            olang: kungalWorks.olang,
+            contentRating: kungalWorks.contentRating,
+            coverUrl: kungalWorks.coverUrl,
+            coverWidth: kungalWorks.coverWidth,
+            coverHeight: kungalWorks.coverHeight,
+            coverThumbhash: kungalWorks.coverThumbhash,
+          })
+          .from(kungalWorks)
+          .where(inArray(kungalWorks.id, workIds))
+      : []
+    const kungalMap = new Map(kungalRows.map((r) => [r.id, r]))
+    const kungalTitlesMap = new Map<string, Array<Record<string, unknown>>>()
+    if (kungalRows.length > 0) {
+      const kt = await db
+        .select({
+          workId: kungalWorkTitles.workId,
+          lang: kungalWorkTitles.lang,
+          official: kungalWorkTitles.official,
+          title: kungalWorkTitles.title,
+          latin: kungalWorkTitles.latin,
+          main: kungalWorkTitles.main,
+        })
+        .from(kungalWorkTitles)
+        .where(
+          inArray(
+            kungalWorkTitles.workId,
+            kungalRows.map((r) => r.id),
+          ),
+        )
+      for (const row of kt) {
+        const list = kungalTitlesMap.get(row.workId) ?? []
+        list.push({
+          id: row.workId,
+          lang: row.lang,
+          official: row.official,
+          title: row.title,
+          latin: row.latin,
+          main: row.main,
+        })
+        kungalTitlesMap.set(row.workId, list)
+      }
+    }
+
+    const byId = new Map<
+      string,
+      {
+        id: string
+        olang: string | null
+        titles: Array<Record<string, unknown>>
+        images: Record<string, unknown> | null
+      }
+    >()
+
+    for (const row of hydrated) {
+      const kungalWork = row.kungalWorkId
+        ? kungalMap.get(row.kungalWorkId)
+        : undefined
+      let olang = row.olang
+      let titles = Array.isArray(row.titles) ? (row.titles as any[]) : []
+      let images = row.images
+
+      if (kungalWork) {
+        if (!olang) olang = kungalWork.olang
+        if (kungalTitlesMap.has(kungalWork.id)) {
+          const kt = kungalTitlesMap.get(kungalWork.id)!
+          const kLangs = new Set(
+            kt.map((t) => t.lang).filter((l): l is string => !!l),
+          )
+          titles = [
+            ...kt,
+            ...titles.filter((t) => !kLangs.has(t.lang as string)),
+          ]
+        }
+      }
+
+      if (
+        kungalWork &&
+        shouldUseKungalCover(
+          {
+            url: kungalWork.coverUrl,
+            width: kungalWork.coverWidth,
+            height: kungalWork.coverHeight,
+          },
+          Boolean(images?.id || images?.url),
+        )
+      ) {
+        images = {
+          ...(images ?? {
+            c_sexual_avg: kungalWork.contentRating === 'r18' ? 1 : 0,
+          }),
+          id: null,
+          url: kungalWork.coverUrl,
+          imageUrl: kungalWork.coverUrl,
+          width: kungalWork.coverWidth,
+          height: kungalWork.coverHeight,
+          thumbhash: kungalWork.coverThumbhash,
+        }
+      } else if (images) {
+        images = {
+          ...images,
+          imageUrl: images.id
+            ? buildCoverUrl(
+                images.id as string,
+                images.width as number,
+                images.height as number,
+              )
+            : null,
+          url: images.url ? transformStoredUrl(images.url as string) : null,
+        }
+      }
+
+      byId.set(row.id, { id: row.id, olang, titles, images })
+    }
+
+    const games = favRows.map((fav) => {
+      const item = byId.get(fav.gameId)
+      return {
+        id: fav.gameId,
+        olang: item?.olang ?? null,
+        titles: item?.titles ?? [],
+        images: item?.images ?? null,
+        favoritedAt: fav.favoritedAt ? fav.favoritedAt.toISOString() : null,
+      }
+    })
+
+    return {
+      games,
+      total,
+      page: safePage,
+      limit: safeLimit,
+      totalPages,
+    }
   },
 }

@@ -320,6 +320,28 @@ export const topicFavorites = pgTable(
   }),
 )
 
+// galrc_game_favorites — 游戏条目收藏（gameId 为规范展示身份，如 v17 / kg28）
+export const gameFavorites = pgTable(
+  'galrc_game_favorites',
+  {
+    id: serial('id').primaryKey(),
+    gameId: varchar('gameId', { length: 128 }).notNull(),
+    userId: varchar('userId', { length: 255 }).notNull(),
+    createdAt: timestamp('createdAt', { withTimezone: true }).defaultNow(),
+  },
+  (table) => ({
+    gameIdIdx: index('idx_galrc_game_favorites_game_id').on(table.gameId),
+    userIdCreatedIdx: index('idx_galrc_game_favorites_user_created').on(
+      table.userId,
+      table.createdAt,
+    ),
+    uniqueFav: uniqueIndex('idx_galrc_game_favorites_unique').on(
+      table.gameId,
+      table.userId,
+    ),
+  }),
+)
+
 export const mediaRelations = relations(media, ({ many }) => ({
   otherMediaEntries: many(otherMedia),
 }))

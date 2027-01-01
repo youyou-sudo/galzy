@@ -1,4 +1,5 @@
 import { betterAuth } from '@api/modules/auth'
+import { auth } from '@api/modules/auth/service'
 import { Elysia } from 'elysia'
 import { GameModel } from './model'
 import { Game } from './service'
@@ -133,4 +134,32 @@ export const game = new Elysia({ prefix: '/games' })
       return await Game.Relations({ id })
     },
     { query: GameModel.infoId },
+  )
+  .get(
+    '/favorite-status',
+    async ({ query: { id }, request }) => {
+      const session = await auth.api.getSession({ headers: request.headers })
+      return await Game.FavoriteStatus({ id }, session?.user?.id)
+    },
+    { query: GameModel.infoId },
+  )
+  .post(
+    '/favorite',
+    async ({ body, user }) => {
+      return await Game.ToggleFavorite(body, user.id)
+    },
+    {
+      auth: true,
+      body: GameModel.favoriteToggle,
+    },
+  )
+  .get(
+    '/favorites',
+    async ({ query, user }) => {
+      return await Game.GetFavorites(query, user.id)
+    },
+    {
+      auth: true,
+      query: GameModel.favoritesList,
+    },
   )

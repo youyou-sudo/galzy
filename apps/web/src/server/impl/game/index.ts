@@ -13,7 +13,12 @@ import * as z from "zod/mini";
  * "hot" 为综合排序（本周热度分），API 侧特殊处理、不走 Meili 静态字段。
  * 此字面量须与 apps/web/src/server/game/index.ts 的 GAME_SORT_KEYS 保持一致。
  */
-export const GAME_SORT_KEYS = ["released", "downloads", "views", "hot"] as const;
+export const GAME_SORT_KEYS = [
+	"released",
+	"downloads",
+	"views",
+	"hot",
+] as const;
 
 export type GameSortKey = (typeof GAME_SORT_KEYS)[number];
 
@@ -282,5 +287,47 @@ export const getCritical = defineBff(
 				: null;
 
 		return { game, tag };
+	},
+);
+
+export const getGameFavoriteStatus = defineBff(
+	z.object({ id: z.string().check(z.minLength(1)) }),
+	async ({ data }) => {
+		const { data: res, error } = await api.games["favorite-status"].get({
+			query: { id: data.id },
+			...cookiePass(),
+		});
+		elysiaErrorF(error);
+		return res;
+	},
+);
+
+export const toggleGameFavorite = defineBff(
+	z.object({ id: z.string().check(z.minLength(1)) }),
+	async ({ data }) => {
+		const { data: res, error } = await api.games.favorite.post(
+			{ id: data.id },
+			cookiePass(),
+		);
+		elysiaErrorF(error);
+		return res;
+	},
+);
+
+export const getUserGameFavorites = defineBff(
+	z.object({
+		page: z.optional(z.number()),
+		limit: z.optional(z.number()),
+	}),
+	async ({ data }) => {
+		const { data: res, error } = await api.games.favorites.get({
+			query: {
+				page: data.page,
+				limit: data.limit,
+			},
+			...cookiePass(),
+		});
+		elysiaErrorF(error);
+		return res;
 	},
 );

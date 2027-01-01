@@ -30,10 +30,24 @@ export const getGameList = bffFn<typeof impl.getGameList>("game.getGameList");
 export const getTotalCount =
 	bffFn<typeof impl.getTotalCount>("game.getTotalCount");
 export const getCritical = bffFn<typeof impl.getCritical>("game.getCritical");
+export const getGameFavoriteStatus = bffFn<typeof impl.getGameFavoriteStatus>(
+	"game.getGameFavoriteStatus",
+);
+export const toggleGameFavorite = bffFn<typeof impl.toggleGameFavorite>(
+	"game.toggleGameFavorite",
+);
+export const getUserGameFavorites = bffFn<typeof impl.getUserGameFavorites>(
+	"game.getUserGameFavorites",
+);
 
 export type * from "./../impl/game/index";
 
 // Values used by client code. Kept identical to the impl module (types are re-exported above).
 // "hot" = 综合排序（本周热度分），API 侧特殊处理、不走 Meili 静态字段。
-export const GAME_SORT_KEYS = ["released", "downloads", "views", "hot"] as const;
+export const GAME_SORT_KEYS = [
+	"released",
+	"downloads",
+	"views",
+	"hot",
+] as const;
 export const GAME_ORDER_KEYS = ["desc", "asc"] as const;

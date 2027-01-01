@@ -302,6 +302,13 @@
       "when": 1797800000000,
       "tag": "0042_chat_prompt_and_knowledge",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797810000000,
+      "tag": "0043_game_favorites",
+      "breakpoints": true
     }
   ]
 }

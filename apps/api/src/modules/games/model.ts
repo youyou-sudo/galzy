@@ -43,6 +43,13 @@ export namespace GameModel {
     q: t.String({ minLength: 1 }),
     limit: t.Optional(t.Number({ default: 20, minimum: 1, maximum: 50 })),
   })
+  export const favoriteToggle = t.Object({
+    id: t.String({ minLength: 1 }),
+  })
+  export const favoritesList = t.Object({
+    page: t.Optional(t.Number({ minimum: 1, default: 1 })),
+    limit: t.Optional(t.Number({ minimum: 1, maximum: 50, default: 12 })),
+  })
   export type TreeNode = {
     id: string
     name: string
@@ -61,4 +68,6 @@ export namespace GameModel {
   export type dataFiltering = typeof dataFiltering.static
   export type vidassociationUpdate = typeof vidassociationUpdate.static
   export type gameTimeNumberGet = typeof gameTimeNumberGet.static
+  export type favoriteToggle = typeof favoriteToggle.static
+  export type favoritesList = typeof favoritesList.static
 }
