@@ -1,6 +1,7 @@
 import { bumpStatWindows, cloudflare, db } from '@api/libs'
 import {
   CloudreveError,
+  cloudreveUriToPath,
   createCloudreveDownloadUrl,
   pathToCloudreveUri,
 } from '@api/libs/cloudreve'
@@ -14,12 +15,31 @@ export const Download = {
     game_id,
   }: DownloadModel.path): Promise<DownloadModel.DownloadGet> {
     // 通过 Cloudreve API 获取签名直链（对象存储 key 非完整路径，不能拼接）
+    // 兼容历史索引或已持久化聊天记录中携带 URL 编码的路径：首次 404 且含 `%` 时解码重试一次
     let rawUrl: string
     try {
       rawUrl = await createCloudreveDownloadUrl(pathToCloudreveUri(path))
     } catch (err) {
-      if (err instanceof CloudreveError) throw status(404, err.message)
-      throw err
+      if (err instanceof CloudreveError && path.includes('%')) {
+        const decodedPath = cloudreveUriToPath(path)
+        if (decodedPath !== path) {
+          try {
+            rawUrl = await createCloudreveDownloadUrl(
+              pathToCloudreveUri(decodedPath),
+            )
+          } catch (retryErr) {
+            if (retryErr instanceof CloudreveError) {
+              throw status(404, retryErr.message)
+            }
+            throw retryErr
+          }
+        } else {
+          throw status(404, err.message)
+        }
+      } else {
+        if (err instanceof CloudreveError) throw status(404, err.message)
+        throw err
+      }
     }
 
     // Fire-and-forget: stats tracking MUST NOT block the download response。

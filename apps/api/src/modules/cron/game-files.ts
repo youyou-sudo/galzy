@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto'
 import { alistb, db } from '@api/libs'
-import { listCloudreveFiles, pathToCloudreveUri } from '@api/libs/cloudreve'
+import {
+  cloudreveUriToPath,
+  listCloudreveFiles,
+  pathToCloudreveUri,
+} from '@api/libs/cloudreve'
 import { inArray } from 'drizzle-orm'
 
 export type IndexedGameFile = {
@@ -86,6 +90,20 @@ export function buildHashedGameFiles(
   return { files, files_hash: listHash }
 }
 
+/**
+ * 兼容历史 Meilisearch 索引中误存的 Cloudreve URL 编码路径（如 `/Games/%5Bvndb-v1%5D/%E3%80%90...`）：
+ * 仅当解码后尾部与真实文件名一致时还原为未编码路径，避免 `/download/path` 再次编码导致 404。
+ */
+function decodeLegacyEncodedPath(path: string, name: string): string {
+  if (!path.includes('%')) return path
+  const decoded = cloudreveUriToPath(path)
+  if (decoded === path) return path
+  if (decoded.endsWith(`/${name}`) || decoded === `/${name}`) {
+    return decoded
+  }
+  return path
+}
+
 /** 将 Meilisearch 返回的原始 files 字段安全归一化。 */
 export function normalizeIndexedGameFiles(raw: unknown): IndexedGameFile[] {
   if (!Array.isArray(raw)) return []
@@ -93,9 +111,10 @@ export function normalizeIndexedGameFiles(raw: unknown): IndexedGameFile[] {
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue
     const rec = item as Record<string, unknown>
-    const path = typeof rec.path === 'string' ? rec.path.trim() : ''
+    const rawPath = typeof rec.path === 'string' ? rec.path.trim() : ''
     const name = typeof rec.name === 'string' ? rec.name.trim() : ''
-    if (!path || !name) continue
+    if (!rawPath || !name) continue
+    const path = decodeLegacyEncodedPath(rawPath, name)
     const size =
       typeof rec.size === 'number' && Number.isFinite(rec.size) && rec.size > 0
         ? rec.size
@@ -168,9 +187,10 @@ export async function collectCloudreveFilesForPaths(
 
     const subDirs: string[] = []
     for (const entry of entries) {
-      const fullPath = entry.path?.startsWith('/')
-        ? entry.path
-        : joinChildPath(dirPath, entry.name)
+      // Cloudreve listCloudreveFiles 返回的 entry.path 保留了 URL 编码段，直接存库会在
+      // `/download/path` 调 pathToCloudreveUri 时二次编码导致 404；与详情页文件树一致，
+      // 统一基于已解码的 dirPath + entry.name 拼接真实路径。
+      const fullPath = joinChildPath(dirPath, entry.name)
       if (entry.type === 1) {
         subDirs.push(fullPath)
       } else if (!isReadmeSidecar(entry.name)) {

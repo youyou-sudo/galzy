@@ -79,4 +79,22 @@ describe('Meilisearch 游戏文件列表哈希与唯一化', () => {
       hash: computeSingleFileHash('/Games/v1/main.7z', 1048576),
     })
   })
+
+  test('normalizeIndexedGameFiles 能自动还原历史索引中误存的 URL 编码路径且不误伤正常含 % 文件名', () => {
+    const items = normalizeIndexedGameFiles([
+      {
+        path: '/Games/%5Bvndb-v54825%5D/%E3%80%90%E8%A1%A5%E4%B8%81%E3%80%91%E6%B5%8B%E8%AF%95.7z',
+        name: '【补丁】测试.7z',
+        size: 1024,
+      },
+      {
+        path: '/Games/v1/100%20save.zip',
+        name: '100%20save.zip',
+        size: 512,
+      },
+    ])
+    expect(items).toHaveLength(2)
+    expect(items[0]?.path).toBe('/Games/[vndb-v54825]/【补丁】测试.7z')
+    expect(items[1]?.path).toBe('/Games/v1/100%20save.zip')
+  })
 })

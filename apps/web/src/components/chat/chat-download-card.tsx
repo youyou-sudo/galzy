@@ -20,6 +20,30 @@ function isArchiveFile(name: string): boolean {
 	return ARCHIVE_EXT_RE.test(name);
 }
 
+async function copyTextToClipboard(text: string): Promise<void> {
+	if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+		try {
+			await navigator.clipboard.writeText(text);
+			return;
+		} catch {
+			// 异步请求后部分浏览器会拒绝 Clipboard API，降级到 textarea 复制
+		}
+	}
+	const textarea = document.createElement("textarea");
+	textarea.value = text;
+	textarea.setAttribute("readonly", "");
+	textarea.style.position = "fixed";
+	textarea.style.opacity = "0";
+	textarea.style.pointerEvents = "none";
+	document.body.appendChild(textarea);
+	textarea.select();
+	const ok = document.execCommand("copy");
+	document.body.removeChild(textarea);
+	if (!ok) {
+		throw new Error("clipboard copy failed");
+	}
+}
+
 /**
  * AI 对话内嵌的可视化文件下载卡片：
  * 按游戏分组列出网盘可下载文件，提供一键直链下载与复制下载链接按钮（复用站点 `dwAcConst` 接口）。
@@ -70,7 +94,7 @@ export function ChatDownloadCard({ widget }: { widget: ChatDownloadWidget }) {
 				toast.error("未获取到下载链接喵～");
 				return;
 			}
-			await navigator.clipboard.writeText(res.raw_url);
+			await copyTextToClipboard(res.raw_url);
 			setCopiedKey((prev) => ({ ...prev, [key]: true }));
 			toast.success("下载链接已复制喵～");
 			setTimeout(() => {
