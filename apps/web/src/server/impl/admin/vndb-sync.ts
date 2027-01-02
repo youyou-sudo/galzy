@@ -32,6 +32,16 @@ export const triggerProducersSync = defineBffNoInput(async () => {
 	return data;
 });
 
+/** 同步 VNDB 官方 tag dump 的层级关系（parent/child 边 + meta + vn_count）。 */
+export const triggerTagHierarchySync = defineBffNoInput(async () => {
+	const { data, error } = await api["vndb-sync"]["tag-hierarchy"].post(
+		{},
+		cookiePass(),
+	);
+	elysiaErrorF(error);
+	return data;
+});
+
 export const getCloudreveSyncStatus = defineBffNoInput(async () => {
 	const { data, error } = await api["vndb-sync"].cloudreve.get(cookiePass());
 	elysiaErrorF(error);

@@ -13,6 +13,9 @@ export const triggerDeltaSync = bffFn<typeof impl.triggerDeltaSync>(
 export const triggerProducersSync = bffFn<typeof impl.triggerProducersSync>(
 	"admin.vndb-sync.triggerProducersSync",
 );
+export const triggerTagHierarchySync = bffFn<
+	typeof impl.triggerTagHierarchySync
+>("admin.vndb-sync.triggerTagHierarchySync");
 export const getCloudreveSyncStatus = bffFn<typeof impl.getCloudreveSyncStatus>(
 	"admin.vndb-sync.getCloudreveSyncStatus",
 );

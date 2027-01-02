@@ -1,5 +1,4 @@
 import "@teyik0/furin/server-only";
-import type { BffImplLike } from "@web/lib/bff/protocol";
 import * as admin_adverts from "@web/server/impl/admin/adverts";
 import * as admin_chat from "@web/server/impl/admin/chat";
 import * as admin_collections from "@web/server/impl/admin/collections";
@@ -25,6 +24,7 @@ import * as topics_index from "@web/server/impl/topics/index";
 import * as upload_avatar from "@web/server/impl/upload/avatar";
 import * as users_index from "@web/server/impl/users/index";
 import * as views_index from "@web/server/impl/views/index";
+import type { BffImplLike } from "@web/lib/bff/protocol";
 
 /**
  * Server-side registry of every BFF handler (generated).
@@ -42,78 +42,48 @@ export const bffRegistry: Record<string, BffImplLike> = {
 	"admin.adverts.adminReorderAdverts": admin_adverts.adminReorderAdverts,
 	"admin.chat.adminGetChatUsageSeries": admin_chat.adminGetChatUsageSeries,
 	"admin.chat.adminGetChatUsageUsers": admin_chat.adminGetChatUsageUsers,
-	"admin.collections.adminGetCollections":
-		admin_collections.adminGetCollections,
-	"admin.collections.adminCreateCollection":
-		admin_collections.adminCreateCollection,
-	"admin.collections.adminUpdateCollection":
-		admin_collections.adminUpdateCollection,
-	"admin.collections.adminDeleteCollection":
-		admin_collections.adminDeleteCollection,
-	"admin.collections.adminUpdateCollectionEntries":
-		admin_collections.adminUpdateCollectionEntries,
-	"admin.collections.adminSearchProducers":
-		admin_collections.adminSearchProducers,
+	"admin.collections.adminGetCollections": admin_collections.adminGetCollections,
+	"admin.collections.adminCreateCollection": admin_collections.adminCreateCollection,
+	"admin.collections.adminUpdateCollection": admin_collections.adminUpdateCollection,
+	"admin.collections.adminDeleteCollection": admin_collections.adminDeleteCollection,
+	"admin.collections.adminUpdateCollectionEntries": admin_collections.adminUpdateCollectionEntries,
+	"admin.collections.adminSearchProducers": admin_collections.adminSearchProducers,
 	"admin.collections.adminSearchGames": admin_collections.adminSearchGames,
 	"admin.comments.adminGetComments": admin_comments.adminGetComments,
 	"admin.comments.adminUpdateComment": admin_comments.adminUpdateComment,
 	"admin.comments.adminDeleteComment": admin_comments.adminDeleteComment,
-	"admin.comments.adminChangeCommentStatus":
-		admin_comments.adminChangeCommentStatus,
+	"admin.comments.adminChangeCommentStatus": admin_comments.adminChangeCommentStatus,
 	"admin.comments.adminGetAllComments": admin_comments.adminGetAllComments,
 	"admin.comments.adminTogglePin": admin_comments.adminTogglePin,
-	"admin.friend-links.adminGetFriendLinks":
-		admin_friend_links.adminGetFriendLinks,
-	"admin.friend-links.adminCreateFriendLink":
-		admin_friend_links.adminCreateFriendLink,
-	"admin.friend-links.adminUpdateFriendLink":
-		admin_friend_links.adminUpdateFriendLink,
-	"admin.friend-links.adminDeleteFriendLink":
-		admin_friend_links.adminDeleteFriendLink,
-	"admin.friend-links.adminReorderFriendLinks":
-		admin_friend_links.adminReorderFriendLinks,
-	"admin.kungal-sync.getKungalSyncProgress":
-		admin_kungal_sync.getKungalSyncProgress,
-	"admin.kungal-sync.triggerKungalFullSync":
-		admin_kungal_sync.triggerKungalFullSync,
-	"admin.kungal-sync.triggerKungalDeltaSync":
-		admin_kungal_sync.triggerKungalDeltaSync,
-	"admin.kungal-sync.triggerKungalCharactersSync":
-		admin_kungal_sync.triggerKungalCharactersSync,
-	"admin.kungal-sync.triggerKungalWalkthroughsSync":
-		admin_kungal_sync.triggerKungalWalkthroughsSync,
-	"admin.meilisearch.getMeiliSearchProgress":
-		admin_meilisearch.getMeiliSearchProgress,
+	"admin.friend-links.adminGetFriendLinks": admin_friend_links.adminGetFriendLinks,
+	"admin.friend-links.adminCreateFriendLink": admin_friend_links.adminCreateFriendLink,
+	"admin.friend-links.adminUpdateFriendLink": admin_friend_links.adminUpdateFriendLink,
+	"admin.friend-links.adminDeleteFriendLink": admin_friend_links.adminDeleteFriendLink,
+	"admin.friend-links.adminReorderFriendLinks": admin_friend_links.adminReorderFriendLinks,
+	"admin.kungal-sync.getKungalSyncProgress": admin_kungal_sync.getKungalSyncProgress,
+	"admin.kungal-sync.triggerKungalFullSync": admin_kungal_sync.triggerKungalFullSync,
+	"admin.kungal-sync.triggerKungalDeltaSync": admin_kungal_sync.triggerKungalDeltaSync,
+	"admin.kungal-sync.triggerKungalCharactersSync": admin_kungal_sync.triggerKungalCharactersSync,
+	"admin.kungal-sync.triggerKungalWalkthroughsSync": admin_kungal_sync.triggerKungalWalkthroughsSync,
+	"admin.meilisearch.getMeiliSearchProgress": admin_meilisearch.getMeiliSearchProgress,
 	"admin.meilisearch.getMeiliStats": admin_meilisearch.getMeiliStats,
 	"admin.meilisearch.getEmbedders": admin_meilisearch.getEmbedders,
 	"admin.meilisearch.updateEmbedders": admin_meilisearch.updateEmbedders,
 	"admin.meilisearch.getPropertyList": admin_meilisearch.getPropertyList,
-	"admin.meilisearch.getSearchableAttributes":
-		admin_meilisearch.getSearchableAttributes,
-	"admin.meilisearch.updateSearchableAttributes":
-		admin_meilisearch.updateSearchableAttributes,
+	"admin.meilisearch.getSearchableAttributes": admin_meilisearch.getSearchableAttributes,
+	"admin.meilisearch.updateSearchableAttributes": admin_meilisearch.updateSearchableAttributes,
 	"admin.meilisearch.getChatAiSettings": admin_meilisearch.getChatAiSettings,
-	"admin.meilisearch.updateChatAiSettings":
-		admin_meilisearch.updateChatAiSettings,
-	"admin.meilisearch.triggerGameIndexRebuild":
-		admin_meilisearch.triggerGameIndexRebuild,
-	"admin.meilisearch.triggerTagIndexRebuild":
-		admin_meilisearch.triggerTagIndexRebuild,
-	"admin.meilisearch.triggerProducerIndexRebuild":
-		admin_meilisearch.triggerProducerIndexRebuild,
-	"admin.moderation.adminGetModerationSettings":
-		admin_moderation.adminGetModerationSettings,
-	"admin.moderation.adminUpdateModerationSettings":
-		admin_moderation.adminUpdateModerationSettings,
+	"admin.meilisearch.updateChatAiSettings": admin_meilisearch.updateChatAiSettings,
+	"admin.meilisearch.triggerGameIndexRebuild": admin_meilisearch.triggerGameIndexRebuild,
+	"admin.meilisearch.triggerTagIndexRebuild": admin_meilisearch.triggerTagIndexRebuild,
+	"admin.meilisearch.triggerProducerIndexRebuild": admin_meilisearch.triggerProducerIndexRebuild,
+	"admin.moderation.adminGetModerationSettings": admin_moderation.adminGetModerationSettings,
+	"admin.moderation.adminUpdateModerationSettings": admin_moderation.adminUpdateModerationSettings,
 	"admin.moderation.adminTestModeration": admin_moderation.adminTestModeration,
-	"admin.moderation.adminGetModerationQueue":
-		admin_moderation.adminGetModerationQueue,
-	"admin.moderation.adminConfirmModeration":
-		admin_moderation.adminConfirmModeration,
-	"admin.moderation.adminRestoreModeration":
-		admin_moderation.adminRestoreModeration,
-	"admin.moderation.adminRetryModeration":
-		admin_moderation.adminRetryModeration,
+	"admin.moderation.adminGetModerationQueue": admin_moderation.adminGetModerationQueue,
+	"admin.moderation.adminConfirmModeration": admin_moderation.adminConfirmModeration,
+	"admin.moderation.adminRestoreModeration": admin_moderation.adminRestoreModeration,
+	"admin.moderation.adminRetryModeration": admin_moderation.adminRetryModeration,
 	"admin.tasks.listTasks": admin_tasks.listTasks,
 	"admin.tasks.getTaskStats": admin_tasks.getTaskStats,
 	"admin.tasks.getQueueStats": admin_tasks.getQueueStats,
@@ -130,8 +100,7 @@ export const bffRegistry: Record<string, BffImplLike> = {
 	"admin.tasks.listDeadLetterTasks": admin_tasks.listDeadLetterTasks,
 	"admin.tasks.republishDeadLetterTask": admin_tasks.republishDeadLetterTask,
 	"admin.tasks.removeDeadLetterTask": admin_tasks.removeDeadLetterTask,
-	"admin.tasks.batchRepublishDeadLetters":
-		admin_tasks.batchRepublishDeadLetters,
+	"admin.tasks.batchRepublishDeadLetters": admin_tasks.batchRepublishDeadLetters,
 	"admin.tasks.batchRemoveDeadLetters": admin_tasks.batchRemoveDeadLetters,
 	"admin.topics.adminGetAllTopics": admin_topics.adminGetAllTopics,
 	"admin.topics.adminUpdateTopicStatus": admin_topics.adminUpdateTopicStatus,
@@ -140,8 +109,8 @@ export const bffRegistry: Record<string, BffImplLike> = {
 	"admin.vndb-sync.triggerFullSync": admin_vndb_sync.triggerFullSync,
 	"admin.vndb-sync.triggerDeltaSync": admin_vndb_sync.triggerDeltaSync,
 	"admin.vndb-sync.triggerProducersSync": admin_vndb_sync.triggerProducersSync,
-	"admin.vndb-sync.getCloudreveSyncStatus":
-		admin_vndb_sync.getCloudreveSyncStatus,
+	"admin.vndb-sync.triggerTagHierarchySync": admin_vndb_sync.triggerTagHierarchySync,
+	"admin.vndb-sync.getCloudreveSyncStatus": admin_vndb_sync.getCloudreveSyncStatus,
 	"admin.vndb-sync.triggerCloudreveSync": admin_vndb_sync.triggerCloudreveSync,
 	"admin.vndb-sync.manualCloudreveSync": admin_vndb_sync.manualCloudreveSync,
 	"admin.vndb-sync.checkCloudreveFiles": admin_vndb_sync.checkCloudreveFiles,
@@ -152,21 +121,15 @@ export const bffRegistry: Record<string, BffImplLike> = {
 	"auth.auth.functions.listAccounts": auth_auth_functions.listAccounts,
 	"auth.auth.functions.getAccountInfo": auth_auth_functions.getAccountInfo,
 	"auth.auth.functions.adminListUsers": auth_auth_functions.adminListUsers,
-	"chat.conversations.chatListConversations":
-		chat_conversations.chatListConversations,
-	"chat.conversations.chatCreateConversation":
-		chat_conversations.chatCreateConversation,
-	"chat.conversations.chatGetConversation":
-		chat_conversations.chatGetConversation,
-	"chat.conversations.chatRenameConversation":
-		chat_conversations.chatRenameConversation,
-	"chat.conversations.chatDeleteConversation":
-		chat_conversations.chatDeleteConversation,
+	"chat.conversations.chatListConversations": chat_conversations.chatListConversations,
+	"chat.conversations.chatCreateConversation": chat_conversations.chatCreateConversation,
+	"chat.conversations.chatGetConversation": chat_conversations.chatGetConversation,
+	"chat.conversations.chatRenameConversation": chat_conversations.chatRenameConversation,
+	"chat.conversations.chatDeleteConversation": chat_conversations.chatDeleteConversation,
 	"collections.getCollections": collections.getCollections,
 	"collections.getCollectionById": collections.getCollectionById,
 	"collections.getCollectionPreview": collections.getCollectionPreview,
-	"collections.getCollectionsWithPreview":
-		collections.getCollectionsWithPreview,
+	"collections.getCollectionsWithPreview": collections.getCollectionsWithPreview,
 	"comments.getCmments": comments_index.getCmments,
 	"comments.getLatestComments": comments_index.getLatestComments,
 	"comments.createCmments": comments_index.createCmments,

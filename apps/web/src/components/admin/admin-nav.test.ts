@@ -26,3 +26,16 @@ describe("adminNav 问答统计入口", () => {
 		);
 	});
 });
+
+describe("adminNav 数据同步合并入口", () => {
+	it("合并 Kungal 与 VNDB 为统一的 /admin/sync", () => {
+		const found = findNavItem("/admin/sync");
+		expect(found?.section).toBe("系统");
+		expect(found?.item.label).toBe("数据同步");
+		for (const keyword of ["sync", "kungal", "vndb", "cloudreve", "同步"]) {
+			expect(found?.item.keywords).toContain(keyword);
+		}
+		expect(findNavItem("/admin/kungal-sync")).toBeNull();
+		expect(findNavItem("/admin/vndb-sync")).toBeNull();
+	});
+});

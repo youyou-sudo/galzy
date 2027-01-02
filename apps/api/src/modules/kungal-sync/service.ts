@@ -1309,17 +1309,57 @@ export const KungalSync = {
     const vids = await this.getAlistbVids()
     const kungalOnlyIds = await this.getKungalOnlyWorkIds()
     if (vids.length === 0 && kungalOnlyIds.length === 0) {
-      // delta 即使没有需要同步的条目，也要消费 redirects（合并事件与条目无关），
-      // 并补一轮「还没有名册行 / 攻略行」的存量作品（角色与攻略功能上线前的缺口）。
+      const now = new Date().toISOString()
       if (type === 'delta') {
+        await this.updateProgress({
+          status: 'running',
+          type: 'delta',
+          startedAt: now,
+          completedAt: null,
+          stage: 'resolve',
+          totalItems: 0,
+          processedItems: 0,
+          errors: 0,
+          resolvedCount: 0,
+          logs: [
+            {
+              time: now,
+              level: 'info',
+              message: '增量同步: 无新增作品，继续检查重定向、角色与攻略缺口',
+            },
+          ],
+        })
         await this.consumeRedirects()
         await this.runCharacterStage({
           workIds: await this.getDeltaCharacterWorkIds([]),
         })
-        // 攻略与角色同一口径：即使本轮没有作品要同步，也要补一轮存量缺口，
-        // 否则攻略功能上线后的第一次 delta 什么都不会做。
         await this.runWalkthroughStage({
           workIds: await this.getDeltaWalkthroughWorkIds([]),
+        })
+        await this.updateProgress({
+          status: 'completed',
+          completedAt: new Date().toISOString(),
+          stage: null,
+        })
+        await this.addLog('success', 'Kungal delta 同步完成（无新增作品）')
+      } else {
+        await this.updateProgress({
+          status: 'completed',
+          type: 'full',
+          startedAt: now,
+          completedAt: now,
+          stage: null,
+          totalItems: 0,
+          processedItems: 0,
+          errors: 0,
+          resolvedCount: 0,
+          logs: [
+            {
+              time: now,
+              level: 'info',
+              message: '全量同步完成: 没有待同步的作品',
+            },
+          ],
         })
       }
       return
@@ -1416,20 +1456,63 @@ export const KungalSync = {
     }
     if (target.length === 0 && kungalTarget.length === 0) {
       console.log('🔄 Kungal 增量同步: 无新条目')
+      const now = new Date().toISOString()
       if (type === 'delta') {
+        await this.updateProgress({
+          status: 'running',
+          type: 'delta',
+          startedAt: now,
+          completedAt: null,
+          stage: 'resolve',
+          totalItems: 0,
+          processedItems: 0,
+          errors: 0,
+          resolvedCount: 0,
+          logs: [
+            {
+              time: now,
+              level: 'info',
+              message: '增量同步: 无新增作品，继续检查重定向、角色与攻略缺口',
+            },
+          ],
+        })
         await this.consumeRedirects()
         await this.runCharacterStage({
           workIds: await this.getDeltaCharacterWorkIds([]),
         })
-        // 攻略与角色同一口径：即使本轮没有作品要同步，也要补一轮存量缺口，
-        // 否则攻略功能上线后的第一次 delta 什么都不会做。
         await this.runWalkthroughStage({
           workIds: await this.getDeltaWalkthroughWorkIds([]),
+        })
+        await this.updateProgress({
+          status: 'completed',
+          completedAt: new Date().toISOString(),
+          stage: null,
+        })
+        await this.addLog('success', 'Kungal delta 同步完成（无新增作品）')
+      } else {
+        await this.updateProgress({
+          status: 'completed',
+          type: 'full',
+          startedAt: now,
+          completedAt: now,
+          stage: null,
+          totalItems: 0,
+          processedItems: 0,
+          errors: 0,
+          resolvedCount: 0,
+          logs: [
+            {
+              time: now,
+              level: 'info',
+              message: '全量同步完成: 没有待同步的作品',
+            },
+          ],
         })
       }
       return
     }
 
+    const totalTargetCount = target.length + kungalTarget.length
     console.log(
       `🔄 Kungal ${type} 同步开始（限速 ${kungalRatePerMin()} 次/分）: ${target.length} 个 VN + ${kungalTarget.length} 个 kungal-only 条目`,
     )
@@ -1439,7 +1522,7 @@ export const KungalSync = {
       startedAt: new Date().toISOString(),
       completedAt: null,
       stage: 'resolve',
-      totalItems: target.length,
+      totalItems: totalTargetCount,
       processedItems: 0,
       errors: 0,
       resolvedCount: 0,
@@ -1447,7 +1530,7 @@ export const KungalSync = {
         {
           time: new Date().toISOString(),
           level: 'info',
-          message: `${type === 'full' ? '全量' : '增量'}同步开始: ${target.length} 个 VN`,
+          message: `${type === 'full' ? '全量' : '增量'}同步开始: ${target.length} 个 VN + ${kungalTarget.length} 个 kungal-only 条目`,
         },
       ],
     })
@@ -1456,18 +1539,28 @@ export const KungalSync = {
     // ① vndb 锚点 → work（refs= 批量通道 ≤100/次，并发 4）
     // ② kungal-only 锚点 → work（ids= 批量通道；这类条目在网盘里只有
     //    [kungal-X] 目录，从没有 vndb 锚点，此前完全没有同步入口）
+    let vndbProcessed = 0
+    let kungalProcessed = 0
     const [resolvedByVndb, resolvedKungalOnly] = await Promise.all([
       KungalClient.resolveWorksByVndbIds(target, (processed) => {
+        vndbProcessed = processed
+        const combined = vndbProcessed + kungalProcessed
         void this.updateProgress({
-          processedItems: processed,
+          processedItems: combined,
           stage: 'resolve',
         })
-        onProgress?.(processed, target.length)
+        onProgress?.(combined, totalTargetCount)
       }),
       KungalClient.resolveWorksByKungalIds(
         kungalTarget.map((r) => r.kungalId),
         (processed) => {
-          onProgress?.(processed, kungalTarget.length)
+          kungalProcessed = processed
+          const combined = vndbProcessed + kungalProcessed
+          void this.updateProgress({
+            processedItems: combined,
+            stage: 'resolve',
+          })
+          onProgress?.(combined, totalTargetCount)
         },
       ),
     ])

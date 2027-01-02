@@ -10,7 +10,7 @@ export const vndbSync = new Elysia({ prefix: '/vndb-sync' })
   .get(
     '/progress',
     async () => {
-      return await VndbSync.getProgress()
+      return await VndbSync.getProgressForUi()
     },
     { isAdmin: true },
   )

@@ -20,7 +20,13 @@ import {
 } from '@api/libs'
 import { purgeAfterSync } from '@api/libs/cloudflare-cache'
 import { MeiliClient } from '@api/libs/meilisearch'
-import { acquireLockKv, releaseLockKv } from '@api/libs/redis'
+import {
+  acquireLockKv,
+  isLockHeldKv,
+  isRedisEnabled,
+  releaseLockKv,
+  renewLockKv,
+} from '@api/libs/redis'
 import {
   dumpIdToTagId,
   idOrFilter,
@@ -41,6 +47,58 @@ import { CronService } from '@api/modules/cron/service'
 import { eq, inArray, isNotNull } from 'drizzle-orm'
 
 const BATCH_SIZE = 100
+const VNDB_LOCK_TTL_LONG_MS = 3600_000
+const VNDB_LOCK_TTL_DELTA_MS = 600_000
+const VNDB_LOCK_TTL_PRODUCERS_MS = 1800_000
+const STALE_PROGRESS_MS = 120_000
+const VNDB_SYNC_LOCK_KEYS = [
+  'vndb-sync-full',
+  'vndb-sync-delta',
+  'vndb-sync-producers',
+] as const
+
+async function withVndbSyncLock(
+  lockKey: string,
+  ttlMs: number,
+  run: () => Promise<void>,
+  failureLabel: string,
+): Promise<void> {
+  const lockVal = crypto.randomUUID()
+  if (!(await acquireLockKv(lockKey, lockVal, ttlMs))) {
+    const message = `${lockKey} 仍被占用，本轮跳过（可能已有同步在跑）`
+    console.log(`⚠️ VNDB ${message}`)
+    await VndbSync.addLog('info', message)
+    return
+  }
+  const heartbeat = setInterval(
+    () => {
+      void renewLockKv(lockKey, lockVal, ttlMs).then((ok) => {
+        if (!ok && isRedisEnabled) {
+          console.warn(
+            `⚠️ VNDB ${lockKey} 续期失败：锁已不归本进程，另一轮同步可能已开始`,
+          )
+        }
+      })
+    },
+    Math.floor(ttlMs / 3),
+  )
+  heartbeat.unref?.()
+  try {
+    await run()
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    await VndbSync.updateProgress({
+      status: 'failed',
+      stage: null,
+      completedAt: new Date().toISOString(),
+    })
+    await VndbSync.addLog('error', `${failureLabel}: ${msg}`)
+    throw err
+  } finally {
+    clearInterval(heartbeat)
+    await releaseLockKv(lockKey, lockVal)
+  }
+}
 
 let _progressCache: SyncProgress | null = null
 
@@ -67,19 +125,43 @@ export interface SyncProgress {
 
 export const VndbSync = {
   async syncFull(onProgress?: (processed: number, total: number) => void) {
-    const lockKey = 'vndb-sync-full'
-    const lockVal = crypto.randomUUID()
-    if (!(await acquireLockKv(lockKey, lockVal, 3600_000))) return
-    try {
-      await this.runFullSync(onProgress)
-    } finally {
-      await releaseLockKv(lockKey, lockVal)
-    }
+    await withVndbSyncLock(
+      'vndb-sync-full',
+      VNDB_LOCK_TTL_LONG_MS,
+      async () => {
+        await this.runFullSync(onProgress)
+      },
+      'VNDB 全量同步失败',
+    )
   },
 
   async runFullSync(onProgress?: (processed: number, total: number) => void) {
     const vids = await this.getAlistbVids()
-    if (vids.length === 0) return
+    if (vids.length === 0) {
+      const now = new Date().toISOString()
+      await this.updateProgress({
+        status: 'completed',
+        type: 'full',
+        startedAt: now,
+        completedAt: now,
+        stage: null,
+        totalItems: 0,
+        processedItems: 0,
+        totalBatches: 0,
+        processedBatches: 0,
+        stageTotal: 0,
+        stageProcessed: 0,
+        errors: 0,
+        logs: [
+          {
+            time: now,
+            level: 'info',
+            message: '全量同步完成: 没有待同步的 VN',
+          },
+        ],
+      })
+      return
+    }
 
     console.log(`🔄 VNDB 全量同步开始: ${vids.length} 个 VN`)
 
@@ -251,232 +333,267 @@ export const VndbSync = {
   async syncProducersFromDb(
     onProgress?: (processed: number, total: number) => void,
   ) {
-    console.log('🔄 开发者同步开始 (从现有 releases 数据)')
-    await this.updateProgress({
-      status: 'running',
-      type: 'producers',
-      startedAt: new Date().toISOString(),
-      completedAt: null,
-      stage: 'producers',
-      totalItems: 0,
-      processedItems: 0,
-      totalBatches: 0,
-      processedBatches: 0,
-      errors: 0,
-      logs: [
-        {
-          time: new Date().toISOString(),
-          level: 'info',
-          message: '开发者同步开始',
-        },
-      ],
-    })
-    const rows = await db
-      .selectDistinct({ pid: releasesProducers.pid })
-      .from(releasesProducers)
-    const pids = rows.map((r) => r.pid).filter((p): p is string => p !== null)
-    console.log(`📦 从 releases_producers 找到 ${pids.length} 个开发者 ID`)
-    await this.updateProgress({
-      totalItems: pids.length,
-      stageTotal: pids.length,
-      stageProcessed: 0,
-    })
-    await this.syncProducersByIds(pids, (processed, total) => {
-      void this.updateProgress({
-        stageProcessed: processed,
-        stageTotal: total,
-      })
-      onProgress?.(processed, total)
-    })
-    await this.updateProgress({
-      status: 'completed',
-      completedAt: new Date().toISOString(),
-      stage: null,
-    })
-    await this.addLog('success', `开发者同步完成: ${pids.length} 个开发者`)
-    console.log('✅ 开发者同步完成')
-  },
-
-  async syncDelta(onProgress?: (processed: number, total: number) => void) {
-    const lockKey = 'vndb-sync-delta'
-    const lockVal = crypto.randomUUID()
-    if (!(await acquireLockKv(lockKey, lockVal, 600_000))) return
-    try {
-      const existingIds = new Set(
-        (await db.select({ id: vn.id }).from(vn)).map((r) => r.id),
-      )
-      const newVids = (await this.getAlistbVids()).filter(
-        (v) => !existingIds.has(v),
-      )
-      if (newVids.length === 0) {
-        console.log('🔄 VNDB 增量同步: 无新 VN')
-        return
-      }
-
-      console.log(`🔄 VNDB 增量同步: ${newVids.length} 个新 VN`)
-
-      await this.updateProgress({
-        status: 'running',
-        type: 'delta',
-        startedAt: new Date().toISOString(),
-        completedAt: null,
-        stage: 'vn',
-        totalItems: newVids.length,
-        processedItems: 0,
-        totalBatches: Math.ceil(newVids.length / BATCH_SIZE),
-        processedBatches: 0,
-        errors: 0,
-        logs: [
-          {
-            time: new Date().toISOString(),
-            level: 'info',
-            message: `增量同步开始: ${newVids.length} 个新 VN`,
-          },
-        ],
-      })
-
-      const allTagIds = new Set<string>()
-      const allProducerIds = new Set<string>()
-
-      for (let i = 0; i < newVids.length; i += BATCH_SIZE) {
-        const batch = newVids.slice(i, i + BATCH_SIZE)
-        try {
-          const tagIds = await this.syncVnBatch(batch)
-          for (const t of tagIds) allTagIds.add(t)
-          await this.updateProgress({
-            processedItems: Math.min(i + BATCH_SIZE, newVids.length),
-            processedBatches: Math.floor(i / BATCH_SIZE) + 1,
-          })
-          onProgress?.(Math.min(i + BATCH_SIZE, newVids.length), newVids.length)
-          await this.addLog(
-            'info',
-            `VN batch ${Math.floor(i / BATCH_SIZE) + 1}/${Math.ceil(newVids.length / BATCH_SIZE)} done (${Math.min(i + BATCH_SIZE, newVids.length)}/${newVids.length})`,
-          )
-        } catch (err) {
-          console.error(
-            `❌ VN batch ${Math.floor(i / BATCH_SIZE) + 1} failed:`,
-            err,
-          )
-          await this.updateProgress({
-            errors: (await this.getProgress()).errors + 1,
-          })
-          await this.addLog(
-            'error',
-            `VN batch ${Math.floor(i / BATCH_SIZE) + 1} failed: ${String(err)}`,
-          )
-        }
-      }
-
-      try {
+    await withVndbSyncLock(
+      'vndb-sync-producers',
+      VNDB_LOCK_TTL_PRODUCERS_MS,
+      async () => {
+        console.log('🔄 开发者同步开始 (从现有 releases 数据)')
         await this.updateProgress({
-          stage: 'tags',
-          stageTotal: allTagIds.size,
+          status: 'running',
+          type: 'producers',
+          startedAt: new Date().toISOString(),
+          completedAt: null,
+          stage: 'producers',
+          totalItems: 0,
+          processedItems: 0,
+          totalBatches: 0,
+          processedBatches: 0,
+          errors: 0,
+          logs: [
+            {
+              time: new Date().toISOString(),
+              level: 'info',
+              message: '开发者同步开始',
+            },
+          ],
+        })
+        const rows = await db
+          .selectDistinct({ pid: releasesProducers.pid })
+          .from(releasesProducers)
+        const pids = rows
+          .map((r) => r.pid)
+          .filter((p): p is string => p !== null)
+        console.log(`📦 从 releases_producers 找到 ${pids.length} 个开发者 ID`)
+        await this.updateProgress({
+          totalItems: pids.length,
+          stageTotal: pids.length,
           stageProcessed: 0,
         })
-        await this.addLog(
-          'info',
-          `Starting tags sync: ${allTagIds.size} tag IDs`,
-        )
-        await this.syncTagsByIds([...allTagIds], (processed, total) => {
+        await this.syncProducersByIds(pids, (processed, total) => {
           void this.updateProgress({
             stageProcessed: processed,
             stageTotal: total,
           })
+          onProgress?.(processed, total)
         })
-        await this.trySyncTagHierarchy()
         await this.updateProgress({
-          stage: 'releases',
-          stageTotal: 0,
-          stageProcessed: 0,
+          status: 'completed',
+          completedAt: new Date().toISOString(),
+          stage: null,
         })
-        await this.addLog('success', `Tags synced: ${allTagIds.size} tags`)
-      } catch (err) {
-        console.error('❌ Tag sync failed:', err)
-        await this.addLog('error', `Tag sync failed: ${String(err)}`)
-      }
+        await this.addLog('success', `开发者同步完成: ${pids.length} 个开发者`)
+        console.log('✅ 开发者同步完成')
+        await purgeAfterSync()
+      },
+      'VNDB 开发者同步失败',
+    )
+  },
 
-      const RELEASE_BATCH = 10
-      const releaseBatchCount = Math.ceil(newVids.length / RELEASE_BATCH)
-      await this.updateProgress({
-        stage: 'releases',
-        stageTotal: releaseBatchCount,
-        stageProcessed: 0,
-      })
-      await this.addLog(
-        'info',
-        `Starting releases sync: ${releaseBatchCount} batches`,
-      )
-      for (let i = 0; i < newVids.length; i += RELEASE_BATCH) {
-        const batch = newVids.slice(i, i + RELEASE_BATCH)
-        try {
-          const pids = await this.syncReleaseBatch(batch)
-          for (const p of pids) allProducerIds.add(p)
+  async syncDelta(onProgress?: (processed: number, total: number) => void) {
+    await withVndbSyncLock(
+      'vndb-sync-delta',
+      VNDB_LOCK_TTL_DELTA_MS,
+      async () => {
+        const existingIds = new Set(
+          (await db.select({ id: vn.id }).from(vn)).map((r) => r.id),
+        )
+        const newVids = (await this.getAlistbVids()).filter(
+          (v) => !existingIds.has(v),
+        )
+        if (newVids.length === 0) {
+          console.log('🔄 VNDB 增量同步: 无新 VN')
+          const now = new Date().toISOString()
           await this.updateProgress({
-            stageProcessed: Math.floor(i / RELEASE_BATCH) + 1,
+            status: 'completed',
+            type: 'delta',
+            startedAt: now,
+            completedAt: now,
+            stage: null,
+            totalItems: 0,
+            processedItems: 0,
+            totalBatches: 0,
+            processedBatches: 0,
+            stageTotal: 0,
+            stageProcessed: 0,
+            errors: 0,
+            logs: [
+              {
+                time: now,
+                level: 'info',
+                message: '增量同步完成: 无新增 VN',
+              },
+            ],
+          })
+          return
+        }
+
+        console.log(`🔄 VNDB 增量同步: ${newVids.length} 个新 VN`)
+
+        await this.updateProgress({
+          status: 'running',
+          type: 'delta',
+          startedAt: new Date().toISOString(),
+          completedAt: null,
+          stage: 'vn',
+          totalItems: newVids.length,
+          processedItems: 0,
+          totalBatches: Math.ceil(newVids.length / BATCH_SIZE),
+          processedBatches: 0,
+          errors: 0,
+          logs: [
+            {
+              time: new Date().toISOString(),
+              level: 'info',
+              message: `增量同步开始: ${newVids.length} 个新 VN`,
+            },
+          ],
+        })
+
+        const allTagIds = new Set<string>()
+        const allProducerIds = new Set<string>()
+
+        for (let i = 0; i < newVids.length; i += BATCH_SIZE) {
+          const batch = newVids.slice(i, i + BATCH_SIZE)
+          try {
+            const tagIds = await this.syncVnBatch(batch)
+            for (const t of tagIds) allTagIds.add(t)
+            await this.updateProgress({
+              processedItems: Math.min(i + BATCH_SIZE, newVids.length),
+              processedBatches: Math.floor(i / BATCH_SIZE) + 1,
+            })
+            onProgress?.(
+              Math.min(i + BATCH_SIZE, newVids.length),
+              newVids.length,
+            )
+            await this.addLog(
+              'info',
+              `VN batch ${Math.floor(i / BATCH_SIZE) + 1}/${Math.ceil(newVids.length / BATCH_SIZE)} done (${Math.min(i + BATCH_SIZE, newVids.length)}/${newVids.length})`,
+            )
+          } catch (err) {
+            console.error(
+              `❌ VN batch ${Math.floor(i / BATCH_SIZE) + 1} failed:`,
+              err,
+            )
+            await this.updateProgress({
+              errors: (await this.getProgress()).errors + 1,
+            })
+            await this.addLog(
+              'error',
+              `VN batch ${Math.floor(i / BATCH_SIZE) + 1} failed: ${String(err)}`,
+            )
+          }
+        }
+
+        try {
+          await this.updateProgress({
+            stage: 'tags',
+            stageTotal: allTagIds.size,
+            stageProcessed: 0,
           })
           await this.addLog(
             'info',
-            `Release batch ${Math.floor(i / RELEASE_BATCH) + 1}/${releaseBatchCount} done`,
+            `Starting tags sync: ${allTagIds.size} tag IDs`,
           )
-        } catch (err) {
-          console.error(
-            `❌ Release batch ${Math.floor(i / RELEASE_BATCH) + 1} failed:`,
-            err,
-          )
-          await this.updateProgress({
-            errors: (await this.getProgress()).errors + 1,
-          })
-          await this.addLog(
-            'error',
-            `Release batch ${Math.floor(i / RELEASE_BATCH) + 1} failed: ${String(err)}`,
-          )
-        }
-      }
-
-      try {
-        await this.updateProgress({
-          stage: 'producers',
-          stageTotal: allProducerIds.size,
-          stageProcessed: 0,
-        })
-        await this.addLog(
-          'info',
-          `Starting producers sync: ${allProducerIds.size} producer IDs`,
-        )
-        await this.syncProducersByIds(
-          [...allProducerIds],
-          (processed, total) => {
+          await this.syncTagsByIds([...allTagIds], (processed, total) => {
             void this.updateProgress({
               stageProcessed: processed,
               stageTotal: total,
             })
-          },
-        )
+          })
+          await this.trySyncTagHierarchy()
+          await this.updateProgress({
+            stage: 'releases',
+            stageTotal: 0,
+            stageProcessed: 0,
+          })
+          await this.addLog('success', `Tags synced: ${allTagIds.size} tags`)
+        } catch (err) {
+          console.error('❌ Tag sync failed:', err)
+          await this.addLog('error', `Tag sync failed: ${String(err)}`)
+        }
+
+        const RELEASE_BATCH = 10
+        const releaseBatchCount = Math.ceil(newVids.length / RELEASE_BATCH)
         await this.updateProgress({
-          stage: 'cache',
-          stageTotal: 0,
+          stage: 'releases',
+          stageTotal: releaseBatchCount,
           stageProcessed: 0,
         })
         await this.addLog(
-          'success',
-          `Producers synced: ${allProducerIds.size} producers`,
+          'info',
+          `Starting releases sync: ${releaseBatchCount} batches`,
         )
-      } catch (err) {
-        console.error('❌ Producer sync failed:', err)
-        await this.addLog('error', `Producer sync failed: ${String(err)}`)
-      }
+        for (let i = 0; i < newVids.length; i += RELEASE_BATCH) {
+          const batch = newVids.slice(i, i + RELEASE_BATCH)
+          try {
+            const pids = await this.syncReleaseBatch(batch)
+            for (const p of pids) allProducerIds.add(p)
+            await this.updateProgress({
+              stageProcessed: Math.floor(i / RELEASE_BATCH) + 1,
+            })
+            await this.addLog(
+              'info',
+              `Release batch ${Math.floor(i / RELEASE_BATCH) + 1}/${releaseBatchCount} done`,
+            )
+          } catch (err) {
+            console.error(
+              `❌ Release batch ${Math.floor(i / RELEASE_BATCH) + 1} failed:`,
+              err,
+            )
+            await this.updateProgress({
+              errors: (await this.getProgress()).errors + 1,
+            })
+            await this.addLog(
+              'error',
+              `Release batch ${Math.floor(i / RELEASE_BATCH) + 1} failed: ${String(err)}`,
+            )
+          }
+        }
 
-      await this.updateProgress({
-        status: 'completed',
-        completedAt: new Date().toISOString(),
-        stage: null,
-      })
-      await this.addLog('success', 'VNDB 增量同步完成')
-      console.log('✅ VNDB 增量同步完成')
-      await purgeAfterSync()
-    } finally {
-      await releaseLockKv(lockKey, lockVal)
-    }
+        try {
+          await this.updateProgress({
+            stage: 'producers',
+            stageTotal: allProducerIds.size,
+            stageProcessed: 0,
+          })
+          await this.addLog(
+            'info',
+            `Starting producers sync: ${allProducerIds.size} producer IDs`,
+          )
+          await this.syncProducersByIds(
+            [...allProducerIds],
+            (processed, total) => {
+              void this.updateProgress({
+                stageProcessed: processed,
+                stageTotal: total,
+              })
+            },
+          )
+          await this.updateProgress({
+            stage: 'cache',
+            stageTotal: 0,
+            stageProcessed: 0,
+          })
+          await this.addLog(
+            'success',
+            `Producers synced: ${allProducerIds.size} producers`,
+          )
+        } catch (err) {
+          console.error('❌ Producer sync failed:', err)
+          await this.addLog('error', `Producer sync failed: ${String(err)}`)
+        }
+
+        await this.updateProgress({
+          status: 'completed',
+          completedAt: new Date().toISOString(),
+          stage: null,
+        })
+        await this.addLog('success', 'VNDB 增量同步完成')
+        console.log('✅ VNDB 增量同步完成')
+        await purgeAfterSync()
+      },
+      'VNDB 增量同步失败',
+    )
   },
 
   // ========== Progress Tracking ==========
@@ -500,6 +617,39 @@ export const VndbSync = {
     // siteConfig 进度 JSON 里（旧同步页数据源）。队列化后必须桥接一份过去，
     // 否则管理端任务详情永远是「暂无日志」。无任务上下文时本调用是空操作。
     forwardTaskLogs(partial.logs)
+  },
+
+  async reconcileStaleProgress(): Promise<number> {
+    if (!isRedisEnabled) return 0
+    const progress = await this.getProgress()
+    if (progress.status !== 'running') return 0
+    const lastUpdated = Date.parse(progress.lastUpdated)
+    const idleMs = Number.isNaN(lastUpdated)
+      ? Number.POSITIVE_INFINITY
+      : Date.now() - lastUpdated
+    if (idleMs < STALE_PROGRESS_MS) return 0
+    for (const lockKey of VNDB_SYNC_LOCK_KEYS) {
+      const held = await isLockHeldKv(lockKey)
+      if (held === null || held) return 0
+    }
+    const message = '检测到上次同步进程已中断（无锁持有），已标记为失败'
+    await this.updateProgress({
+      status: 'failed',
+      stage: null,
+      completedAt: new Date().toISOString(),
+    })
+    await this.addLog('error', message)
+    console.log(`⚠️ VNDB ${message}`)
+    return 1
+  },
+
+  async getProgressForUi(): Promise<SyncProgress> {
+    try {
+      await this.reconcileStaleProgress()
+    } catch (err) {
+      console.warn('⚠️ VNDB 进度对账失败（忽略，继续返回当前进度）:', err)
+    }
+    return await this.getProgress()
   },
 
   async getProgress(): Promise<SyncProgress> {
@@ -544,7 +694,7 @@ export const VndbSync = {
       .selectDistinct({ vid: alistb.vid })
       .from(alistb)
       .where(isNotNull(alistb.vid))
-    return rows.map((r) => r.vid!)
+    return rows.map((r) => r.vid!).filter((v) => /^v\d+$/i.test(v))
   },
 
   /** 最近一次 Cloudreve 文件同步的结果（cloudreveSyncScript 写入），无记录返回 null */
