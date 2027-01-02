@@ -23,6 +23,7 @@ import * as search_index from "@web/server/impl/search/index";
 import * as tags_index from "@web/server/impl/tags/index";
 import * as topics_index from "@web/server/impl/topics/index";
 import * as upload_avatar from "@web/server/impl/upload/avatar";
+import * as users_index from "@web/server/impl/users/index";
 import * as views_index from "@web/server/impl/views/index";
 
 /**
@@ -190,6 +191,8 @@ export const bffRegistry: Record<string, BffImplLike> = {
 	"game.toggleGameFavorite": game_index.toggleGameFavorite,
 	"game.getGameFavoriteFolders": game_index.getGameFavoriteFolders,
 	"game.createGameFavoriteFolder": game_index.createGameFavoriteFolder,
+	"game.renameGameFavoriteFolder": game_index.renameGameFavoriteFolder,
+	"game.deleteGameFavoriteFolder": game_index.deleteGameFavoriteFolder,
 	"game.removeGameFromFavoriteFolder": game_index.removeGameFromFavoriteFolder,
 	"game.getUserGameFavorites": game_index.getUserGameFavorites,
 	"producer.producerInfo": producer_index.producerInfo,
@@ -212,6 +215,13 @@ export const bffRegistry: Record<string, BffImplLike> = {
 	"topics.toggleTopicFavorite": topics_index.toggleTopicFavorite,
 	"topics.deleteTopic": topics_index.deleteTopic,
 	"upload.avatar.uploadAvatar": upload_avatar.uploadAvatar,
+	"users.getUserPreferences": users_index.getUserPreferences,
+	"users.updateUserPreferences": users_index.updateUserPreferences,
+	"users.getPublicUserProfile": users_index.getPublicUserProfile,
+	"users.getPublicUserLikes": users_index.getPublicUserLikes,
+	"users.getPublicUserTopicFavorites": users_index.getPublicUserTopicFavorites,
+	"users.getPublicUserGameFolders": users_index.getPublicUserGameFolders,
+	"users.getPublicUserGameFavorites": users_index.getPublicUserGameFavorites,
 	"views.recordGameView": views_index.recordGameView,
 	"views.recordTagView": views_index.recordTagView,
 	"views.recordTopicView": views_index.recordTopicView,

@@ -1748,9 +1748,14 @@ export const Game = {
     }
   },
 
-  /** 获取当前用户的游戏收藏夹列表（含各收藏夹游戏数与封面预览，自动确保默认收藏夹存在） */
-  async GetFavoriteFolders(userId: string) {
-    await Game.ensureDefaultFavoriteFolder(userId)
+  /** 获取用户的游戏收藏夹列表（含各收藏夹游戏数与封面预览；默认自动确保默认收藏夹存在，公开只读访问可跳过） */
+  async GetFavoriteFolders(
+    userId: string,
+    options: { ensureDefault?: boolean } = {},
+  ) {
+    if (options.ensureDefault !== false) {
+      await Game.ensureDefaultFavoriteFolder(userId)
+    }
 
     const [folders, countRows, totalRow, latestRows] = await Promise.all([
       db
@@ -1909,6 +1914,117 @@ export const Game = {
       coverUrl: null as string | null,
       createdAt: created!.createdAt ? created!.createdAt.toISOString() : null,
     }
+  },
+
+  /** 重命名当前用户的游戏收藏夹 */
+  async RenameFavoriteFolder(
+    folderId: number,
+    { name }: GameModel.favoriteFolderRename,
+    userId: string,
+  ) {
+    const trimmed = name.trim()
+    if (!trimmed) {
+      throw status(400, '收藏夹名称不能为空喵～')
+    }
+
+    const [folder] = await db
+      .select({
+        id: gameFavoriteFolders.id,
+        name: gameFavoriteFolders.name,
+        isDefault: gameFavoriteFolders.isDefault,
+        createdAt: gameFavoriteFolders.createdAt,
+      })
+      .from(gameFavoriteFolders)
+      .where(
+        and(
+          eq(gameFavoriteFolders.id, folderId),
+          eq(gameFavoriteFolders.userId, userId),
+        ),
+      )
+      .limit(1)
+    if (!folder) {
+      throw status(404, '收藏夹不存在喵～')
+    }
+
+    if (folder.name === trimmed) {
+      return {
+        id: folder.id,
+        name: folder.name,
+        isDefault: folder.isDefault,
+        createdAt: folder.createdAt ? folder.createdAt.toISOString() : null,
+      }
+    }
+
+    const duplicate = await db
+      .select({ id: gameFavoriteFolders.id })
+      .from(gameFavoriteFolders)
+      .where(
+        and(
+          eq(gameFavoriteFolders.userId, userId),
+          eq(gameFavoriteFolders.name, trimmed),
+        ),
+      )
+      .limit(1)
+    if (duplicate[0]) {
+      throw status(409, '同名收藏夹已存在喵～')
+    }
+
+    const [updated] = await db
+      .update(gameFavoriteFolders)
+      .set({ name: trimmed })
+      .where(
+        and(
+          eq(gameFavoriteFolders.id, folderId),
+          eq(gameFavoriteFolders.userId, userId),
+        ),
+      )
+      .returning({
+        id: gameFavoriteFolders.id,
+        name: gameFavoriteFolders.name,
+        isDefault: gameFavoriteFolders.isDefault,
+        createdAt: gameFavoriteFolders.createdAt,
+      })
+
+    return {
+      id: updated!.id,
+      name: updated!.name,
+      isDefault: updated!.isDefault,
+      createdAt: updated!.createdAt ? updated!.createdAt.toISOString() : null,
+    }
+  },
+
+  /** 删除当前用户的非默认游戏收藏夹（级联移除该收藏夹内的收藏关联） */
+  async DeleteFavoriteFolder(folderId: number, userId: string) {
+    const [folder] = await db
+      .select({
+        id: gameFavoriteFolders.id,
+        isDefault: gameFavoriteFolders.isDefault,
+      })
+      .from(gameFavoriteFolders)
+      .where(
+        and(
+          eq(gameFavoriteFolders.id, folderId),
+          eq(gameFavoriteFolders.userId, userId),
+        ),
+      )
+      .limit(1)
+    if (!folder) {
+      throw status(404, '收藏夹不存在喵～')
+    }
+    if (folder.isDefault) {
+      throw status(400, '默认收藏夹不能删除喵～')
+    }
+
+    await db
+      .delete(gameFavoriteFolders)
+      .where(
+        and(
+          eq(gameFavoriteFolders.id, folderId),
+          eq(gameFavoriteFolders.userId, userId),
+        ),
+      )
+
+    return { deleted: true, folderId }
   },
 
   /** 设置或切换游戏条目的收藏夹归属（支持同一游戏属于多个收藏夹） */

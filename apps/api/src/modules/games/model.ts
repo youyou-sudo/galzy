@@ -50,6 +50,12 @@ export namespace GameModel {
   export const favoriteFolderCreate = t.Object({
     name: t.String({ minLength: 1, maxLength: 60 }),
   })
+  export const favoriteFolderParams = t.Object({
+    folderId: t.Numeric({ minimum: 1 }),
+  })
+  export const favoriteFolderRename = t.Object({
+    name: t.String({ minLength: 1, maxLength: 60 }),
+  })
   export const favoriteFolderRemoveGame = t.Object({
     gameId: t.String({ minLength: 1 }),
     folderId: t.Number({ minimum: 1 }),
@@ -79,6 +85,8 @@ export namespace GameModel {
   export type gameTimeNumberGet = typeof gameTimeNumberGet.static
   export type favoriteToggle = typeof favoriteToggle.static
   export type favoriteFolderCreate = typeof favoriteFolderCreate.static
+  export type favoriteFolderParams = typeof favoriteFolderParams.static
+  export type favoriteFolderRename = typeof favoriteFolderRename.static
   export type favoriteFolderRemoveGame = typeof favoriteFolderRemoveGame.static
   export type favoritesList = typeof favoritesList.static
 }

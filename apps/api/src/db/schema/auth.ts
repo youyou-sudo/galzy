@@ -100,3 +100,12 @@ export const verifications = pgTable(
     ),
   }),
 )
+
+// galrc_user_preferences — 用户个性设置（账户级 R18 开关及后续关联平台联动配置）
+export const userPreferences = pgTable('galrc_user_preferences', {
+  userId: text('userId')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  showR18: boolean('showR18').notNull().default(false),
+  updatedAt: timestamp('updatedAt', { withTimezone: true }).defaultNow(),
+})

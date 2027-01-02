@@ -95,16 +95,20 @@ export interface AdSlotPayload {
 export const TOP_AD_SLOT_KEY = "home_top";
 
 /**
- * 顶部横幅（`home_top`）不展示的页面：`/chat`。
+ * 顶部横幅（`home_top`）不展示的页面：`/chat`、`/user` 及 `/user/*`。
  *
- * 用户明确要求「Chat 页顶部不要 AI 广告」（横幅位当前在投素材是 DZMM AI 女友），
+ * 用户明确要求「Chat 页顶部不要 AI 广告」且「个人中心 / 用户主页不展示首页 DZMM 广告」，
  * 只跳过横幅位，顶栏导航广告位（`header_nav`）与其余页面不受影响。
  * 根布局的广告取数（`lib/adverts-data.ts`）与渲染（`pages/__root.tsx`）共用这条规则，
- * 避免两边判断漂移：首屏文档请求跳过取数，站内切页进 `/chat` 时也不渲染。
+ * 避免两边判断漂移：首屏文档请求跳过取数，站内切页进入时也不渲染。
  */
 export function isTopAdSlotHiddenPath(pathname: string): boolean {
 	const normalized = pathname.replace(/\/+$/, "") || "/";
-	return normalized === "/chat";
+	return (
+		normalized === "/chat" ||
+		normalized === "/user" ||
+		normalized.startsWith("/user/")
+	);
 }
 
 /**

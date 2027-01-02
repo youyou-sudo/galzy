@@ -25,6 +25,17 @@ export const r18Store = createStore({
 });
 
 export const r18Actions = {
+	set(next: boolean) {
+		r18Store.setState((s) => {
+			if (s.showR18 === next) return s;
+			try {
+				localStorage.setItem("r18-show", String(next));
+			} catch {
+				// localStorage unavailable
+			}
+			return { ...s, showR18: next };
+		});
+	},
 	toggle() {
 		r18Store.setState((s) => {
 			const next = !s.showR18;

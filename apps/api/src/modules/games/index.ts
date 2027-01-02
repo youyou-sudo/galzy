@@ -162,6 +162,27 @@ export const game = new Elysia({ prefix: '/games' })
       body: GameModel.favoriteFolderCreate,
     },
   )
+  .patch(
+    '/favorite-folders/:folderId',
+    async ({ params, body, user }) => {
+      return await Game.RenameFavoriteFolder(params.folderId, body, user.id)
+    },
+    {
+      auth: true,
+      params: GameModel.favoriteFolderParams,
+      body: GameModel.favoriteFolderRename,
+    },
+  )
+  .delete(
+    '/favorite-folders/:folderId',
+    async ({ params, user }) => {
+      return await Game.DeleteFavoriteFolder(params.folderId, user.id)
+    },
+    {
+      auth: true,
+      params: GameModel.favoriteFolderParams,
+    },
+  )
   .post(
     '/favorite',
     async ({ body, user }) => {

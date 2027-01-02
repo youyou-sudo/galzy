@@ -88,12 +88,19 @@ describe("loadTopAdSlot", () => {
 		expect(getAdSlotMock).not.toHaveBeenCalled();
 	});
 
-	it("其他页面的横幅照常取数（/chat 外不受影响）", async () => {
+	it("/user 与 /user/:id 不展示顶部横幅：直接跳过取数", async () => {
+		await expect(loadTopAdSlot(requestFor("/user"))).resolves.toBeNull();
+		await expect(loadTopAdSlot(requestFor("/user/"))).resolves.toBeNull();
+		await expect(loadTopAdSlot(requestFor("/user/u123"))).resolves.toBeNull();
+		await expect(loadTopAdSlot(undefined, "/user")).resolves.toBeNull();
+		await expect(loadTopAdSlot(undefined, "/user/u123")).resolves.toBeNull();
+		expect(getAdSlotMock).not.toHaveBeenCalled();
+	});
+
+	it("其他页面的横幅照常取数（/chat 与 /user 外不受影响）", async () => {
 		getAdSlotMock.mockResolvedValueOnce(payload);
 
-		await expect(loadTopAdSlot(requestFor("/games"))).resolves.toEqual(
-			payload,
-		);
+		await expect(loadTopAdSlot(requestFor("/games"))).resolves.toEqual(payload);
 		getAdSlotMock.mockResolvedValueOnce(payload);
 		await expect(loadTopAdSlot(requestFor("/"))).resolves.toEqual(payload);
 		expect(getAdSlotMock).toHaveBeenCalledTimes(2);
@@ -101,11 +108,11 @@ describe("loadTopAdSlot", () => {
 });
 
 describe("isTopAdSlotHiddenPath", () => {
-	it("只命中 /chat（含尾斜杠）", () => {
-		for (const p of ["/chat", "/chat/"]) {
+	it("只命中 /chat 与 /user（含尾斜杠与子路径）", () => {
+		for (const p of ["/chat", "/chat/", "/user", "/user/", "/user/u123"]) {
 			expect(isTopAdSlotHiddenPath(p)).toBe(true);
 		}
-		for (const p of ["/", "/chatx", "/games", "/tools"]) {
+		for (const p of ["/", "/chatx", "/users", "/userx", "/games", "/tools"]) {
 			expect(isTopAdSlotHiddenPath(p)).toBe(false);
 		}
 	});

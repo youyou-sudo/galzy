@@ -304,6 +304,12 @@ declare module "@teyik0/furin/routes" {
       parent: typeof import("./src/pages/__root").route;
       pathParams: {};
     };
+    "/user/$userId": {
+      kind: "page";
+      pattern: "/user/:userId";
+      parent: typeof import("./src/pages/__root").route;
+      pathParams: { userId: string };
+    };
   }
 }
 
@@ -355,5 +361,6 @@ declare module "@teyik0/furin/routes" {
     "/topics/:topicId/edit": typeof import("./src/pages/topics/$topicId/edit").route;
     "/topics/create": typeof import("./src/pages/topics/create").route;
     "/user": typeof import("./src/pages/user/index").route;
+    "/user/:userId": typeof import("./src/pages/user/$userId").route;
   }
 }

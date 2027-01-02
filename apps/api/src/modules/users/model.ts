@@ -22,5 +22,28 @@ export namespace UsersModel {
     offset: t.Optional(t.Number({ minimum: 0, default: 0 })),
   })
 
+  export const userIdParams = t.Object({
+    userId: t.String({ minLength: 1, maxLength: 255 }),
+  })
+
+  export const publicListQuery = t.Object({
+    page: t.Optional(t.Numeric({ minimum: 1, default: 1 })),
+    limit: t.Optional(t.Numeric({ minimum: 1, maximum: 50, default: 10 })),
+  })
+
+  export const publicGamesQuery = t.Object({
+    page: t.Optional(t.Numeric({ minimum: 1, default: 1 })),
+    limit: t.Optional(t.Numeric({ minimum: 1, maximum: 50, default: 12 })),
+    folderId: t.Optional(t.Numeric({ minimum: 1 })),
+  })
+
+  export const updatePreferencesBody = t.Object({
+    showR18: t.Boolean(),
+  })
+
   export type adminList = typeof adminList.static
+  export type userIdParams = typeof userIdParams.static
+  export type publicListQuery = typeof publicListQuery.static
+  export type publicGamesQuery = typeof publicGamesQuery.static
+  export type updatePreferencesBody = typeof updatePreferencesBody.static
 }

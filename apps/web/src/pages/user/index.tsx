@@ -13,6 +13,16 @@ import {
 import { EmptyState } from "@web/components/shared/empty-state";
 import { Pagination } from "@web/components/shared/pagination";
 import { TopicCard } from "@web/components/topics/topic-card";
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from "@web/components/ui/alert-dialog";
 import { Button } from "@web/components/ui/button";
 import {
 	Card,
@@ -21,11 +31,20 @@ import {
 	CardTitle,
 } from "@web/components/ui/card";
 import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@web/components/ui/dialog";
+import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
 	DropdownMenuTrigger,
 } from "@web/components/ui/dropdown-menu";
+import { Input } from "@web/components/ui/input";
 import { Sheet, SheetContent, SheetTitle } from "@web/components/ui/sheet";
 import { Skeleton } from "@web/components/ui/skeleton";
 import {
@@ -35,6 +54,7 @@ import {
 	TabsTrigger,
 } from "@web/components/ui/tabs";
 import AvatarComp from "@web/components/user/ProfileMenu/AvatarEditor";
+import PreferencesTab from "@web/components/user/ProfileMenu/PreferencesTab";
 import ProfileTab from "@web/components/user/ProfileMenu/ProfileTab";
 import SecurityTab from "@web/components/user/ProfileMenu/SecurityTab";
 import { elysiaErrorF } from "@web/lib";
@@ -47,11 +67,14 @@ import { cn } from "@web/lib/utils";
 import { getSession, listAccounts } from "@web/server/auth/auth.functions";
 import { authClient } from "@web/server/auth/auth-client";
 import {
+	deleteGameFavoriteFolder,
 	getGameFavoriteFolders,
 	getUserGameFavorites,
 	removeGameFromFavoriteFolder,
+	renameGameFavoriteFolder,
 } from "@web/server/game";
 import { getUserFavorites, getUserLikes } from "@web/server/topics";
+import { getUserPreferences } from "@web/server/users";
 import { r18Store } from "@web/stores/r18Store";
 import {
 	Bookmark,
@@ -60,10 +83,15 @@ import {
 	Folder,
 	Gamepad2,
 	Heart,
+	Loader2,
 	Mail,
 	MenuIcon,
 	MoreHorizontal,
+	Pencil,
+	Share2,
 	Shield,
+	SlidersHorizontal,
+	Trash2,
 	User,
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
@@ -82,7 +110,9 @@ const UserSearchSchema = z.object({
 	error: z.optional(z.string()),
 	error_description: z.optional(z.string()),
 	tab: z._default(
-		z.optional(z.enum(["profile", "security", "favorites", "likes"])),
+		z.optional(
+			z.enum(["profile", "security", "preferences", "favorites", "likes"]),
+		),
 		"profile",
 	),
 	favType: z._default(z.optional(z.enum(["topics", "games"])), "topics"),
@@ -105,6 +135,13 @@ const USER_TABS = [
 		icon: Shield,
 		cardTitle: "安全设置",
 		description: "管理登录密码与第三方绑定账号",
+	},
+	{
+		value: "preferences",
+		label: "个性设置",
+		icon: SlidersHorizontal,
+		cardTitle: "个性设置",
+		description: "管理账户的内容显示偏好",
 	},
 	{
 		value: "likes",
@@ -259,27 +296,68 @@ function UserSidebarNav({
 	);
 }
 
+/** 复制收藏夹分享链接：桌面端直接复制链接，移动端优先系统分享并回退复制 */
+async function shareFavoriteFolderLink(url: string, title: string) {
+	const isMobile =
+		typeof navigator !== "undefined" &&
+		/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+
+	if (
+		isMobile &&
+		typeof navigator !== "undefined" &&
+		typeof navigator.share === "function"
+	) {
+		try {
+			await navigator.share({ title, url });
+			return;
+		} catch (err) {
+			if (err instanceof DOMException && err.name === "AbortError") return;
+		}
+	}
+
+	try {
+		await navigator.clipboard.writeText(url);
+		toast.success("收藏夹链接已复制到剪贴板喵～");
+	} catch {
+		const textarea = document.createElement("textarea");
+		textarea.value = url;
+		textarea.style.position = "fixed";
+		textarea.style.opacity = "0";
+		document.body.appendChild(textarea);
+		textarea.select();
+		document.execCommand("copy");
+		document.body.removeChild(textarea);
+		toast.success("收藏夹链接已复制到剪贴板喵～");
+	}
+}
+
 /** 右侧主内容卡片外壳 */
 function UserSectionCard({
 	tab,
+	title,
+	description,
 	headerRight,
 	children,
 }: {
 	tab: UserTab;
+	title?: string;
+	description?: string;
 	headerRight?: ReactNode;
 	children: ReactNode;
 }) {
 	const meta = USER_TABS.find((item) => item.value === tab);
+	const resolvedTitle = title ?? meta?.cardTitle;
+	const resolvedDescription = description ?? meta?.description;
 	return (
 		<Card className="ring-border/60">
-			<CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+			<CardHeader className="flex flex-row gap-2 justify-between items-start sm:items-center">
 				<div className="min-w-0">
-					<CardTitle className="text-lg font-semibold tracking-tight">
-						{meta?.cardTitle}
+					<CardTitle className="text-lg font-semibold tracking-tight truncate">
+						{resolvedTitle}
 					</CardTitle>
-					{meta?.description ? (
+					{resolvedDescription ? (
 						<p className="mt-0.5 text-xs text-muted-foreground">
-							{meta.description}
+							{resolvedDescription}
 						</p>
 					) : null}
 				</div>
@@ -342,19 +420,21 @@ export const route = defineRoute("/user/")
 		}
 
 		const page = query.page;
-		const [accounts, favorites, gameFavorites, likes] = await Promise.all([
-			listAccounts().then(({ data, error }) => {
-				elysiaErrorF(error);
-				return data ?? [];
-			}),
-			getUserFavorites({ data: { page, limit: 10 } }),
-			getUserGameFavorites({ data: { page, limit: 12 } }).catch(
-				() => EMPTY_GAME_FAVORITES,
-			),
-			getUserLikes({ data: { page, limit: 10 } }),
-		]);
+		const [accounts, favorites, gameFavorites, likes, preferences] =
+			await Promise.all([
+				listAccounts().then(({ data, error }) => {
+					elysiaErrorF(error);
+					return data ?? [];
+				}),
+				getUserFavorites({ data: { page, limit: 10 } }),
+				getUserGameFavorites({ data: { page, limit: 12 } }).catch(
+					() => EMPTY_GAME_FAVORITES,
+				),
+				getUserLikes({ data: { page, limit: 10 } }),
+				getUserPreferences().catch(() => ({ showR18: false })),
+			]);
 
-		return { session, accounts, favorites, gameFavorites, likes };
+		return { session, accounts, favorites, gameFavorites, likes, preferences };
 	})
 	.head(() =>
 		seoMeta({
@@ -362,16 +442,27 @@ export const route = defineRoute("/user/")
 			noindex: true,
 		}),
 	)
-	.page(({ session, accounts, favorites, gameFavorites, likes, query }) => (
-		<UserPage
-			session={session}
-			accounts={accounts}
-			favorites={favorites}
-			gameFavorites={gameFavorites}
-			likes={likes}
-			search={query}
-		/>
-	));
+	.page(
+		({
+			session,
+			accounts,
+			favorites,
+			gameFavorites,
+			likes,
+			preferences,
+			query,
+		}) => (
+			<UserPage
+				session={session}
+				accounts={accounts}
+				favorites={favorites}
+				gameFavorites={gameFavorites}
+				likes={likes}
+				preferences={preferences ?? { showR18: false }}
+				search={query}
+			/>
+		),
+	);
 
 /** 个人中心主体（导出以便单测直接渲染；路由只认本文件的 `route`）。 */
 export function UserPage({
@@ -380,6 +471,7 @@ export function UserPage({
 	favorites,
 	gameFavorites = EMPTY_GAME_FAVORITES,
 	likes,
+	preferences = { showR18: false },
 	search,
 }: {
 	session: Awaited<ReturnType<typeof getSession>>;
@@ -387,6 +479,7 @@ export function UserPage({
 	favorites: Awaited<ReturnType<typeof getUserFavorites>>;
 	gameFavorites?: Awaited<ReturnType<typeof getUserGameFavorites>>;
 	likes: Awaited<ReturnType<typeof getUserLikes>>;
+	preferences?: { showR18: boolean };
 	search: UserSearch;
 }) {
 	const initialFavType: FavoriteCategory = isFavoriteCategory(search.favType)
@@ -405,12 +498,18 @@ export function UserPage({
 			gameFavorites,
 		],
 		[["userLikes", search.page], likes],
+		[["userPreferences"], preferences],
 	] as never);
 
 	const queryClient = useQueryClient();
 	const { error: errorCode, error_description: errorDescription } = search;
 	const [sidebarOpen, setSidebarOpen] = useState(false);
 	const [removingGameId, setRemovingGameId] = useState<string | null>(null);
+	const [renameOpen, setRenameOpen] = useState(false);
+	const [renameValue, setRenameValue] = useState("");
+	const [renaming, setRenaming] = useState(false);
+	const [deleteOpen, setDeleteOpen] = useState(false);
+	const [deleting, setDeleting] = useState(false);
 	const showR18 = useSelector(r18Store, (s) => s.showR18);
 
 	/**
@@ -542,8 +641,76 @@ export function UserPage({
 			favGameData?.folder ??
 			null)
 		: null;
+	const isViewingGameFolder =
+		tab === "favorites" && favType === "games" && !!activeFolderId;
 	const likeTotal = Number(likeData?.total ?? likes?.total ?? 0);
 	const activeMeta = USER_TABS.find((item) => item.value === tab);
+
+	const handleShareFolder = () => {
+		if (!activeFolderId || typeof window === "undefined") return;
+		const url = `${window.location.origin}/user/${encodeURIComponent(user.id)}?tab=favorites&favType=games&folderId=${activeFolderId}`;
+		void shareFavoriteFolderLink(
+			url,
+			`${user.name ?? "用户"} 的收藏夹「${activeFolder?.name ?? "收藏夹"}」`,
+		);
+	};
+
+	const handleOpenRenameDialog = () => {
+		setRenameValue(activeFolder?.name ?? "");
+		setRenameOpen(true);
+	};
+
+	const handleRenameFolder = async () => {
+		if (!activeFolderId || renaming) return;
+		const trimmed = renameValue.trim();
+		if (!trimmed) {
+			toast.error("收藏夹名称不能为空喵～");
+			return;
+		}
+		setRenaming(true);
+		try {
+			await renameGameFavoriteFolder({
+				data: { folderId: activeFolderId, name: trimmed },
+			});
+			await Promise.all([
+				queryClient.invalidateQueries({ queryKey: ["gameFavoriteFolders"] }),
+				queryClient.invalidateQueries({ queryKey: ["userGameFavorites"] }),
+			]);
+			setRenameOpen(false);
+			toast.success("收藏夹已重命名喵～");
+		} catch (err) {
+			toast.error(
+				err instanceof Error && err.message
+					? err.message
+					: "重命名失败喵～请稍后重试",
+			);
+		} finally {
+			setRenaming(false);
+		}
+	};
+
+	const handleDeleteFolder = async () => {
+		if (!activeFolderId || deleting) return;
+		setDeleting(true);
+		try {
+			await deleteGameFavoriteFolder({ data: { folderId: activeFolderId } });
+			setDeleteOpen(false);
+			handleBackToFolders();
+			await Promise.all([
+				queryClient.invalidateQueries({ queryKey: ["gameFavoriteFolders"] }),
+				queryClient.invalidateQueries({ queryKey: ["userGameFavorites"] }),
+			]);
+			toast.success("收藏夹已删除喵～");
+		} catch (err) {
+			toast.error(
+				err instanceof Error && err.message
+					? err.message
+					: "删除失败喵～请稍后重试",
+			);
+		} finally {
+			setDeleting(false);
+		}
+	};
 
 	const navProps = {
 		user,
@@ -603,7 +770,9 @@ export function UserPage({
 							<MenuIcon className="size-4" />
 						</button>
 						<span className="flex-1 text-sm font-medium truncate">
-							{activeMeta?.cardTitle ?? "个人中心"}
+							{isViewingGameFolder
+								? (activeFolder?.name ?? "收藏夹")
+								: (activeMeta?.cardTitle ?? "个人中心")}
 						</span>
 					</div>
 
@@ -616,6 +785,12 @@ export function UserPage({
 					{tab === "security" ? (
 						<UserSectionCard tab="security">
 							<SecurityTab />
+						</UserSectionCard>
+					) : null}
+
+					{tab === "preferences" ? (
+						<UserSectionCard tab="preferences">
+							<PreferencesTab />
 						</UserSectionCard>
 					) : null}
 
@@ -660,7 +835,57 @@ export function UserPage({
 							onValueChange={handleSelectFavType}
 							className="w-full"
 						>
-							<UserSectionCard tab="favorites">
+							<UserSectionCard
+								tab="favorites"
+								title={
+									isViewingGameFolder
+										? (activeFolder?.name ?? "收藏夹")
+										: undefined
+								}
+								description={
+									isViewingGameFolder
+										? `${activeFolder && "count" in activeFolder ? activeFolder.count : (favGameData?.total ?? 0)} 款游戏${activeFolder?.isDefault ? " · 默认收藏夹" : ""}`
+										: undefined
+								}
+								headerRight={
+									isViewingGameFolder ? (
+										<DropdownMenu>
+											<DropdownMenuTrigger
+												aria-label="收藏夹更多操作"
+												className="inline-flex justify-center items-center rounded-lg border border-border/60 size-8 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground cursor-pointer"
+											>
+												<MoreHorizontal className="size-4" />
+											</DropdownMenuTrigger>
+											<DropdownMenuContent align="end">
+												<DropdownMenuItem
+													className="cursor-pointer"
+													onClick={handleShareFolder}
+												>
+													<Share2 className="mr-2 size-4" />
+													分享
+												</DropdownMenuItem>
+												<DropdownMenuItem
+													className="cursor-pointer"
+													onClick={handleOpenRenameDialog}
+												>
+													<Pencil className="mr-2 size-4" />
+													重命名
+												</DropdownMenuItem>
+												<DropdownMenuItem
+													className="text-destructive focus:text-destructive cursor-pointer"
+													disabled={Boolean(activeFolder?.isDefault)}
+													onClick={() => setDeleteOpen(true)}
+												>
+													<Trash2 className="mr-2 size-4" />
+													{activeFolder?.isDefault
+														? "删除（默认不可删）"
+														: "删除"}
+												</DropdownMenuItem>
+											</DropdownMenuContent>
+										</DropdownMenu>
+									) : undefined
+								}
+							>
 								{/* 收藏页顶部工具行：最左侧面包屑 + 右侧「帖子 / 游戏」切换器 */}
 								<div className="flex flex-wrap gap-3 justify-between items-center pb-3 mb-4 border-b border-border/60">
 									<Breadcrumb className="min-w-0">
@@ -912,6 +1137,77 @@ export function UserPage({
 					) : null}
 				</div>
 			</div>
+
+			{/* 重命名收藏夹弹窗 */}
+			<Dialog open={renameOpen} onOpenChange={setRenameOpen}>
+				<DialogContent>
+					<DialogHeader>
+						<DialogTitle>重命名收藏夹</DialogTitle>
+						<DialogDescription>
+							为当前游戏收藏夹输入新的名称（最多 60 个字符）。
+						</DialogDescription>
+					</DialogHeader>
+					<form
+						onSubmit={(e) => {
+							e.preventDefault();
+							void handleRenameFolder();
+						}}
+						className="space-y-4"
+					>
+						<Input
+							value={renameValue}
+							onChange={(e) => setRenameValue(e.target.value)}
+							maxLength={60}
+							placeholder="请输入收藏夹名称"
+							autoFocus
+						/>
+						<DialogFooter>
+							<Button
+								type="button"
+								variant="outline"
+								onClick={() => setRenameOpen(false)}
+								disabled={renaming}
+							>
+								取消
+							</Button>
+							<Button type="submit" disabled={renaming || !renameValue.trim()}>
+								{renaming ? (
+									<Loader2 className="size-4 animate-spin" />
+								) : (
+									"保存"
+								)}
+							</Button>
+						</DialogFooter>
+					</form>
+				</DialogContent>
+			</Dialog>
+
+			{/* 删除收藏夹确认弹窗 */}
+			<AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle>删除收藏夹</AlertDialogTitle>
+						<AlertDialogDescription>
+							确定要删除收藏夹「{activeFolder?.name ?? "当前收藏夹"}
+							」吗？该收藏夹内的游戏收藏记录会一并移除，此操作不可撤销。
+						</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel disabled={deleting}>取消</AlertDialogCancel>
+						<AlertDialogAction
+							variant="destructive"
+							disabled={deleting}
+							onClick={() => void handleDeleteFolder()}
+						>
+							{deleting ? (
+								<Loader2 className="size-4 animate-spin" />
+							) : (
+								"确认删除"
+							)}
+						</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
 		</div>
 	);
 }

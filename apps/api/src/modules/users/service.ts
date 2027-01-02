@@ -1,5 +1,15 @@
-import { accounts, db, users } from '@api/libs'
+import {
+  accounts,
+  articles,
+  db,
+  gameFavorites,
+  topicFavorites,
+  topicLikes,
+  userPreferences,
+  users,
+} from '@api/libs'
 import { and, count, desc, eq, ilike, sql } from 'drizzle-orm'
+import { status } from 'elysia'
 import type { UsersModel } from './model'
 
 /** Better Auth 用 credential 表示「邮箱 + 密码」账号，其余 providerId 都是第三方 OAuth。 */
@@ -65,6 +75,113 @@ export const UserService = {
       total: Number(totalRow?.total ?? 0),
       limit,
       offset,
+    }
+  },
+
+  /** 公开用户资料：仅返回非敏感展示字段（不含邮箱、角色、封禁信息）与喜欢/收藏计数 */
+  async getPublicProfile(userId: string) {
+    const [user] = await db
+      .select({
+        id: users.id,
+        name: users.name,
+        image: users.image,
+        createdAt: users.createdAt,
+      })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1)
+
+    if (!user) {
+      throw status(404, '未找到该用户喵～')
+    }
+
+    const [likesRow, topicFavRow, gameFavRow] = await Promise.all([
+      db
+        .select({ total: count() })
+        .from(topicLikes)
+        .innerJoin(articles, eq(topicLikes.topicId, articles.id))
+        .where(
+          and(
+            eq(topicLikes.userId, userId),
+            eq(articles.type, 'topic'),
+            eq(articles.status, 'published'),
+          ),
+        )
+        .then((r) => r[0]),
+      db
+        .select({ total: count() })
+        .from(topicFavorites)
+        .innerJoin(articles, eq(topicFavorites.topicId, articles.id))
+        .where(
+          and(
+            eq(topicFavorites.userId, userId),
+            eq(articles.type, 'topic'),
+            eq(articles.status, 'published'),
+          ),
+        )
+        .then((r) => r[0]),
+      db
+        .select({
+          total: sql<number>`count(DISTINCT ${gameFavorites.gameId})::int`,
+        })
+        .from(gameFavorites)
+        .where(eq(gameFavorites.userId, userId))
+        .then((r) => r[0]),
+    ])
+
+    return {
+      id: user.id,
+      name: user.name,
+      image: user.image,
+      createdAt: user.createdAt ? user.createdAt.toISOString() : null,
+      stats: {
+        likesCount: Number(likesRow?.total ?? 0),
+        topicFavoritesCount: Number(topicFavRow?.total ?? 0),
+        gameFavoritesCount: Number(gameFavRow?.total ?? 0),
+      },
+    }
+  },
+
+  /** 获取当前登录用户的个性设置（不存在时返回默认值） */
+  async getPreferences(userId: string) {
+    const [row] = await db
+      .select({
+        showR18: userPreferences.showR18,
+      })
+      .from(userPreferences)
+      .where(eq(userPreferences.userId, userId))
+      .limit(1)
+
+    return {
+      showR18: row?.showR18 ?? false,
+    }
+  },
+
+  /** 更新当前登录用户的个性设置 */
+  async updatePreferences(
+    userId: string,
+    body: UsersModel.updatePreferencesBody,
+  ) {
+    const [row] = await db
+      .insert(userPreferences)
+      .values({
+        userId,
+        showR18: body.showR18,
+        updatedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: userPreferences.userId,
+        set: {
+          showR18: body.showR18,
+          updatedAt: new Date(),
+        },
+      })
+      .returning({
+        showR18: userPreferences.showR18,
+      })
+
+    return {
+      showR18: row?.showR18 ?? body.showR18,
     }
   },
 }

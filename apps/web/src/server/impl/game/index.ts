@@ -337,6 +337,33 @@ export const createGameFavoriteFolder = defineBff(
 	},
 );
 
+export const renameGameFavoriteFolder = defineBff(
+	z.object({
+		folderId: z.number(),
+		name: z.string().check(z.minLength(1), z.maxLength(60)),
+	}),
+	async ({ data }) => {
+		const { data: res, error } = await api.games["favorite-folders"]({
+			folderId: data.folderId,
+		}).patch({ name: data.name }, cookiePass());
+		elysiaErrorF(error);
+		return res;
+	},
+);
+
+export const deleteGameFavoriteFolder = defineBff(
+	z.object({
+		folderId: z.number(),
+	}),
+	async ({ data }) => {
+		const { data: res, error } = await api.games["favorite-folders"]({
+			folderId: data.folderId,
+		}).delete(undefined, cookiePass());
+		elysiaErrorF(error);
+		return res;
+	},
+);
+
 export const removeGameFromFavoriteFolder = defineBff(
 	z.object({
 		gameId: z.string().check(z.minLength(1)),
