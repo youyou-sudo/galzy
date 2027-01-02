@@ -2,6 +2,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@web/components/ui/avatar";
 import { Card, CardContent, CardHeader } from "@web/components/ui/card";
 import { useViewportPreload } from "@web/hooks/use-viewport-preload";
 import { formatRelativeTime } from "@web/lib/format-relative-time";
+import { markdownToPlainText } from "@web/lib/markdown-plain-text";
 import { Link } from "@web/lib/nav";
 import { Heart, MessageSquare } from "lucide-react";
 import { useRef } from "react";
@@ -82,7 +83,7 @@ export function TopicCard({ topic }: TopicCardProps) {
 				</CardHeader>
 				<CardContent>
 					<p className="text-sm leading-[1.65] line-clamp-2 wrap-break-word text-muted-foreground">
-						{topic.summary}
+						{topic.summary ? markdownToPlainText(topic.summary) : ""}
 					</p>
 					<div className="flex gap-3 items-center mt-2 text-xs tabular-nums text-muted-foreground">
 						<span className="flex gap-1 items-center">

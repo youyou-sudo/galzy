@@ -112,4 +112,15 @@ describe("LatestCommentRow", () => {
 		expect(render(REPLY)).toContain("在游戏评论页查看这条回复");
 		expect(render(ROOT)).toContain("在游戏评论页查看这条评论");
 	});
+
+	it("Markdown 链接只显示渲染后的文本，不保留源码 URL 或嵌套超链接", () => {
+		const markup = render({
+			...ROOT,
+			content: "已上传 [冬日狂想曲](https://www.galzy.moe/v44101)",
+		});
+		expect(markup).toContain("已上传 冬日狂想曲");
+		expect(markup).not.toContain("https://www.galzy.moe/v44101");
+		expect(markup).not.toContain("[冬日狂想曲]");
+		expect(markup.match(/<a /g)).toHaveLength(1);
+	});
 });

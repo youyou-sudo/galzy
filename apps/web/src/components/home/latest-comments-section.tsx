@@ -6,6 +6,7 @@ import { Card, CardContent } from "@web/components/ui/card";
 import { Skeleton } from "@web/components/ui/skeleton";
 import { commentAnchorId } from "@web/hooks/use-comment-anchor";
 import { formatRelativeTime } from "@web/lib/format-relative-time";
+import { markdownToPlainText } from "@web/lib/markdown-plain-text";
 import { Link } from "@web/lib/nav";
 import { getLatestComments } from "@web/server/comments";
 import { r18Store } from "@web/stores/r18Store";
@@ -132,7 +133,7 @@ function LatestCommentBody({
 					)}
 				</div>
 				<p className="mt-0.5 text-sm line-clamp-2 wrap-break-word text-foreground/80">
-					{comment.content}
+					{markdownToPlainText(comment.content)}
 				</p>
 			</div>
 		</>
