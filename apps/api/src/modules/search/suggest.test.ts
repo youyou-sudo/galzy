@@ -4,6 +4,7 @@ import {
   getHotSearchKeywords,
   normalizeHotKeyword,
   pickPreferredGameTitle,
+  pickPreferredTagName,
   querySearchSuggestions,
   recordHotSearchQuery,
   resetLocalHotSearchForTest,
@@ -97,6 +98,36 @@ describe('搜索关键词预测与热搜统计', () => {
     expect(same).toEqual({ title: 'CLANNAD', subtitle: undefined })
   })
 
+  it('pickPreferredTagName 优先中文名 zh_name，缺失或空白时回退英文名 name', () => {
+    expect(
+      pickPreferredTagName({
+        id: 'g1',
+        name: 'Tentacle Sex',
+        zh_name: ' 触手 ',
+      }),
+    ).toBe('触手')
+    expect(
+      pickPreferredTagName({
+        id: 'g2',
+        name: ' Tentacle Sex ',
+        zh_name: '   ',
+      }),
+    ).toBe('Tentacle Sex')
+    expect(
+      pickPreferredTagName({
+        id: 'g3',
+        name: 'Tentacle Sex',
+      }),
+    ).toBe('Tentacle Sex')
+    expect(
+      pickPreferredTagName({
+        id: 'g4',
+        name: '   ',
+        zh_name: '',
+      }),
+    ).toBe('')
+  })
+
   it('recordHotSearchQuery 按搜索频次降序排列热搜词', async () => {
     await recordHotSearchQuery('柚子社')
     await recordHotSearchQuery('千恋万花')
@@ -163,7 +194,7 @@ describe('搜索关键词预测与热搜统计', () => {
             },
             {
               indexUid: 'galrc_Tag',
-              hits: [{ id: 'g1', name: 'Romance', zhname: '纯爱' }],
+              hits: [{ id: 'g1', name: 'Romance', zh_name: '纯爱' }],
             },
             {
               indexUid: 'galrc_Producer',
@@ -183,6 +214,10 @@ describe('搜索关键词预测与热搜统计', () => {
     expect((capturedQueries[0] as { filter?: string }).filter).toBe(
       'NOT (images.c_sexual_avg >= 1)',
     )
+    expect(
+      (capturedQueries[1] as { attributesToRetrieve?: string[] })
+        .attributesToRetrieve,
+    ).toEqual(['id', 'name', 'zh_name'])
     expect(res.q).toBe('千恋')
     expect(res.hotKeywords).toEqual(['千恋万花汉化'])
     expect(res.games).toEqual([

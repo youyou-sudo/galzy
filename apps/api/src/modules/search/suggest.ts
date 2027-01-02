@@ -61,7 +61,7 @@ export function buildSuggestCacheKey(
 ): string {
   const mode = r18 === false ? 'safe' : 'all'
   const hash = createHash('sha1').update(q.toLowerCase()).digest('hex')
-  return `search:suggest:v2:${mode}:${limit}:${hash}`
+  return `search:suggest:v3:${mode}:${limit}:${hash}`
 }
 
 export function pickPreferredGameTitle(
@@ -141,6 +141,12 @@ export function resetLocalHotSearchForTest(): void {
   localHotSearchCounts.clear()
 }
 
+export function pickPreferredTagName(hit: Record<string, unknown>): string {
+  const zhName = typeof hit.zh_name === 'string' ? hit.zh_name.trim() : ''
+  const enName = typeof hit.name === 'string' ? hit.name.trim() : ''
+  return zhName || enName
+}
+
 export function mapGameHitToSuggestItem(
   hit: Record<string, unknown>,
 ): SuggestGameItem | null {
@@ -217,7 +223,7 @@ export async function querySearchSuggestions(
           indexUid: tagIndex,
           q: safeQ,
           limit: 3,
-          attributesToRetrieve: ['id', 'name', 'zhname'],
+          attributesToRetrieve: ['id', 'name', 'zh_name'],
         },
         {
           indexUid: producerIndex,
@@ -248,9 +254,7 @@ export async function querySearchSuggestions(
   )
     .map((hit) => {
       const id = typeof hit.id === 'string' ? hit.id : ''
-      const zhname = typeof hit.zhname === 'string' ? hit.zhname.trim() : ''
-      const name = typeof hit.name === 'string' ? hit.name.trim() : ''
-      const label = zhname || name
+      const label = pickPreferredTagName(hit)
       return id && label ? { id, name: label } : null
     })
     .filter((item): item is SuggestTagItem => item !== null)
