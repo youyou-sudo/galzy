@@ -18,6 +18,7 @@ import {
 	HardDriveIcon,
 	Loader2Icon,
 	RefreshCwIcon,
+	SlidersHorizontalIcon,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import {
@@ -60,8 +61,16 @@ function sortIndexRows(rows: IndexRow[], sort: AdminSort): IndexRow[] {
 	});
 }
 
-/** 单索引的重建操作，收进 ⋯ 菜单（乐观更新在 useRebuildIndex 内完成）。 */
-function IndexRebuildAction({ type, name }: { type: IndexType; name: string }) {
+/** 单索引操作，收进 ⋯ 菜单（乐观更新在 useRebuildIndex 内完成）。 */
+function IndexRebuildAction({
+	type,
+	name,
+	onSelectIndex,
+}: {
+	type: IndexType;
+	name: string;
+	onSelectIndex?: (type: IndexType) => void;
+}) {
 	const rebuild = useRebuildIndex(type, {
 		mutationKey: ["admin", "meili", "rebuild", type],
 		indexName: name,
@@ -69,6 +78,15 @@ function IndexRebuildAction({ type, name }: { type: IndexType; name: string }) {
 	return (
 		<RowActionsMenu
 			actions={[
+				...(onSelectIndex
+					? [
+							{
+								label: `管理${indexTypeLabels[type]}索引`,
+								icon: SlidersHorizontalIcon,
+								onSelect: () => onSelectIndex(type),
+							},
+						]
+					: []),
 				{
 					label: `重建${indexTypeLabels[type]}索引`,
 					icon: RefreshCwIcon,
@@ -80,15 +98,29 @@ function IndexRebuildAction({ type, name }: { type: IndexType; name: string }) {
 	);
 }
 
-function IndexRowActions({ name }: { name: string }) {
+function IndexRowActions({
+	name,
+	onSelectIndex,
+}: {
+	name: string;
+	onSelectIndex?: (type: IndexType) => void;
+}) {
 	const type = indexTypeFromName(name);
 	if (!type) return null;
-	return <IndexRebuildAction type={type} name={name} />;
+	return (
+		<IndexRebuildAction type={type} name={name} onSelectIndex={onSelectIndex} />
+	);
 }
 
 // ─── Tab ─────────────────────────────────────────────────────
 
-export function OverviewTab() {
+export function OverviewTab({
+	activeIndexType,
+	onSelectIndex,
+}: {
+	activeIndexType?: IndexType;
+	onSelectIndex?: (type: IndexType) => void;
+} = {}) {
 	const queryClient = useQueryClient();
 	const [search, setSearch] = useState("");
 	const [sort, setSort] = useState<AdminSort>(null);
@@ -137,12 +169,21 @@ export function OverviewTab() {
 			mobile: "title",
 			cell: (row) => {
 				const Icon = indexIcon(row.name);
+				const rowType = indexTypeFromName(row.name);
+				const isActive = Boolean(
+					activeIndexType && rowType === activeIndexType,
+				);
 				return (
 					<div className="flex gap-2.5 items-center min-w-0">
-						<span className="flex justify-center items-center size-7 bg-muted/60 rounded-lg text-muted-foreground">
+						<span className="flex justify-center items-center size-7 bg-muted/60 rounded-lg text-muted-foreground shrink-0">
 							<Icon className="size-3.5" />
 						</span>
 						<span className="font-medium truncate">{row.name}</span>
+						{isActive && (
+							<StatusPill tone="info" className="shrink-0">
+								当前管理
+							</StatusPill>
+						)}
 					</div>
 				);
 			},
@@ -313,13 +354,15 @@ export function OverviewTab() {
 						}
 					/>
 				}
-				rowActions={(row) => <IndexRowActions name={row.name} />}
+				rowActions={(row) => (
+					<IndexRowActions name={row.name} onSelectIndex={onSelectIndex} />
+				)}
 				actionsHeader="索引操作"
 			/>
 
 			<p className="px-1 text-xs text-muted-foreground">
 				文档数来自 Meilisearch
-				统计；重建会清空索引并从数据库重新导入，通常需要数分钟，可在「索引管理」中查看进度。
+				统计；可在下方「索引管理」中切换并重建对应索引、查看实时进度与日志。
 			</p>
 		</div>
 	);

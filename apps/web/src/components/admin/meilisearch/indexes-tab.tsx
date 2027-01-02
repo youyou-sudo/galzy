@@ -50,9 +50,15 @@ const logLevelConfig: Record<
 	error: { icon: AlertTriangleIcon, className: "text-destructive" },
 };
 
-// ─── 单个索引的重建卡 ────────────────────────────────────────
+const REBUILD_DESCRIPTIONS: Record<IndexType, string> = {
+	game: "重建 Galgame 游戏数据的全文搜索索引",
+	tag: "重建标签数据的全文搜索索引",
+	producer: "重建厂商 / 开发会社数据的全文搜索索引",
+};
 
-function RebuildCard({
+// ─── 当前索引的重建与日志面板 ─────────────────────────────────
+
+function RebuildPanel({
 	type,
 	description,
 }: {
@@ -123,29 +129,56 @@ function RebuildCard({
 	}, [progress?.status]);
 
 	return (
-		<div className="flex flex-col gap-3 p-4 bg-card rounded-2xl ring-1 ring-border/60">
+		<div className="flex flex-col gap-4">
 			<SectionHeader
 				title={fullLabel}
 				description={description}
 				action={
-					<StatusBadge
-						status={
-							isRunning
-								? "running"
-								: status === "completed"
-									? "completed"
-									: status === "failed"
-										? "failed"
-										: "idle"
-						}
-					/>
+					<div className="flex flex-wrap gap-2 items-center">
+						<StatusBadge
+							status={
+								isRunning
+									? "running"
+									: status === "completed"
+										? "completed"
+										: status === "failed"
+											? "failed"
+											: "idle"
+							}
+						/>
+						<Button
+							variant="outline"
+							size="sm"
+							onClick={() => void refetch()}
+							disabled={isFetching}
+						>
+							<RefreshCwIcon
+								className={cn("size-3.5", isFetching && "animate-spin")}
+							/>
+							刷新状态
+						</Button>
+						<Button
+							variant="default"
+							size="sm"
+							disabled={rebuild.isPending || isRunning}
+							onClick={() => setConfirmOpen(true)}
+						>
+							<RefreshCwIcon
+								className={cn(
+									"size-3.5",
+									(rebuild.isPending || isRunning) && "animate-spin",
+								)}
+							/>
+							重建{fullLabel}
+						</Button>
+					</div>
 				}
 			/>
 
 			<div
 				className={cn(
 					"flex flex-col gap-3 transition-opacity duration-200",
-					isFetching && !isLoading && "opacity-60",
+					isFetching && !isLoading && "opacity-70",
 				)}
 			>
 				{isLoading ? (
@@ -180,7 +213,7 @@ function RebuildCard({
 							) : null}
 						</div>
 
-						<div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+						<div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
 							{progress?.startedAt && (
 								<span>开始: {formatTime(progress.startedAt)}</span>
 							)}
@@ -196,55 +229,51 @@ function RebuildCard({
 							</Badge>
 						)}
 
-						{logs.length > 0 && (
-							<div
-								ref={logsRef}
-								className="overflow-y-auto p-2.5 space-y-0.5 max-h-36 font-mono text-xs bg-muted/40 rounded-xl ring-1 ring-border/60"
-							>
-								{logs.map((log, index) => {
-									const config =
-										logLevelConfig[log.level] ?? logLevelConfig.info;
-									const LogIcon = config.icon;
-									return (
-										<div
-											key={`${log.time}-${index}`}
-											className={cn(
-												"flex gap-1.5 items-start",
-												config.className,
-											)}
-										>
-											<span className="shrink-0 text-muted-foreground/60">
-												{new Date(log.time).toLocaleTimeString()}
-											</span>
-											{LogIcon && (
-												<LogIcon className="shrink-0 mt-0.5 size-3" />
-											)}
-											<span className="break-all">{log.message}</span>
-										</div>
-									);
-								})}
+						{logs.length > 0 ? (
+							<div className="flex flex-col gap-1.5">
+								<p className="text-xs font-medium text-muted-foreground">
+									{fullLabel}重建日志（{logs.length} 条）
+								</p>
+								<div
+									ref={logsRef}
+									className="overflow-y-auto p-3 space-y-1 max-h-72 font-mono text-xs bg-muted/40 rounded-xl ring-1 ring-border/60"
+								>
+									{logs.map((log, index) => {
+										const config =
+											logLevelConfig[log.level] ?? logLevelConfig.info;
+										const LogIcon = config.icon;
+										return (
+											<div
+												key={`${log.time}-${index}`}
+												className={cn(
+													"flex gap-1.5 items-start",
+													config.className,
+												)}
+											>
+												<span className="shrink-0 text-muted-foreground/60">
+													{new Date(log.time).toLocaleTimeString()}
+												</span>
+												{LogIcon && (
+													<LogIcon className="shrink-0 mt-0.5 size-3" />
+												)}
+												<span className="break-all">{log.message}</span>
+											</div>
+										);
+									})}
+								</div>
 							</div>
+						) : (
+							<Panel className="text-xs text-muted-foreground">
+								暂无{fullLabel}日志输出。
+							</Panel>
 						)}
 					</>
 				) : (
 					<Panel className="text-xs text-muted-foreground">
-						暂无重建记录。触发重建后会在这里实时显示页进度与日志。
+						暂无{fullLabel}重建记录。触发重建后会在这里实时显示页进度与日志。
 					</Panel>
 				)}
 			</div>
-
-			<Button
-				variant="outline"
-				size="sm"
-				className="w-full"
-				disabled={rebuild.isPending || isRunning}
-				onClick={() => setConfirmOpen(true)}
-			>
-				<RefreshCwIcon
-					className={cn("size-3.5", rebuild.isPending && "animate-spin")}
-				/>
-				重建{fullLabel}
-			</Button>
 
 			<ConfirmDialog
 				open={confirmOpen}
@@ -252,8 +281,8 @@ function RebuildCard({
 				title={`确认重建${fullLabel}`}
 				desc={
 					<>
-						此操作将清空现有的{fullLabel}
-						数据，并从数据库重新导入所有文档。重建过程通常需要数分钟，期间搜索功能可能暂时不可用。
+						此操作将从数据库重新导入全部{label}数据并同步更新现有的{fullLabel}
+						。重建过程通常需要数分钟，期间可在当前页面实时查看进度与日志。
 					</>
 				}
 				confirmText="确认重建"
@@ -272,31 +301,28 @@ function RebuildCard({
 
 // ─── Tab ─────────────────────────────────────────────────────
 
-export function IndexesTab() {
+export function IndexesTab({ indexType }: { indexType: IndexType }) {
+	const fullLabel = `${indexTypeLabels[indexType]}索引`;
+
 	return (
 		<div className="flex flex-col gap-4">
 			<Card>
 				<CardHeader>
 					<CardTitle className="flex gap-2.5 items-center text-base">
 						<IconTile icon={DatabaseIcon} size="sm" tone="muted" />
-						索引重建
+						索引重建 · {fullLabel}
 					</CardTitle>
 					<CardDescription>
-						手动触发索引重建。重建会清空现有索引并从数据库重新导入全部数据，耗时通常数分钟；触发后此处实时显示进度。
+						手动触发当前选中索引的重建任务。重建进度与实时日志会随右上角索引切换器联动更新。
 					</CardDescription>
 				</CardHeader>
 				<CardContent>
-					<div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-						<RebuildCard
-							type="game"
-							description="重建 Galgame 游戏数据的全文搜索索引"
-						/>
-						<RebuildCard type="tag" description="重建标签数据的全文搜索索引" />
-						<RebuildCard
-							type="producer"
-							description="重建厂商 / 开发会社数据的全文搜索索引"
-						/>
-					</div>
+					{/* 使用 key={indexType} 隔离各索引的本地瞬态（queued / confirmOpen / 轮询窗口），避免切换索引时串状态 */}
+					<RebuildPanel
+						key={indexType}
+						type={indexType}
+						description={REBUILD_DESCRIPTIONS[indexType]}
+					/>
 				</CardContent>
 			</Card>
 
