@@ -5,9 +5,18 @@
  * `+ - * / = < > ! & | % ^ $ # @ ~ ? : ; ' " , ( ) [ ] { } \` 全部删掉，
  * 把 `9-nine`、`Fate/stay night`、`K-ON!`、`v1.0` 这类标题直接搜坏。
  *
- * 这里只做空白归一：多余空白/换行折叠成单个空格并去掉首尾。分词、大小写与
- * typo 容错都交给搜索引擎，不要在应用层替它做正则清洗。
+ * 不过 Meilisearch v1.8+ 把词首的 `-`（查询开头或空白后紧跟非空白字符）解析为
+ * 否定算子（排除包含该词/短语的文档），这会导致 `亚托莉 -我挚爱的时光-`、
+ * `ATRI -My Dear Moments-`、`CLANNAD -After Story-` 等带副标题连字符的游戏标题
+ * 把自身从结果中排除掉。
+ *
+ * 因此这里做空白归一并仅剥离会触发否定算子的词首 `-`，保留词内连字符与其它符号。
  */
 export function normalizeSearchQuery(q?: string | null): string {
-  return (q ?? '').replace(/\s+/g, ' ').trim()
+  return (q ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/(^|\s)-+(?=\S)/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
 }
