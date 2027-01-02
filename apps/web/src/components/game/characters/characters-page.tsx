@@ -3,6 +3,10 @@ import {
 	GameDescription,
 	gameSectionTitleClass,
 } from "@web/components/game/game-description";
+import {
+	type GameScreenshotItem,
+	GameScreenshotsSection,
+} from "@web/components/game/game-screenshots-section";
 import { useBrowserBackModal } from "@web/hooks/use-browser-back-modal";
 import { useCallback, useMemo, useState } from "react";
 import { CharacterDialog } from "./character-dialog";
@@ -24,10 +28,14 @@ import {
 export function CharactersPage({
 	data,
 	description,
+	gameTitle,
+	screenshots = [],
 }: {
 	data: unknown;
 	/** 游戏简介完整版：排在角色列表上方（概览卡点「查看更多」跳到这里） */
 	description?: string | null;
+	gameTitle?: string;
+	screenshots?: GameScreenshotItem[];
 }) {
 	const characters = useMemo(() => readCharacterList(data), [data]);
 	const [selected, setSelected] = useState<CharacterView | null>(null);
@@ -78,6 +86,7 @@ export function CharactersPage({
 				<h2 className={gameSectionTitleClass}>登场角色</h2>
 				<CharacterList characters={characters} onSelect={handleSelect} />
 			</section>
+			<GameScreenshotsSection gameTitle={gameTitle} screenshots={screenshots} />
 			<CharacterDialog
 				character={selected}
 				info={info}

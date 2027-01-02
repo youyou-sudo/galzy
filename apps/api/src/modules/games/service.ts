@@ -23,6 +23,7 @@ import {
   storeLinksFromRefs,
   transformStoredUrl,
   vn,
+  vnScreenshots,
   vnTitles,
 } from '@api/libs'
 import { purgeGamePages } from '@api/libs/cloudflare-cache'
@@ -329,6 +330,47 @@ export function buildDirectoryTreeNodes(
 
       return node
     })
+}
+
+/** 游戏截图 DTO（Kungal 优先，VNDB 回退）。 */
+export interface GameScreenshotDTO {
+  id: string
+  url: string
+  thumbnailUrl: string
+  width: number | null
+  height: number | null
+  thumbnailWidth: number | null
+  thumbnailHeight: number | null
+  thumbhash: string | null
+  sexual: number
+  violence: number
+  caption: string | null
+  source: 'kungal' | 'vndb'
+}
+
+/** jsonb 历史双编码兼容读取（见 characters/service.ts）。 */
+function unwrapJsonArray(value: unknown): unknown[] {
+  let raw = value
+  if (typeof raw === 'string') {
+    try {
+      raw = JSON.parse(raw)
+    } catch {
+      return []
+    }
+  }
+  return Array.isArray(raw) ? raw : []
+}
+
+function kungalSexualScore(value: unknown): number {
+  if (value === 'explicit') return 2
+  if (value === 'suggestive') return 1
+  return 0
+}
+
+function kungalViolenceScore(value: unknown): number {
+  if (value === 'brutal') return 2
+  if (value === 'violent') return 1
+  return 0
 }
 
 export const Game = {
@@ -1435,6 +1477,117 @@ export const Game = {
         images: hit.images,
       }
     })
+  },
+
+  /** 游戏截图（Kungal 优先，VNDB 回退；无锚点/无截图时返回空数组） */
+  async Screenshots({ id }: GameModel.infoId): Promise<{
+    gameId: string
+    screenshots: GameScreenshotDTO[]
+  }> {
+    const canonicalId = await resolveDisplayId(id)
+    if (!canonicalId) return { gameId: id, screenshots: [] }
+
+    const anchor = await db
+      .select({ vid: alistb.vid, kungalId: alistb.kungalId })
+      .from(alistb)
+      .where(displayIdWhere(canonicalId))
+      .limit(1)
+      .then((r) => r[0])
+    const lookupVid = anchor?.vid ?? null
+    const lookupKungalId = anchor?.kungalId ?? null
+
+    // 1) Kungal 优先（已聚合多源截图，避免与 VNDB 重复）
+    let kungalRaw: unknown = null
+    if (lookupVid) {
+      kungalRaw = await db
+        .select({ screenshots: kungalWorks.screenshots })
+        .from(kungalWorks)
+        .where(eq(kungalWorks.vndbId, lookupVid))
+        .limit(1)
+        .then((r) => r[0]?.screenshots ?? null)
+    }
+    if (kungalRaw === null && lookupKungalId) {
+      kungalRaw = await db
+        .select({ screenshots: kungalWorks.screenshots })
+        .from(kungalWorks)
+        .where(eq(kungalWorks.id, lookupKungalId))
+        .limit(1)
+        .then((r) => r[0]?.screenshots ?? null)
+    }
+
+    const kungalItems = unwrapJsonArray(kungalRaw)
+    const kungalScreenshots: GameScreenshotDTO[] = []
+    for (let i = 0; i < kungalItems.length; i++) {
+      const entry = kungalItems[i]
+      if (!entry || typeof entry !== 'object') continue
+      const item = entry as Record<string, unknown>
+      const url = typeof item.url === 'string' ? item.url.trim() : ''
+      if (!url) continue
+      const hash =
+        typeof item.hash === 'string' && item.hash.trim()
+          ? item.hash.trim()
+          : `kg-${i}`
+      const width =
+        typeof item.width === 'number' && Number.isFinite(item.width)
+          ? Math.trunc(item.width)
+          : null
+      const height =
+        typeof item.height === 'number' && Number.isFinite(item.height)
+          ? Math.trunc(item.height)
+          : null
+      const thumbhash =
+        typeof item.thumbhash === 'string' && item.thumbhash.trim()
+          ? item.thumbhash.trim()
+          : null
+      const caption =
+        typeof item.caption === 'string' && item.caption.trim()
+          ? item.caption.trim()
+          : null
+      kungalScreenshots.push({
+        id: hash,
+        url,
+        thumbnailUrl: url,
+        width,
+        height,
+        thumbnailWidth: width,
+        thumbnailHeight: height,
+        thumbhash,
+        sexual: kungalSexualScore(item.sexual),
+        violence: kungalViolenceScore(item.violence),
+        caption,
+        source: 'kungal',
+      })
+    }
+    if (kungalScreenshots.length > 0) {
+      return { gameId: canonicalId, screenshots: kungalScreenshots }
+    }
+
+    // 2) VNDB 回退
+    if (!lookupVid) return { gameId: canonicalId, screenshots: [] }
+    const rows = await db
+      .select()
+      .from(vnScreenshots)
+      .where(eq(vnScreenshots.vid, lookupVid))
+      .orderBy(asc(vnScreenshots.sortOrder))
+    const screenshots: GameScreenshotDTO[] = rows.map((row) => {
+      const url = transformStoredUrl(row.url) ?? row.url
+      const thumbnailUrl = transformStoredUrl(row.thumbnail ?? row.url) ?? url
+      return {
+        id: row.id,
+        url,
+        thumbnailUrl,
+        width: row.width ?? null,
+        height: row.height ?? null,
+        thumbnailWidth: row.thumbnailWidth ?? null,
+        thumbnailHeight: row.thumbnailHeight ?? null,
+        thumbhash: null,
+        sexual: row.sexual ?? 0,
+        violence: row.violence ?? 0,
+        caption: null,
+        source: 'vndb',
+      }
+    })
+    return { gameId: canonicalId, screenshots }
   },
 
   /** 游戏关系（VNDB relations：前作/续作/衍生等），正反向合并去重 */

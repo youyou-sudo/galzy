@@ -99,6 +99,7 @@ export interface KungalWorkRow {
   intro: string | null
   localized: unknown
   covers: unknown
+  screenshots: unknown
   intros: unknown
   ratings: unknown
   refs: unknown
@@ -122,6 +123,51 @@ export function extractVndbRef(refs: unknown): string | null {
     (r) => r.source === 'vndb' && /^v\d+$/i.test(r.external_id),
   )
   return hit?.external_id ?? null
+}
+
+/** 作品截图清洗：保留带有效 url 的条目，null/undefined 原样透传（供 upsert COALESCE 保留旧值）。 */
+export function normalizeWorkScreenshots(raw: unknown): Array<{
+  hash: string | null
+  url: string
+  width: number | null
+  height: number | null
+  thumbhash: string | null
+  sexual: string | null
+  violence: string | null
+  source: string | null
+  caption: string | null
+}> | null {
+  if (raw === null || raw === undefined) return null
+  if (!Array.isArray(raw)) return null
+  const out: Array<{
+    hash: string | null
+    url: string
+    width: number | null
+    height: number | null
+    thumbhash: string | null
+    sexual: string | null
+    violence: string | null
+    source: string | null
+    caption: string | null
+  }> = []
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue
+    const item = entry as Record<string, unknown>
+    const url = textOrNull(item.url)
+    if (!url) continue
+    out.push({
+      hash: textOrNull(item.hash),
+      url,
+      width: intOrNull(item.width),
+      height: intOrNull(item.height),
+      thumbhash: textOrNull(item.thumbhash),
+      sexual: textOrNull(item.sexual),
+      violence: textOrNull(item.violence),
+      source: textOrNull(item.source),
+      caption: textOrNull(item.caption),
+    })
+  }
+  return out
 }
 
 /** cover/covers/banner 块 → 竖版封面（cover 优先，兜底 portrait_pinned / 首条 / banner）。 */
@@ -545,6 +591,7 @@ export function normalizeWork(
       intro,
       localized,
       covers: item.covers ?? null,
+      screenshots: normalizeWorkScreenshots(item.screenshots),
       intros: item.intros ?? null,
       ratings: item.ratings ?? null,
       // refs 统一落成真正的 jsonb 数组（写库时再经 jsonbArray 绕开驱动二次编码）。

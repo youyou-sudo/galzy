@@ -3,7 +3,7 @@ import { CharactersPage } from "@web/components/game/characters/characters-page"
 import { gameDescriptionText } from "@web/components/game/game-description";
 import { seoTemplate } from "@web/config/seoTemplate";
 import { gameTitleOf } from "@web/lib/seo";
-import { getGameCharacters } from "@web/server/game";
+import { getGameCharacters, getGameScreenshots } from "@web/server/game";
 import { t } from "elysia";
 
 const paramsSchema = t.Object({ id: t.String() });
@@ -26,18 +26,27 @@ function gameDescription(game: GameSeoSource | undefined) {
  */
 export const route = defineRoute("/$id/characters")
 	.config({ mode: "ssr", params: paramsSchema })
-	.loader(async ({ params }) => ({
-		characters: await getGameCharacters({ data: { id: params.id } }),
-	}))
+	.loader(async ({ params }) => {
+		const [characters, screenshots] = await Promise.all([
+			getGameCharacters({ data: { id: params.id } }),
+			getGameScreenshots({ data: { id: params.id } }),
+		]);
+		return {
+			characters,
+			screenshots: screenshots?.screenshots ?? [],
+		};
+	})
 	.head(({ game }) => ({
 		meta: [
 			{ title: `${gameTitleOf(game)} 角色详情 | ${seoTemplate.title}` },
 			{ name: "description", content: gameDescription(game) },
 		],
 	}))
-	.page(({ characters, game }) => (
+	.page(({ characters, screenshots, game }) => (
 		<CharactersPage
 			data={characters}
 			description={gameDescriptionText(game ?? null)}
+			gameTitle={gameTitleOf(game)}
+			screenshots={screenshots}
 		/>
 	));

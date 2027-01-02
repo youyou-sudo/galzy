@@ -139,6 +139,7 @@ export const bffRegistry: Record<string, BffImplLike> = {
 	"game.getGameDetail": game_index.getGameDetail,
 	"game.getGameTags": game_index.getGameTags,
 	"game.getGameRelations": game_index.getGameRelations,
+	"game.getGameScreenshots": game_index.getGameScreenshots,
 	"game.getGameCharacters": game_index.getGameCharacters,
 	"game.getCharacterInfo": game_index.getCharacterInfo,
 	"game.getGameWalkthroughs": game_index.getGameWalkthroughs,

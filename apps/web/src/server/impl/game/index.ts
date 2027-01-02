@@ -72,6 +72,18 @@ export const getGameRelations = defineBff(
 	},
 );
 
+/** 游戏截图（Kungal 优先，VNDB 回退） */
+export const getGameScreenshots = defineBff(
+	z.object({ id: z.string().check(z.minLength(1)) }),
+	async ({ data }) => {
+		const { data: screenshots, error } = await api.games.screenshots.get({
+			query: { id: data.id },
+		});
+		elysiaErrorF(error);
+		return screenshots;
+	},
+);
+
 /**
  * 条目页「详情」页签：该作品的角色名册。
  *

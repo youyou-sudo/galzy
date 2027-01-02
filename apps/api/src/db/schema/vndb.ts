@@ -89,6 +89,30 @@ export const images = pgTable('images', {
   syncedAt: timestamp('synced_at', { withTimezone: true }),
 })
 
+// vn_screenshots — 视觉小说游戏截图（VNDB screenshots 字段）
+export const vnScreenshots = pgTable(
+  'vn_screenshots',
+  {
+    vid: text('vid').notNull(),
+    id: text('id').notNull(),
+    url: text('url').notNull(),
+    width: integer('width'),
+    height: integer('height'),
+    thumbnail: text('thumbnail'),
+    thumbnailWidth: integer('thumbnail_width'),
+    thumbnailHeight: integer('thumbnail_height'),
+    sexual: real('sexual'),
+    violence: real('violence'),
+    votecount: integer('votecount'),
+    sortOrder: integer('sort_order'),
+    syncedAt: timestamp('synced_at', { withTimezone: true }),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.vid, table.id] }),
+    vidIdx: index('idx_vn_screenshots_vid').on(table.vid, table.sortOrder),
+  }),
+)
+
 // tags
 export const tags = pgTable(
   'tags',

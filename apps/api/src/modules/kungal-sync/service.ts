@@ -79,13 +79,23 @@ async function upsertKungalWorksBatch(
   if (batch.length === 0) {
     return { upserted: 0, aliases: 0, syncedWorks: [] }
   }
-  const detailTitlesMap = await KungalClient.fetchWorkTitlesByIds(
+  const detailBlocksMap = await KungalClient.fetchWorkDetailBlocksByIds(
     batch.map(([, item]) => String(item.id)),
   )
   const normalized = batch.map(([vid, item]) => {
-    const detailTitles = detailTitlesMap.get(String(item.id))
+    const blocks = detailBlocksMap.get(String(item.id))
     return normalizeWork(
-      detailTitles ? { ...item, titles: detailTitles } : item,
+      blocks
+        ? {
+            ...item,
+            ...(blocks.titles && blocks.titles.length > 0
+              ? { titles: blocks.titles }
+              : {}),
+            ...(blocks.screenshots !== null
+              ? { screenshots: blocks.screenshots }
+              : {}),
+          }
+        : item,
       vid,
     )
   })
@@ -130,6 +140,7 @@ async function upsertKungalWorksBatch(
 
   const works = kept.map(({ work }) => ({
     ...work,
+    screenshots: jsonbTextOrNull(work.screenshots),
     refs: jsonbArray(work.refs),
     syncedAt: new Date(),
   }))
@@ -156,6 +167,7 @@ async function upsertKungalWorksBatch(
             intro: sql`excluded.intro`,
             localized: sql`excluded.localized`,
             covers: sql`excluded.covers`,
+            screenshots: sql`COALESCE(excluded.screenshots, ${kungalWorks.screenshots})`,
             intros: sql`excluded.intros`,
             ratings: sql`excluded.ratings`,
             refs: sql`excluded.refs`,

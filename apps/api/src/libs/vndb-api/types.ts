@@ -29,6 +29,7 @@ export interface VnResult {
   aliases: string[]
   titles: VnTitle[]
   image: VnImage | null
+  screenshots?: VnScreenshot[]
   tags: VnTag[]
   relations: VnRelation[]
   released: string | null
@@ -56,6 +57,17 @@ export interface VnImage {
   sexual: number
   violence: number
   votecount: number
+}
+
+export interface VnScreenshot {
+  id: string
+  url: string
+  dims: [number, number]
+  sexual: number
+  violence: number
+  votecount: number
+  thumbnail: string
+  thumbnail_dims: [number, number]
 }
 
 export interface VnTag {

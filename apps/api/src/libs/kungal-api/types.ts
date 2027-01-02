@@ -47,6 +47,8 @@ export interface KungalWorkItem {
     vote_count?: number
     source?: string
   }> | null
+  /** 仅单作品详情（include=screenshots）返回 */
+  screenshots?: KungalWorkScreenshot[] | null
   ratings?: Array<{
     source?: string
     score?: number
@@ -91,6 +93,12 @@ export interface KungalImage {
   sexual?: 'safe' | 'suggestive' | 'explicit' | null
   violence?: 'tame' | 'violent' | 'brutal' | null
   source?: string
+}
+
+/** 作品截图行（单作品详情 /catalog/works/{id}?include=screenshots 返回）。 */
+export interface KungalWorkScreenshot extends KungalImage {
+  caption?: string | null
+  identity?: string | null
 }
 
 /** localized 块的一格（角色与作品共用） */

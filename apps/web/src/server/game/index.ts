@@ -7,6 +7,9 @@ export const getGameTags = bffFn<typeof impl.getGameTags>("game.getGameTags");
 export const getGameRelations = bffFn<typeof impl.getGameRelations>(
 	"game.getGameRelations",
 );
+export const getGameScreenshots = bffFn<typeof impl.getGameScreenshots>(
+	"game.getGameScreenshots",
+);
 export const getGameCharacters = bffFn<typeof impl.getGameCharacters>(
 	"game.getGameCharacters",
 );

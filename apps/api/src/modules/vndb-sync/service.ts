@@ -15,6 +15,7 @@ import {
   tagsVn,
   vn,
   vnRelationsTable,
+  vnScreenshots,
   vnTitles,
   zhtags,
 } from '@api/libs'
@@ -726,6 +727,7 @@ export const VndbSync = {
       'aliases',
       'titles{lang,title,latin,official,main}',
       'image{id,url,dims,sexual,violence,votecount}',
+      'screenshots{id,url,dims,sexual,violence,votecount,thumbnail,thumbnail_dims}',
       'tags{id,rating,spoiler,lie}',
       'relations{id,relation,relation_official,title}',
     ].join(',')
@@ -856,6 +858,38 @@ export const VndbSync = {
                 syncedAt: new Date(),
               })),
             )
+          }
+
+          await trx
+            .delete(vnScreenshots)
+            .where(eq(vnScreenshots.vid, vnData.id))
+          if (vnData.screenshots?.length) {
+            const seenScreenshotIds = new Set<string>()
+            const screenshotRows = vnData.screenshots
+              .filter((s) => {
+                if (!s?.id || !s?.url || seenScreenshotIds.has(s.id))
+                  return false
+                seenScreenshotIds.add(s.id)
+                return true
+              })
+              .map((s, idx) => ({
+                vid: vnData.id,
+                id: s.id,
+                url: s.url,
+                width: s.dims?.[0] ?? null,
+                height: s.dims?.[1] ?? null,
+                thumbnail: s.thumbnail ?? null,
+                thumbnailWidth: s.thumbnail_dims?.[0] ?? null,
+                thumbnailHeight: s.thumbnail_dims?.[1] ?? null,
+                sexual: s.sexual ?? 0,
+                violence: s.violence ?? 0,
+                votecount: s.votecount ?? 0,
+                sortOrder: idx,
+                syncedAt: new Date(),
+              }))
+            if (screenshotRows.length > 0) {
+              await trx.insert(vnScreenshots).values(screenshotRows)
+            }
           }
         }
       })

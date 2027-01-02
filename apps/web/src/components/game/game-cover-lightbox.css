@@ -71,8 +71,143 @@
 	outline-offset: 2px;
 }
 
+/* 多图灯箱左右切换按钮：扩大边缘热区，桌面端鼠标移到边缘才显现。 */
+.galzy-lightbox .PhotoView-Slider__ArrowLeft,
+.galzy-lightbox .PhotoView-Slider__ArrowRight {
+	bottom: 96px;
+	height: auto;
+	margin: 0;
+	top: 64px;
+	transition: opacity 160ms ease-out;
+	width: 84px;
+	z-index: 22;
+}
+
+@media (hover: hover) {
+	.galzy-lightbox .PhotoView-Slider__ArrowLeft,
+	.galzy-lightbox .PhotoView-Slider__ArrowRight {
+		opacity: 0;
+	}
+
+	.galzy-lightbox .PhotoView-Slider__ArrowLeft:hover,
+	.galzy-lightbox .PhotoView-Slider__ArrowRight:hover,
+	.galzy-lightbox .PhotoView-Slider__ArrowLeft:focus-visible,
+	.galzy-lightbox .PhotoView-Slider__ArrowRight:focus-visible {
+		opacity: 1;
+	}
+}
+
+.galzy-lightbox .PhotoView-Slider__ArrowLeft svg,
+.galzy-lightbox .PhotoView-Slider__ArrowRight svg {
+	background: rgb(18 18 18 / 0.65);
+	border: 1px solid rgb(255 255 255 / 0.16);
+	border-radius: 999px;
+	box-sizing: content-box;
+	fill: #fff;
+	height: 22px;
+	padding: 10px;
+	width: 22px;
+	-webkit-backdrop-filter: blur(10px);
+	backdrop-filter: blur(10px);
+	transition:
+		background-color 160ms ease-out,
+		transform 160ms ease-out;
+}
+
+.galzy-lightbox .PhotoView-Slider__ArrowLeft:hover svg,
+.galzy-lightbox .PhotoView-Slider__ArrowRight:hover svg {
+	background: rgb(18 18 18 / 0.85);
+}
+
+.galzy-lightbox .PhotoView-Slider__ArrowLeft:active svg,
+.galzy-lightbox .PhotoView-Slider__ArrowRight:active svg {
+	transform: scale(0.94);
+}
+
+/* 底部缩略图条：毛玻璃胶囊容器，横向滚动且隐藏滚动条。 */
+.galzy-lightbox__thumbs {
+	bottom: calc(16px + env(safe-area-inset-bottom));
+	display: flex;
+	gap: 6px;
+	left: 50%;
+	max-width: calc(100vw - 24px);
+	overflow-x: auto;
+	overflow-y: hidden;
+	padding: 6px;
+	position: fixed;
+	scrollbar-width: none;
+	transform: translateX(-50%);
+	transition: opacity 200ms ease-out;
+	z-index: 25;
+	background: rgb(18 18 18 / 0.62);
+	border: 1px solid rgb(255 255 255 / 0.14);
+	border-radius: 14px;
+	-webkit-backdrop-filter: blur(12px);
+	backdrop-filter: blur(12px);
+}
+
+.galzy-lightbox__thumbs::-webkit-scrollbar {
+	display: none;
+}
+
+.galzy-lightbox.PhotoView-Slider__clean .galzy-lightbox__thumbs,
+.galzy-lightbox.PhotoView-Slider__willClose .galzy-lightbox__thumbs {
+	opacity: 0;
+	pointer-events: none;
+}
+
+.galzy-lightbox__thumb {
+	background: rgb(255 255 255 / 0.08);
+	border: 0;
+	border-radius: 8px;
+	cursor: pointer;
+	flex: none;
+	height: 42px;
+	opacity: 0.55;
+	overflow: hidden;
+	padding: 0;
+	position: relative;
+	transition:
+		opacity 150ms ease-out,
+		transform 150ms ease-out,
+		box-shadow 150ms ease-out;
+	width: 64px;
+}
+
+.galzy-lightbox__thumb:hover {
+	opacity: 0.85;
+}
+
+.galzy-lightbox__thumb--active {
+	box-shadow: 0 0 0 2px #fff;
+	opacity: 1;
+}
+
+.galzy-lightbox__thumb:focus-visible {
+	outline: 2px solid rgb(103 232 249 / 0.9);
+	outline-offset: 2px;
+}
+
+.galzy-lightbox__thumb img {
+	display: block;
+	height: 100%;
+	object-fit: cover;
+	width: 100%;
+}
+
+.galzy-lightbox__thumb-img--blur {
+	filter: blur(8px);
+	transform: scale(1.1);
+}
+
 @media (prefers-reduced-motion: reduce) {
-	.galzy-lightbox__close {
+	.galzy-lightbox__close,
+	.galzy-lightbox .PhotoView-Slider__ArrowLeft,
+	.galzy-lightbox .PhotoView-Slider__ArrowRight,
+	.galzy-lightbox .PhotoView-Slider__ArrowLeft svg,
+	.galzy-lightbox .PhotoView-Slider__ArrowRight svg,
+	.galzy-lightbox__thumbs,
+	.galzy-lightbox__thumb {
 		transition: none;
 	}
 }

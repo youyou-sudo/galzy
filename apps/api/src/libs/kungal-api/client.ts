@@ -13,6 +13,7 @@ import type {
   KungalWalkthroughListData,
   KungalWorkCharacter,
   KungalWorkItem,
+  KungalWorkScreenshot,
   KungalWorksListData,
   KungalWorkTitle,
 } from './types'
@@ -464,21 +465,30 @@ export async function hydrateWorksByIds(
   return chunks
 }
 
+/** 单作品详情一次补拉的扩展块（批量列表接口不下发 titles 与 screenshots）。 */
+export interface KungalWorkDetailBlocks {
+  titles: KungalWorkTitle[] | null
+  screenshots: KungalWorkScreenshot[] | null
+}
+
 /**
- * 单作品完整标题列表：GET /catalog/works/{id}?include=titles&nsfw=true。
+ * 单作品完整标题与截图：GET /catalog/works/{id}?include=titles,screenshots&nsfw=true。
  *
- * NextMoe v2 的批量列表接口（/catalog/works?refs=... / ids=...）即使传了
- * include=titles 也不会下发 titles 数组，只返回 localized（每语言 1 条）。
- * 同语言多标题与别名只在单作品详情接口返回；404 返回 null。
+ * NextMoe v2 的批量列表接口（/catalog/works?refs=... / ids=...）不会下发
+ * titles 数组，且不支持 include=screenshots（会返回 400 UNKNOWN_INCLUDE）。
+ * 借用原有的单作品详情请求一并补拉 screenshots，零额外请求开销；404 返回 null。
  */
-export async function fetchWorkTitles(
+export async function fetchWorkDetailBlocks(
   id: string,
-): Promise<KungalWorkTitle[] | null> {
+): Promise<KungalWorkDetailBlocks | null> {
   try {
     const data = await request<KungalWorkItem>(
-      `/catalog/works/${encodeURIComponent(id)}?include=titles&nsfw=true`,
+      `/catalog/works/${encodeURIComponent(id)}?include=titles,screenshots&nsfw=true`,
     )
-    return Array.isArray(data.titles) ? data.titles : null
+    return {
+      titles: Array.isArray(data.titles) ? data.titles : null,
+      screenshots: Array.isArray(data.screenshots) ? data.screenshots : null,
+    }
   } catch (err) {
     if (err instanceof KungalApiError && err.status === 404) return null
     throw err
@@ -486,31 +496,28 @@ export async function fetchWorkTitles(
 }
 
 /**
- * 批量补拉作品完整标题（并发受 RESOLVE_CONCURRENCY 与全局令牌桶共同限速）。
- * 单条失败记录日志并跳过（调用方回退到 localized），不拖垮整批同步。
+ * 批量补拉作品完整标题与截图（并发受 RESOLVE_CONCURRENCY 与全局令牌桶共同限速）。
+ * 单条失败记录日志并跳过（调用方回退 localized 且保留已有截图），不拖垮整批同步。
  */
-export async function fetchWorkTitlesByIds(
+export async function fetchWorkDetailBlocksByIds(
   ids: string[],
-): Promise<Map<string, KungalWorkTitle[]>> {
+): Promise<Map<string, KungalWorkDetailBlocks>> {
   const unique = [
     ...new Set(
       ids.map((id) => id?.trim()).filter((id): id is string => Boolean(id)),
     ),
   ]
-  const result = new Map<string, KungalWorkTitle[]>()
+  const result = new Map<string, KungalWorkDetailBlocks>()
   if (unique.length === 0) return result
   let idx = 0
   const worker = async () => {
     while (idx < unique.length) {
       const id = unique[idx++]
       try {
-        const titles = await fetchWorkTitles(id)
-        if (titles && titles.length > 0) result.set(id, titles)
+        const blocks = await fetchWorkDetailBlocks(id)
+        if (blocks) result.set(id, blocks)
       } catch (err) {
-        console.warn(
-          `⚠️ Kungal work ${id} 详情标题拉取失败，回退 localized:`,
-          err,
-        )
+        console.warn(`⚠️ Kungal work ${id} 详情标题/截图拉取失败，跳过:`, err)
       }
     }
   }
@@ -520,6 +527,33 @@ export async function fetchWorkTitlesByIds(
       worker,
     ),
   )
+  return result
+}
+
+/**
+ * 单作品完整标题列表：GET /catalog/works/{id}?include=titles&nsfw=true。
+ */
+export async function fetchWorkTitles(
+  id: string,
+): Promise<KungalWorkTitle[] | null> {
+  const blocks = await fetchWorkDetailBlocks(id)
+  return blocks?.titles ?? null
+}
+
+/**
+ * 批量补拉作品完整标题（并发受 RESOLVE_CONCURRENCY 与全局令牌桶共同限速）。
+ * 单条失败记录日志并跳过（调用方回退到 localized），不拖垮整批同步。
+ */
+export async function fetchWorkTitlesByIds(
+  ids: string[],
+): Promise<Map<string, KungalWorkTitle[]>> {
+  const blocksMap = await fetchWorkDetailBlocksByIds(ids)
+  const result = new Map<string, KungalWorkTitle[]>()
+  for (const [id, blocks] of blocksMap) {
+    if (blocks.titles && blocks.titles.length > 0) {
+      result.set(id, blocks.titles)
+    }
+  }
   return result
 }
 
@@ -774,6 +808,8 @@ export const KungalClient = {
   resolveWorksByVndbIds,
   resolveWorksByKungalIds,
   hydrateWorksByIds,
+  fetchWorkDetailBlocks,
+  fetchWorkDetailBlocksByIds,
   fetchWorkTitles,
   fetchWorkTitlesByIds,
   fetchWorkCharacters,

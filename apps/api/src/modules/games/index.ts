@@ -136,6 +136,13 @@ export const game = new Elysia({ prefix: '/games' })
     { query: GameModel.infoId },
   )
   .get(
+    '/screenshots',
+    async ({ query: { id } }) => {
+      return await Game.Screenshots({ id })
+    },
+    { query: GameModel.infoId },
+  )
+  .get(
     '/favorite-status',
     async ({ query: { id }, request }) => {
       const session = await auth.api.getSession({ headers: request.headers })
