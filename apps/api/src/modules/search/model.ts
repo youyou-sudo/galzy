@@ -66,6 +66,12 @@ export namespace SearchModel {
     ),
   })
   export type producerSearch = typeof producerSearch.static
+  export const suggest = t.Object({
+    q: t.Optional(t.String()),
+    r18: t.Optional(t.Boolean()),
+    limit: t.Optional(t.Number({ minimum: 1, maximum: 15, default: 8 })),
+  })
+  export type suggest = typeof suggest.static
   export type search = typeof search.static
   export type gameSearch = typeof gameSearch.static
   export type meilisearchEmbeddersUpdate =

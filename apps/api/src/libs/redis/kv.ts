@@ -128,6 +128,72 @@ export const setKv = async (key: string, value: string, time?: number) => {
 }
 
 /**
+ * 读取 Key-Value 对
+ * @param key 键
+ */
+export const getKv = async (key: string): Promise<string | null> => {
+  const truncatedKey = key.length > 64 ? `${key.slice(0, 64)}...` : key
+  return safeRedisOp(
+    async (client) => {
+      const value = await client.get(key)
+      return typeof value === 'string' ? value : null
+    },
+    null,
+    `getKv(${truncatedKey})`,
+  )
+}
+
+/**
+ * 有序集合成员加分，并可选在首次/每次刷新过期时间（秒）
+ */
+export const zincrbyKv = async (
+  key: string,
+  increment: number,
+  member: string,
+  ttlSeconds?: number,
+): Promise<number> => {
+  const truncatedKey = key.length > 64 ? `${key.slice(0, 64)}...` : key
+  return safeRedisOp(
+    async (client) => {
+      const score = await client.send('ZINCRBY', [
+        key,
+        String(increment),
+        member,
+      ])
+      if (ttlSeconds && ttlSeconds > 0) {
+        await client.send('EXPIRE', [key, String(ttlSeconds)])
+      }
+      return Number(score) || 0
+    },
+    0,
+    `zincrbyKv(${truncatedKey})`,
+  )
+}
+
+/**
+ * 按分数降序获取有序集合成员列表
+ */
+export const zrevrangeKv = async (
+  key: string,
+  start: number,
+  stop: number,
+): Promise<string[]> => {
+  const truncatedKey = key.length > 64 ? `${key.slice(0, 64)}...` : key
+  return safeRedisOp(
+    async (client) => {
+      const res = await client.send('ZREVRANGE', [
+        key,
+        String(start),
+        String(stop),
+      ])
+      return Array.isArray(res) ? res.map((v) => String(v)) : []
+    },
+    [],
+    `zrevrangeKv(${truncatedKey})`,
+  )
+}
+
+/**
  * 获取 Key 对应 TTL
  * @param key 键
  */

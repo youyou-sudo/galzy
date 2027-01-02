@@ -18,6 +18,7 @@ import {
   waitForEmbeddersTask,
 } from './embedders'
 import type { SearchModel } from './model'
+import { querySearchSuggestions, recordHotSearchQuery } from './suggest'
 
 // Backfill imageUrl: vndb 文档按 image id 构建 CDN 地址；kungal 文档 id 为空、
 // url 为绝对地址（meili 会把 imageUrl 小写成 imageurl，运行时回填 camelCase）。
@@ -68,7 +69,10 @@ export const Search = {
     }
     const topTag = tagf.hits[0]
 
-    // Record tag view for top matching tag (fire-and-forget)
+    // Record tag view for top matching tag & hot search keyword (fire-and-forget)
+    if (safeQ) {
+      void recordHotSearchQuery(safeQ).catch(() => {})
+    }
     if (topTag && safeQ) {
       const tagId = (topTag as Record<string, unknown>).id as string | undefined
       if (tagId) {
@@ -104,6 +108,9 @@ export const Search = {
     } = params
 
     const safeQ = normalizeSearchQuery(q)
+    if (safeQ && page === 1) {
+      void recordHotSearchQuery(safeQ).catch(() => {})
+    }
 
     // Build filters
     const filters: string[] = []
@@ -533,6 +540,22 @@ export const Search = {
       page: result.page ?? page,
       hitsPerPage: result.hitsPerPage ?? hitsPerPage,
     }
+  },
+  async suggest(params: SearchModel.suggest) {
+    return querySearchSuggestions(params, {
+      fetchHotGames: async (limit, r18) => {
+        const res = await Search.searchGames({
+          q: '',
+          page: 1,
+          hitsPerPage: limit,
+          sortBy: 'hot',
+          order: 'desc',
+          r18,
+          includeFacets: false,
+        })
+        return (res.hits ?? []) as Array<Record<string, unknown>>
+      },
+    })
   },
   async getStats() {
     const indexdata = await MeiliClient.getStats()

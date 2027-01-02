@@ -374,6 +374,23 @@ export function ChatSurface({
 	const authenticated = !!session?.user;
 	const userId = session?.user?.id ?? null;
 
+	// 从搜索预测的「AI 搜索」跳入 `/chat?q=xxx&new=1` 时，不恢复旧会话，直接新开对话并自动发送
+	const initialLaunchRef = useRef<{
+		prompt: string | null;
+		forceNew: boolean;
+	} | null>(null);
+	if (initialLaunchRef.current === null) {
+		if (variant === "page" && typeof window !== "undefined") {
+			const sp = new URLSearchParams(window.location.search);
+			const prompt = sp.get("q")?.trim() || null;
+			const forceNew = Boolean(prompt) || sp.get("new") === "1";
+			initialLaunchRef.current = { prompt, forceNew };
+		} else {
+			initialLaunchRef.current = { prompt: null, forceNew: false };
+		}
+	}
+	const initialLaunch = initialLaunchRef.current;
+
 	const initialHydration = (() => {
 		if (!authenticated || isPending || !userId) {
 			return {
@@ -385,6 +402,15 @@ export function ChatSurface({
 			};
 		}
 		const cachedList = getCachedConversations(queryClient, userId);
+		if (initialLaunch.forceNew) {
+			return {
+				conversations: cachedList ?? [],
+				activeId: null as string | null,
+				items: [] as DisplayItem[],
+				history: [] as ChatMessage[],
+				questionPairs: [] as Array<[string, string]>,
+			};
+		}
 		const urlId =
 			variant === "page" && typeof window !== "undefined"
 				? new URLSearchParams(window.location.search).get("c")?.trim() || null
@@ -416,6 +442,11 @@ export function ChatSurface({
 		() => initialHydration.history,
 	);
 	const [input, setInput] = useState("");
+	const [pendingAutoPrompt, setPendingAutoPrompt] = useState<string | null>(
+		() => initialLaunch.prompt,
+	);
+	const autoPromptConsumedRef = useRef(false);
+	const launchNewConsumedRef = useRef(false);
 	const [isGenerating, setIsGenerating] = useState(false);
 	const [cooldown, setCooldown] = useState(0);
 	const [banner, setBanner] = useState<string | null>(null);
@@ -929,11 +960,45 @@ export function ChatSurface({
 		setGuestLimitReached(false);
 		setGuestDisabled(false);
 
+		const shouldForceNew =
+			initialLaunch.forceNew && !launchNewConsumedRef.current;
+		if (shouldForceNew) {
+			launchNewConsumedRef.current = true;
+			if (variant === "page" && typeof window !== "undefined") {
+				try {
+					const url = new URL(window.location.href);
+					url.searchParams.delete("q");
+					url.searchParams.delete("new");
+					url.searchParams.delete("c");
+					const nextRelative = `${url.pathname}${url.search}${url.hash}`;
+					const currentRelative = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+					if (nextRelative !== currentRelative) {
+						window.history.replaceState(window.history.state, "", nextRelative);
+					}
+				} catch {
+					/* ignore */
+				}
+			}
+		}
+
 		if (authenticated) {
 			setGuestQuota(null);
+			const cachedList = getCachedConversations(queryClient, userId);
+			if (shouldForceNew) {
+				if (cachedList) {
+					conversationsRef.current = cachedList;
+					setConversations(cachedList);
+				}
+				itemsConvIdRef.current = null;
+				setItems([]);
+				setHistory([]);
+				questionByAssistantRef.current = new Map();
+				setActiveId(null, { syncUrl: false });
+				void refreshUserList({ silent: !!cachedList });
+				return;
+			}
 			const initialId = resolveInitialConversationId();
 			const prefId = readActivePrefId(userId);
-			const cachedList = getCachedConversations(queryClient, userId);
 			const seedId = initialId ?? prefId ?? cachedList?.[0]?.id ?? null;
 			const cachedConv = seedId
 				? getCachedConversation(queryClient, userId, seedId)
@@ -989,6 +1054,11 @@ export function ChatSurface({
 			const sorted = metaOf(state.conversations);
 			conversationsRef.current = sorted;
 			setConversations(sorted);
+			if (shouldForceNew) {
+				setActiveId(null, { syncUrl: false });
+				void fetchQuota();
+				return;
+			}
 			const initialId = resolveInitialConversationId();
 			const active =
 				initialId && state.conversations.some((c) => c.id === initialId)
@@ -1594,6 +1664,17 @@ export function ChatSurface({
 			userId,
 		],
 	);
+
+	// `/chat?q=xxx&new=1` 跳入后在初始化完成时自动新开对话并发送
+	useEffect(() => {
+		if (isPending || !pendingAutoPrompt || autoPromptConsumedRef.current) {
+			return;
+		}
+		autoPromptConsumedRef.current = true;
+		const promptToSend = pendingAutoPrompt;
+		setPendingAutoPrompt(null);
+		void send(promptToSend);
+	}, [isPending, pendingAutoPrompt, send]);
 
 	const stop = useCallback(() => {
 		const assistantId = activeAssistantRef.current;

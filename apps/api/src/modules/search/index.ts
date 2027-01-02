@@ -23,6 +23,15 @@ export const search = new Elysia({ prefix: '/search' })
       query: SearchModel.gameSearch,
     },
   )
+  .get(
+    '/suggest',
+    async ({ query }) => {
+      return Search.suggest(query)
+    },
+    {
+      query: SearchModel.suggest,
+    },
+  )
   .post(
     '/meilisearchEmbeddersUpdate',
     async ({
