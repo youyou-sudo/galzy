@@ -109,33 +109,28 @@ describe('搜索关键词预测与热搜统计', () => {
     expect(top).toEqual(['千恋万花', '柚子社', '魔女的夜宴'])
   })
 
-  it('空查询返回全站热搜词与热门游戏列表', async () => {
+  it('空查询仅返回真实统计的热搜词，不预填充任何默认游戏数据', async () => {
+    const emptyRes = await querySearchSuggestions({
+      q: '',
+      r18: false,
+      limit: 6,
+    })
+    expect(emptyRes).toEqual({
+      q: '',
+      hotKeywords: [],
+      games: [],
+      tags: [],
+      producers: [],
+    })
+
+    // 清除空缓存后写入一条真实热搜词
+    mockRedis.kv.clear()
     await recordHotSearchQuery('千恋万花')
-    const res = await querySearchSuggestions(
-      { q: '', r18: false, limit: 6 },
-      {
-        fetchHotGames: async (limit, r18) => {
-          expect(limit).toBe(6)
-          expect(r18).toBe(false)
-          return [
-            {
-              id: 'v19073',
-              olang: 'ja',
-              titles_obj: [
-                { lang: 'zh-Hans', title: '千恋万花' },
-                { lang: 'ja', title: '千恋＊万花' },
-              ],
-            },
-          ]
-        },
-      },
-    )
+    const res = await querySearchSuggestions({ q: '', r18: false, limit: 6 })
 
     expect(res.q).toBe('')
     expect(res.hotKeywords).toEqual(['千恋万花'])
-    expect(res.games).toEqual([
-      { id: 'v19073', title: '千恋万花', subtitle: '千恋＊万花' },
-    ])
+    expect(res.games).toEqual([])
     expect(res.tags).toEqual([])
     expect(res.producers).toEqual([])
   })
@@ -148,7 +143,6 @@ describe('搜索关键词预测与热搜统计', () => {
     let multiSearchCalls = 0
     let capturedQueries: unknown[] = []
     const deps = {
-      fetchHotGames: async () => [],
       multiSearch: (async (req: { queries: unknown[] }) => {
         multiSearchCalls += 1
         capturedQueries = req.queries

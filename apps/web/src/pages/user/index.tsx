@@ -171,6 +171,34 @@ function isFavoriteCategory(value: unknown): value is FavoriteCategory {
 	return value === "topics" || value === "games";
 }
 
+function parseUserLocationSearch(params: URLSearchParams): {
+	tab: UserTab;
+	favType: FavoriteCategory;
+	folderId?: number;
+	page: number;
+} {
+	const rawFolderId = Number(params.get("folderId"));
+	const folderId =
+		Number.isFinite(rawFolderId) && rawFolderId > 0
+			? Math.floor(rawFolderId)
+			: undefined;
+	const rawTab = params.get("tab");
+	const rawFavType = params.get("favType");
+	const rawPage = Number(params.get("page"));
+	const page =
+		Number.isFinite(rawPage) && rawPage > 0 ? Math.floor(rawPage) : 1;
+	return {
+		tab: folderId ? "favorites" : isUserTab(rawTab) ? rawTab : "profile",
+		favType: folderId
+			? "games"
+			: isFavoriteCategory(rawFavType)
+				? rawFavType
+				: "topics",
+		folderId,
+		page,
+	};
+}
+
 const EMPTY_GAME_FAVORITES = {
 	games: [] as Array<{
 		id: string;
@@ -513,8 +541,8 @@ export function UserPage({
 	const showR18 = useSelector(r18Store, (s) => s.showR18);
 
 	/**
-	 * 页签 / 收藏分类 / 收藏夹 / 分页为页内状态：使用 `useShallowSearch` 同步地址栏，
-	 * 切换侧栏与收藏子页签不触发整页 SSR 重跑。
+	 * 页签 / 收藏分类 / 收藏夹 / 分页为页内状态：使用 `useShallowSearch` 写入浏览器历史并同步地址栏，
+	 * 切换侧栏与收藏子页签不触发整页 SSR 重跑，同时支持浏览器前进/后退返回上一级收藏夹。
 	 */
 	const [{ tab, favType, folderId, page }, patchSearch] = useShallowSearch<{
 		tab: UserTab;
@@ -529,6 +557,10 @@ export function UserPage({
 			page: search.page,
 		},
 		{ tab: "profile", favType: "topics", folderId: undefined, page: 1 },
+		{
+			historyMode: "push",
+			parseFromLocation: parseUserLocationSearch,
+		},
 	);
 	const activeFolderId =
 		typeof folderId === "number" && folderId > 0 ? folderId : undefined;

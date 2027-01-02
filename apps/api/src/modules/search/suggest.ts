@@ -61,7 +61,7 @@ export function buildSuggestCacheKey(
 ): string {
   const mode = r18 === false ? 'safe' : 'all'
   const hash = createHash('sha1').update(q.toLowerCase()).digest('hex')
-  return `search:suggest:v1:${mode}:${limit}:${hash}`
+  return `search:suggest:v2:${mode}:${limit}:${hash}`
 }
 
 export function pickPreferredGameTitle(
@@ -153,16 +153,12 @@ export function mapGameHitToSuggestItem(
 }
 
 export interface SuggestDependencies {
-  fetchHotGames: (
-    limit: number,
-    r18?: boolean,
-  ) => Promise<Array<Record<string, unknown>>>
   multiSearch?: typeof MeiliClient.multiSearch
 }
 
 export async function querySearchSuggestions(
   params: { q?: string; r18?: boolean; limit?: number },
-  deps: SuggestDependencies,
+  deps: SuggestDependencies = {},
 ): Promise<SuggestResponse> {
   const safeQ = normalizeSearchQuery(params.q)
   const limit = Math.min(Math.max(params.limit ?? 8, 1), 15)
@@ -177,19 +173,15 @@ export async function querySearchSuggestions(
     }
   }
 
-  // 空输入：返回全站热搜关键词 + 大家最常看/最热游戏排行
+  // 空输入：仅返回真实统计的全站热搜关键词，不预填充任何默认游戏数据
   if (!safeQ) {
-    const [hotKeywords, hotGameHits] = await Promise.all([
-      getHotSearchKeywords(8).catch(() => [] as string[]),
-      deps.fetchHotGames(limit, params.r18).catch(() => []),
-    ])
-    const games = hotGameHits
-      .map(mapGameHitToSuggestItem)
-      .filter((item): item is SuggestGameItem => item !== null)
+    const hotKeywords = await getHotSearchKeywords(limit).catch(
+      () => [] as string[],
+    )
     const response: SuggestResponse = {
       q: '',
       hotKeywords,
-      games,
+      games: [],
       tags: [],
       producers: [],
     }

@@ -126,6 +126,50 @@ function isFavoriteCategory(value: unknown): value is FavoriteCategory {
 	return value === "topics" || value === "games";
 }
 
+function formatJoinDate(
+	value: string | Date | null | undefined,
+): string | null {
+	if (!value) return null;
+	if (value instanceof Date) {
+		return Number.isNaN(value.getTime())
+			? null
+			: value.toISOString().slice(0, 10);
+	}
+	return typeof value === "string" ? value.slice(0, 10) : null;
+}
+
+function parsePublicUserLocationSearch(params: URLSearchParams): {
+	tab: PublicUserTab;
+	favType: FavoriteCategory;
+	folderId?: number;
+	page: number;
+} {
+	const rawFolderId = Number(params.get("folderId"));
+	const folderId =
+		Number.isFinite(rawFolderId) && rawFolderId > 0
+			? Math.floor(rawFolderId)
+			: undefined;
+	const rawTab = params.get("tab");
+	const rawFavType = params.get("favType");
+	const rawPage = Number(params.get("page"));
+	const page =
+		Number.isFinite(rawPage) && rawPage > 0 ? Math.floor(rawPage) : 1;
+	return {
+		tab: folderId
+			? "favorites"
+			: isPublicUserTab(rawTab)
+				? rawTab
+				: "favorites",
+		favType: folderId
+			? "games"
+			: isFavoriteCategory(rawFavType)
+				? rawFavType
+				: "topics",
+		folderId,
+		page,
+	};
+}
+
 async function copyShareUrl(url: string, title?: string) {
 	const isMobile =
 		typeof navigator !== "undefined" &&
@@ -172,7 +216,7 @@ function PublicUserSidebarNav({
 		id: string;
 		name: string;
 		image: string | null;
-		createdAt: string | null;
+		createdAt: string | Date | null;
 	};
 	activeTab: PublicUserTab;
 	onSelect: (tab: PublicUserTab) => void;
@@ -180,7 +224,7 @@ function PublicUserSidebarNav({
 	isSelf: boolean;
 	onAfterSelect?: () => void;
 }) {
-	const joinDate = profile.createdAt ? profile.createdAt.slice(0, 10) : null;
+	const joinDate = formatJoinDate(profile.createdAt);
 
 	return (
 		<div className="flex flex-col h-full min-h-0">
@@ -468,6 +512,10 @@ export function PublicUserPage({
 			page: search.page,
 		},
 		{ tab: "favorites", favType: "topics", folderId: undefined, page: 1 },
+		{
+			historyMode: "push",
+			parseFromLocation: parsePublicUserLocationSearch,
+		},
 	);
 
 	const activeFolderId =
@@ -542,7 +590,11 @@ export function PublicUserPage({
 							title="未找到该用户"
 							description="该用户可能不存在或已被移除"
 							action={
-								<Button variant="outline" render={<Link to="/" />}>
+								<Button
+									variant="outline"
+									nativeButton={false}
+									render={<Link to="/" />}
+								>
 									返回首页
 								</Button>
 							}

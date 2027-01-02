@@ -157,6 +157,8 @@ export default function SearchInput({
 	const suggestAbortRef = useRef<AbortController | null>(null);
 	const isComposingRef = useRef(false);
 	const itemRefs = useRef(new Map<number, HTMLElement>());
+	// 打开搜索预测时压入一条轻量历史记录，让移动端返回手势/返回键先关闭面板而非直接退出页面
+	const historyGuardPushedRef = useRef(false);
 
 	const [inputValue, setInputValue] = useState(currentQ);
 	const [startDate, setStartDate] = useState(currentStartDate);
@@ -202,10 +204,53 @@ export default function SearchInput({
 		writeRecentSearches([]);
 	}, []);
 
-	const closePanel = useCallback(() => {
-		setPanelOpen(false);
-		setActiveIndex(-1);
+	const openPanel = useCallback(() => {
+		setPanelOpen(true);
+		if (typeof window !== "undefined" && !historyGuardPushedRef.current) {
+			const currentState =
+				window.history.state && typeof window.history.state === "object"
+					? (window.history.state as Record<string, unknown>)
+					: {};
+			window.history.pushState(
+				{ ...currentState, __galzySearchSuggestOpen: true },
+				"",
+				window.location.href,
+			);
+			historyGuardPushedRef.current = true;
+		}
 	}, []);
+
+	const closePanel = useCallback(
+		(opts?: { popHistory?: boolean; consumeHistoryGuard?: boolean }) => {
+			setPanelOpen(false);
+			setActiveIndex(-1);
+			const hadGuard = historyGuardPushedRef.current;
+			if (!hadGuard) return false;
+			historyGuardPushedRef.current = false;
+			if (opts?.consumeHistoryGuard) {
+				// 由后续 navigate({ replace: true }) 覆盖这条临时历史记录，避免回退时多按一次返回
+				return true;
+			}
+			if (opts?.popHistory !== false && typeof window !== "undefined") {
+				window.history.back();
+			}
+			return true;
+		},
+		[],
+	);
+
+	// 移动端手势返回 / 浏览器返回键：先收起搜索预测面板，不直接离开当前页面
+	useEffect(() => {
+		if (!panelOpen || typeof window === "undefined") return;
+		const handlePopState = () => {
+			historyGuardPushedRef.current = false;
+			setPanelOpen(false);
+			setActiveIndex(-1);
+			inputRef.current?.blur();
+		};
+		window.addEventListener("popstate", handlePopState);
+		return () => window.removeEventListener("popstate", handlePopState);
+	}, [panelOpen]);
 
 	const handleSearch = useCallback(
 		(searchValue: string, opts?: { forceNavigate?: boolean }) => {
@@ -213,7 +258,6 @@ export default function SearchInput({
 			if (trimmed) {
 				pushRecentSearch(trimmed);
 			}
-			closePanel();
 			inputRef.current?.blur();
 
 			const isSame =
@@ -222,7 +266,12 @@ export default function SearchInput({
 				startDate === currentStartDate &&
 				endDate === currentEndDate;
 
-			if (isSame) return;
+			if (isSame) {
+				closePanel();
+				return;
+			}
+
+			closePanel({ consumeHistoryGuard: true });
 
 			navigate({
 				to: "/games",
@@ -256,11 +305,12 @@ export default function SearchInput({
 			if (trimmed) {
 				pushRecentSearch(trimmed);
 			}
-			closePanel();
+			const hadGuard = closePanel({ consumeHistoryGuard: true });
 			inputRef.current?.blur();
 			navigate({
 				to: "/chat",
 				search: trimmed ? { q: trimmed, new: "1" } : { new: "1" },
+				replace: hadGuard,
 			});
 		},
 		[navigate, pushRecentSearch, closePanel],
@@ -396,22 +446,37 @@ export default function SearchInput({
 					setInputValue(item.keyword);
 					handleSearch(item.keyword, { forceNavigate: true });
 					return;
-				case "game":
+				case "game": {
 					pushRecentSearch(item.title);
-					closePanel();
+					const hadGuard = closePanel({ consumeHistoryGuard: true });
 					inputRef.current?.blur();
-					navigate({ to: "/$id", params: { id: item.id } });
+					navigate({
+						to: "/:id",
+						params: { id: item.id },
+						replace: hadGuard,
+					});
 					return;
-				case "tag":
-					closePanel();
+				}
+				case "tag": {
+					const hadGuard = closePanel({ consumeHistoryGuard: true });
 					inputRef.current?.blur();
-					navigate({ to: "/tags/$id", params: { id: item.id } });
+					navigate({
+						to: "/tags/:tagId",
+						params: { tagId: item.id },
+						replace: hadGuard,
+					});
 					return;
-				case "producer":
-					closePanel();
+				}
+				case "producer": {
+					const hadGuard = closePanel({ consumeHistoryGuard: true });
 					inputRef.current?.blur();
-					navigate({ to: "/producer/$id", params: { id: item.id } });
+					navigate({
+						to: "/producer/:pid",
+						params: { pid: item.id },
+						replace: hadGuard,
+					});
 					return;
+				}
 				case "ai-search":
 					handleAiSearch(item.keyword);
 					return;
@@ -424,7 +489,7 @@ export default function SearchInput({
 		const value = e.target.value;
 		setInputValue(value);
 		if (!panelOpen) {
-			setPanelOpen(true);
+			openPanel();
 		}
 
 		if (!liveSearch) return;
@@ -444,7 +509,7 @@ export default function SearchInput({
 		if (e.key === "ArrowDown") {
 			e.preventDefault();
 			if (!panelOpen) {
-				setPanelOpen(true);
+				openPanel();
 				return;
 			}
 			if (selectableItems.length > 0) {
@@ -457,7 +522,7 @@ export default function SearchInput({
 		if (e.key === "ArrowUp") {
 			e.preventDefault();
 			if (!panelOpen) {
-				setPanelOpen(true);
+				openPanel();
 				return;
 			}
 			if (selectableItems.length > 0) {
@@ -555,13 +620,13 @@ export default function SearchInput({
 			) {
 				e.preventDefault();
 				inputRef.current?.focus();
-				setPanelOpen(true);
+				openPanel();
 			}
 		};
 
 		document.addEventListener("keydown", handleGlobalKeyDown);
 		return () => document.removeEventListener("keydown", handleGlobalKeyDown);
-	}, []);
+	}, [openPanel]);
 
 	// 清理定时器与进行中的请求
 	useEffect(() => {
@@ -642,7 +707,7 @@ export default function SearchInput({
 								value={inputValue}
 								onFocus={() => {
 									setDateOpen(false);
-									setPanelOpen(true);
+									openPanel();
 								}}
 								onCompositionStart={() => {
 									isComposingRef.current = true;

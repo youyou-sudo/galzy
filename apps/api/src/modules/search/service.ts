@@ -542,20 +542,7 @@ export const Search = {
     }
   },
   async suggest(params: SearchModel.suggest) {
-    return querySearchSuggestions(params, {
-      fetchHotGames: async (limit, r18) => {
-        const res = await Search.searchGames({
-          q: '',
-          page: 1,
-          hitsPerPage: limit,
-          sortBy: 'hot',
-          order: 'desc',
-          r18,
-          includeFacets: false,
-        })
-        return (res.hits ?? []) as Array<Record<string, unknown>>
-      },
-    })
+    return querySearchSuggestions(params)
   },
   async getStats() {
     const indexdata = await MeiliClient.getStats()

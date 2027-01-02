@@ -119,6 +119,83 @@ describe("SearchInput 搜索关键词预测与 AI 搜索跳转", () => {
 		expect(navigateMock).toHaveBeenCalledWith({
 			to: "/chat",
 			search: { q: "千恋", new: "1" },
+			replace: true,
 		});
+	});
+
+	it("点击预测的游戏/标签/社团条目会正确填充路由参数跳转", async () => {
+		fetchMock.mockResolvedValue({
+			ok: true,
+			json: async () => ({
+				q: "千恋",
+				hotKeywords: [],
+				games: [{ id: "v19073", title: "千恋万花", subtitle: "千恋＊万花" }],
+				tags: [{ id: "g1", name: "纯爱" }],
+				producers: [{ id: "p98", name: "ゆずソフト" }],
+			}),
+		});
+
+		render(<SearchInput />);
+		const input = screen.getByRole("combobox");
+		fireEvent.focus(input);
+		fireEvent.change(input, { target: { value: "千恋" } });
+
+		const gameBtn = await screen.findByText("万花");
+		fireEvent.click(gameBtn.closest("button")!);
+		expect(navigateMock).toHaveBeenLastCalledWith({
+			to: "/:id",
+			params: { id: "v19073" },
+			replace: true,
+		});
+
+		// 重新打开并点击标签
+		fireEvent.focus(input);
+		const tagBtn = await screen.findByText("纯爱");
+		fireEvent.click(tagBtn.closest("button")!);
+		expect(navigateMock).toHaveBeenLastCalledWith({
+			to: "/tags/:tagId",
+			params: { tagId: "g1" },
+			replace: true,
+		});
+
+		// 重新打开并点击社团
+		fireEvent.focus(input);
+		const producerBtn = await screen.findByText("ゆずソフト");
+		fireEvent.click(producerBtn.closest("button")!);
+		expect(navigateMock).toHaveBeenLastCalledWith({
+			to: "/producer/:pid",
+			params: { pid: "p98" },
+			replace: true,
+		});
+	});
+
+	it("触发浏览器/移动端返回（popstate）时关闭已打开的搜索预测面板", async () => {
+		fetchMock.mockResolvedValue({
+			ok: true,
+			json: async () => ({
+				q: "",
+				hotKeywords: ["千恋万花"],
+				games: [],
+				tags: [],
+				producers: [],
+			}),
+		});
+
+		const pushSpy = vi.spyOn(window.history, "pushState");
+		render(<SearchInput />);
+		const input = screen.getByRole("combobox");
+		fireEvent.focus(input);
+
+		expect(screen.getByTestId("search-suggest-panel")).toBeTruthy();
+		expect(pushSpy).toHaveBeenCalled();
+
+		// 模拟移动端手势返回 / 浏览器返回键触发 popstate
+		fireEvent(window, new PopStateEvent("popstate"));
+
+		await waitFor(() => {
+			expect(screen.queryByTestId("search-suggest-panel")).toBeNull();
+			expect(screen.queryByTestId("search-backdrop")).toBeNull();
+		});
+		pushSpy.mockRestore();
 	});
 });

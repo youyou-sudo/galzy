@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import { PublicUserPage } from "@web/pages/user/$userId";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -160,5 +166,81 @@ describe("/user/$userId 公开浏览页", () => {
 		expect(screen.getByRole("button", { name: "分享" })).toBeTruthy();
 		expect(screen.queryByText("重命名")).toBeNull();
 		expect(screen.queryByText("删除")).toBeNull();
+	});
+
+	it("兼容 Eden Treaty 返回的 Date 类型 createdAt，并支持收藏夹切换写入历史与 popstate 返回", async () => {
+		window.history.replaceState(
+			null,
+			"",
+			"/user/u2?tab=favorites&favType=games",
+		);
+		const pushSpy = vi.spyOn(window.history, "pushState");
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+
+		render(
+			<QueryClientProvider client={client}>
+				<PublicUserPage
+					profile={{
+						id: "u2",
+						name: "绫波",
+						image: null,
+						createdAt: new Date(
+							"2026-01-01T00:00:00.000Z",
+						) as unknown as string,
+						stats: {
+							likesCount: 0,
+							topicFavoritesCount: 0,
+							gameFavoritesCount: 1,
+						},
+					}}
+					gameFolders={{
+						folders: [
+							{
+								id: 7,
+								name: "年度必玩",
+								isDefault: false,
+								count: 1,
+								coverUrl: null,
+								createdAt: null,
+							},
+						],
+						totalGames: 1,
+					}}
+					search={{
+						tab: "favorites",
+						favType: "games",
+						folderId: undefined,
+						page: 1,
+					}}
+				/>
+			</QueryClientProvider>,
+		);
+
+		// Date 类型 createdAt 正常格式化展示
+		expect(screen.getByText("加入于 2026-01-01")).toBeTruthy();
+
+		// 点击进入收藏夹 → pushState 写入历史记录
+		const folderBtn = await screen.findByText("年度必玩");
+		fireEvent.click(folderBtn.closest("button")!);
+
+		await waitFor(() => {
+			expect(window.location.search).toContain("folderId=7");
+			expect(pushSpy).toHaveBeenCalled();
+		});
+
+		// 模拟浏览器后退（URL 回到无 folderId 并触发 popstate）
+		window.history.replaceState(
+			null,
+			"",
+			"/user/u2?tab=favorites&favType=games",
+		);
+		fireEvent(window, new PopStateEvent("popstate"));
+
+		await waitFor(() => {
+			expect(screen.queryByRole("button", { name: "分享" })).toBeNull();
+		});
+		pushSpy.mockRestore();
 	});
 });

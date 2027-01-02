@@ -5,6 +5,16 @@ import { defineBff, defineBffNoInput } from "@web/lib/bff/define";
 import { cookiePass } from "@web/lib/cookie-pass";
 import * as z from "zod/mini";
 
+/** Eden Treaty 会把响应里的 ISO 日期字符串反序列化成 Date，这里统一转回 ISO 字符串避免 SSR/客户端类型漂移。 */
+function toIsoString(value: unknown): string | null {
+	if (!value) return null;
+	if (value instanceof Date) {
+		return Number.isNaN(value.getTime()) ? null : value.toISOString();
+	}
+	if (typeof value === "string") return value;
+	return null;
+}
+
 export const getUserPreferences = defineBffNoInput(async () => {
 	const { data: res, error } = await api.users.me.preferences.get({
 		...cookiePass(),
@@ -36,7 +46,11 @@ export const getPublicUserProfile = defineBff(
 			.users({ userId: data.userId })
 			.profile.get();
 		elysiaErrorF(error);
-		return res;
+		if (!res) return res;
+		return {
+			...res,
+			createdAt: toIsoString((res as { createdAt?: unknown }).createdAt),
+		};
 	},
 );
 
@@ -89,7 +103,14 @@ export const getPublicUserGameFolders = defineBff(
 			.users({ userId: data.userId })
 			.favorites["game-folders"].get();
 		elysiaErrorF(error);
-		return res;
+		if (!res) return res;
+		return {
+			...res,
+			folders: (res.folders ?? []).map((folder) => ({
+				...folder,
+				createdAt: toIsoString((folder as { createdAt?: unknown }).createdAt),
+			})),
+		};
 	},
 );
 
@@ -111,6 +132,15 @@ export const getPublicUserGameFavorites = defineBff(
 				},
 			});
 		elysiaErrorF(error);
-		return res;
+		if (!res) return res;
+		return {
+			...res,
+			games: (res.games ?? []).map((game) => ({
+				...game,
+				favoritedAt: toIsoString(
+					(game as { favoritedAt?: unknown }).favoritedAt,
+				),
+			})),
+		};
 	},
 );

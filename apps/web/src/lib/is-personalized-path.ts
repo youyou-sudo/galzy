@@ -7,9 +7,10 @@
  * 只在登录态相关的页面（后台、用户中心、登录注册、创建/编辑页）取会话，
  * 其余页面把登录态交给客户端查询。
  */
-const PERSONALIZED_PREFIXES = ["/admin", "/user", "/auth"] as const;
+const PERSONALIZED_PREFIXES = ["/admin", "/auth"] as const;
 
 const PERSONALIZED_PATTERNS: readonly RegExp[] = [
+	/^\/user\/?$/,
 	/^\/chat\/?$/,
 	/^\/topics\/create\/?$/,
 	/^\/topics\/[^/]+\/edit\/?$/,
