@@ -545,10 +545,14 @@ export const CronService = {
             },
           })
       })
+      const blockedSet = new Set(blocked.map((b) => b.displayId.toLowerCase()))
+      const addedRows = diff.addedRows.filter(
+        (r) => !blockedSet.has(r.displayId.toLowerCase()),
+      )
       console.log('cloudreveSyncScript 运行成功喵', stats)
       // 注：后续的 VNDB 增量同步已迁移到队列（cloudreve handler 成功后显式入队
       // vndb-delta），此处不再直接触发；读缓存已全部删除，无需再做缓存失效。
-      return { ok: true, ...stats }
+      return { ok: true, ...stats, addedRows }
     } catch (e) {
       console.error('cloudreveSyncScript 运行失败喵', e)
       return {

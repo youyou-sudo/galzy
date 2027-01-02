@@ -69,6 +69,24 @@ type ManualSyncResult = NonNullable<
 	Awaited<ReturnType<typeof manualCloudreveSync>>
 >;
 
+/** 手动抓取成功结果 */
+type ManualSyncSuccessResult = Extract<
+	ManualSyncResult,
+	{ requested: unknown }
+>;
+
+/** Cloudreve 新增游戏条目 */
+type AddedGameRow = {
+	displayId: string;
+	paths: string[];
+};
+
+/** 手动抓取批次参数 */
+type ManualSyncBatch = {
+	category: "vndb" | "kungal";
+	ids: string;
+};
+
 type SyncDisplayStatus = "idle" | "queued" | "running" | "completed" | "failed";
 
 // ─── 文案 / 样式映射 ──────────────────────────────────────────
@@ -118,10 +136,118 @@ const IDLE_POLL_MS = 15000;
 /** 触发同步后的加速轮询窗口：覆盖「入队 → worker 拉起」的空档 */
 const BOOST_POLL_WINDOW_MS = 60_000;
 
+const MANUAL_SYNC_BATCH_SIZE = 50;
+
 function describeError(error: unknown): string {
 	if (error instanceof Error) return error.message;
 	if (typeof error === "string") return error;
 	return "未知错误";
+}
+
+/** 从新增游戏列表中自动识别并分组 VNDB / Kungal ID */
+function parseAddedRowTargets(rows: AddedGameRow[]): {
+	vndbIds: string[];
+	kungalIds: string[];
+} {
+	const vndbSet = new Set<string>();
+	const kungalSet = new Set<string>();
+	const vndbIds: string[] = [];
+	const kungalIds: string[] = [];
+
+	for (const row of rows) {
+		let matchedVndb: string | null = null;
+		for (const path of row.paths) {
+			const match = path.match(/\[vndb-v(\d+)\]/i);
+			if (match) {
+				matchedVndb = `v${match[1]}`;
+				break;
+			}
+		}
+		if (!matchedVndb) {
+			const match = row.displayId.match(/^v(\d+)$/i);
+			if (match) matchedVndb = `v${match[1]}`;
+		}
+		if (matchedVndb) {
+			const key = matchedVndb.toLowerCase();
+			if (!vndbSet.has(key)) {
+				vndbSet.add(key);
+				vndbIds.push(matchedVndb);
+			}
+			continue;
+		}
+
+		let matchedKungal: string | null = null;
+		for (const path of row.paths) {
+			const match = path.match(/\[kungal-([^\]\s/]+)\]/i);
+			if (match) {
+				matchedKungal = match[1];
+				break;
+			}
+		}
+		if (!matchedKungal) {
+			const match = row.displayId.match(/^kg(.+)$/i);
+			if (match) matchedKungal = match[1];
+		}
+		if (matchedKungal) {
+			const key = matchedKungal.toLowerCase();
+			if (!kungalSet.has(key)) {
+				kungalSet.add(key);
+				kungalIds.push(matchedKungal);
+			}
+		}
+	}
+
+	return { vndbIds, kungalIds };
+}
+
+function buildManualSyncBatches(targets: {
+	vndbIds: string[];
+	kungalIds: string[];
+}): ManualSyncBatch[] {
+	const batches: ManualSyncBatch[] = [];
+	const pushChunks = (category: "vndb" | "kungal", ids: string[]) => {
+		for (let i = 0; i < ids.length; i += MANUAL_SYNC_BATCH_SIZE) {
+			batches.push({
+				category,
+				ids: ids.slice(i, i + MANUAL_SYNC_BATCH_SIZE).join(", "),
+			});
+		}
+	};
+	pushChunks("vndb", targets.vndbIds);
+	pushChunks("kungal", targets.kungalIds);
+	return batches;
+}
+
+function mergeManualSyncResults(
+	results: ManualSyncSuccessResult[],
+): ManualSyncSuccessResult {
+	const [first, ...rest] = results;
+	if (rest.length === 0) return first;
+	return rest.reduce<ManualSyncSuccessResult>(
+		(acc, cur) => ({
+			...acc,
+			requested: [...acc.requested, ...cur.requested],
+			notFound: [...acc.notFound, ...cur.notFound],
+			invalid: [...acc.invalid, ...cur.invalid],
+			foldersFound: acc.foldersFound + cur.foldersFound,
+			added: acc.added + cur.added,
+			updated: acc.updated + cur.updated,
+			unchanged: acc.unchanged + cur.unchanged,
+			renamed: acc.renamed + cur.renamed,
+			wrote: acc.wrote + cur.wrote,
+			blocked: acc.blocked + cur.blocked,
+			blockedRows: [...acc.blockedRows, ...cur.blockedRows],
+			addedRows: [...acc.addedRows, ...cur.addedRows],
+			updatedRows: [...acc.updatedRows, ...cur.updatedRows],
+			renamedRows: [...acc.renamedRows, ...cur.renamedRows],
+			vndbSynced: acc.vndbSynced + cur.vndbSynced,
+			kungalSynced: acc.kungalSynced + cur.kungalSynced,
+			metadataErrors: [...acc.metadataErrors, ...cur.metadataErrors],
+			meiliDocs: acc.meiliDocs + cur.meiliDocs,
+			tookMs: acc.tookMs + cur.tookMs,
+		}),
+		first,
+	);
 }
 
 /** 触发同步后的乐观进度：立刻把进度卡切到「运行中」，不等下一次轮询。 */
@@ -245,6 +371,7 @@ export default function RouteComponent() {
 	const [queued, setQueued] = useState<{ type: SyncType } | null>(null);
 	const [cloudreveReport, setCloudreveReport] =
 		useState<CloudreveCheckResult | null>(null);
+	const [syncedAddedRows, setSyncedAddedRows] = useState<AddedGameRow[]>([]);
 
 	// ── 同步进度（运行中 2s / 空闲 15s） ──────────────────────
 	const {
@@ -318,7 +445,7 @@ export default function RouteComponent() {
 	});
 
 	const cloudreveSync = useAdminMutation<
-		{ ok?: boolean; message?: string } | null,
+		Awaited<ReturnType<typeof triggerCloudreveSync>>,
 		void
 	>({
 		mutationFn: async () => {
@@ -345,8 +472,13 @@ export default function RouteComponent() {
 				? data.message
 				: "Cloudreve 同步完成",
 		errorMessage: (error) => describeError(error),
-		onSuccess: () => {
+		onSuccess: (data) => {
 			setCloudreveReport(null);
+			const added =
+				data && "addedRows" in data && Array.isArray(data.addedRows)
+					? data.addedRows
+					: [];
+			setSyncedAddedRows(added);
 			// 同步完成后自动巡检一次，展示修复结果
 			cloudreveCheck.mutate();
 		},
@@ -363,18 +495,27 @@ export default function RouteComponent() {
 
 	const manualSync = useAdminMutation<
 		ManualSyncResult | null | undefined,
-		void
+		ManualSyncBatch[] | undefined
 	>({
-		mutationFn: async () => {
-			const data = await manualCloudreveSync({
-				data: { category: manualCategory, ids: manualIds },
-			});
-			if (data && data.ok === false) {
-				throw new Error(
-					"message" in data && data.message ? data.message : "抓取失败",
-				);
+		mutationFn: async (batches) => {
+			const queue: ManualSyncBatch[] =
+				batches && batches.length > 0
+					? batches
+					: [{ category: manualCategory, ids: manualIds }];
+			const successes: ManualSyncSuccessResult[] = [];
+			for (const batch of queue) {
+				const data = await manualCloudreveSync({ data: batch });
+				if (data && data.ok === false) {
+					throw new Error(
+						"message" in data && data.message ? data.message : "抓取失败",
+					);
+				}
+				if (data && "requested" in data) {
+					successes.push(data);
+				}
 			}
-			return data;
+			if (successes.length === 0) return null;
+			return mergeManualSyncResults(successes);
 		},
 		affects: [adminKeys.vndbSyncCloudreve()],
 		successMessage: (data) => {
@@ -391,8 +532,34 @@ export default function RouteComponent() {
 			return `抓取完成，已入库并写入索引（${data.meiliDocs} 条）`;
 		},
 		errorMessage: (error) => `手动抓取失败：${describeError(error)}`,
-		onSuccess: (data) => setManualResult(data ?? null),
+		onSuccess: (data, batches) => {
+			setManualResult(data ?? null);
+			if (batches && batches.length > 0) {
+				setSyncedAddedRows([]);
+				if (cloudreveReport && cloudreveReport.addedRows.length > 0) {
+					cloudreveCheck.mutate();
+				}
+			}
+		},
 	});
+
+	const handleSyncAddedGames = (rows: AddedGameRow[]) => {
+		const targets = parseAddedRowTargets(rows);
+		const batches = buildManualSyncBatches(targets);
+		if (batches.length === 0) {
+			toast.error("未识别到可同步的 VNDB 或 Kungal ID");
+			return;
+		}
+		// 自动识别并填入下方「手动抓取指定条目」表单，随后直接复用其抓取与索引逻辑
+		if (targets.vndbIds.length > 0) {
+			setManualCategory("vndb");
+			setManualIds(targets.vndbIds.join(", "));
+		} else {
+			setManualCategory("kungal");
+			setManualIds(targets.kungalIds.join(", "));
+		}
+		manualSync.mutate(batches);
+	};
 
 	// ── 派生状态 ───────────────────────────────────────────────
 	const progressStatus = progress?.status ?? "idle";
@@ -713,7 +880,10 @@ export default function RouteComponent() {
 							<Button
 								size="sm"
 								variant="outline"
-								onClick={() => cloudreveCheck.mutate()}
+								onClick={() => {
+									setSyncedAddedRows([]);
+									cloudreveCheck.mutate();
+								}}
 								disabled={cloudreveCheck.isPending || cloudreveSync.isPending}
 							>
 								{cloudreveCheck.isPending ? (
@@ -766,6 +936,24 @@ export default function RouteComponent() {
 						/>
 					)}
 
+					{cloudreveReport ? (
+						<CloudreveReport
+							report={cloudreveReport}
+							syncedAddedRows={syncedAddedRows}
+							onSyncAddedGames={handleSyncAddedGames}
+							isSyncingGames={manualSync.isPending}
+						/>
+					) : syncedAddedRows.length > 0 ? (
+						<div className="flex flex-col gap-3 pt-4 border-t border-border/60">
+							<AddedGamesSection
+								title="本次同步新增游戏"
+								rows={syncedAddedRows}
+								onSyncGames={handleSyncAddedGames}
+								isSyncing={manualSync.isPending}
+							/>
+						</div>
+					) : null}
+
 					{/* ── 手动抓取指定条目 ─────────────────────────── */}
 					<div className="flex flex-col gap-3 pt-4 border-t border-border/60">
 						<div className="flex flex-col gap-1">
@@ -804,7 +992,7 @@ export default function RouteComponent() {
 							/>
 							<Button
 								size="sm"
-								onClick={() => manualSync.mutate()}
+								onClick={() => manualSync.mutate(undefined)}
 								disabled={manualSync.isPending || manualIds.trim() === ""}
 							>
 								{manualSync.isPending ? (
@@ -817,8 +1005,6 @@ export default function RouteComponent() {
 						</div>
 						{manualResult && <ManualSyncReport result={manualResult} />}
 					</div>
-
-					{cloudreveReport && <CloudreveReport report={cloudreveReport} />}
 				</CardContent>
 			</Card>
 		</div>
@@ -905,9 +1091,76 @@ function ManualSyncReport({ result }: { result: ManualSyncResult }) {
 	);
 }
 
+// ── 新增游戏列表 + 一键同步 ───────────────────────────
+
+function AddedGamesSection({
+	title,
+	rows,
+	onSyncGames,
+	isSyncing,
+}: {
+	title: string;
+	rows: AddedGameRow[];
+	onSyncGames: (rows: AddedGameRow[]) => void;
+	isSyncing: boolean;
+}) {
+	const { vndbIds, kungalIds } = parseAddedRowTargets(rows);
+	const totalRecognized = vndbIds.length + kungalIds.length;
+	const summaryParts: string[] = [];
+	if (vndbIds.length > 0) summaryParts.push(`VNDB ${vndbIds.length} 个`);
+	if (kungalIds.length > 0) summaryParts.push(`Kungal ${kungalIds.length} 个`);
+
+	return (
+		<div className="flex flex-col gap-2">
+			<p className="text-sm font-medium">{title}</p>
+			<div className="flex overflow-y-auto flex-col gap-1 p-3 max-h-40 font-mono text-xs bg-muted/40 rounded-xl ring-1 ring-border/60">
+				{rows.map((row) => (
+					<div key={row.displayId}>
+						<span className="text-primary">{row.displayId}</span>{" "}
+						{row.paths.join(" / ")}
+					</div>
+				))}
+			</div>
+			<div className="flex flex-wrap gap-2 justify-between items-center">
+				<p className="text-xs text-muted-foreground">
+					{totalRecognized > 0
+						? `已自动识别 ${summaryParts.join(" · ")}，点击将自动填入下方并复用手动抓取与索引逻辑`
+						: "未识别到可自动抓取的 VNDB / Kungal ID"}
+				</p>
+				<Button
+					size="sm"
+					onClick={() => onSyncGames(rows)}
+					disabled={isSyncing || totalRecognized === 0}
+				>
+					{isSyncing ? (
+						<Loader2Icon className="size-4 animate-spin" />
+					) : (
+						<PlayIcon className="size-4" />
+					)}
+					{isSyncing ? "同步游戏中…" : "同步游戏"}
+				</Button>
+			</div>
+		</div>
+	);
+}
+
 // ── Cloudreve 文件缺失巡检结果 ────────────────────────
 
-function CloudreveReport({ report }: { report: CloudreveCheckResult }) {
+function CloudreveReport({
+	report,
+	syncedAddedRows,
+	onSyncAddedGames,
+	isSyncingGames,
+}: {
+	report: CloudreveCheckResult;
+	syncedAddedRows: AddedGameRow[];
+	onSyncAddedGames: (rows: AddedGameRow[]) => void;
+	isSyncingGames: boolean;
+}) {
+	const displayedAddedRows =
+		report.addedRows.length > 0 ? report.addedRows : syncedAddedRows;
+	const addedSectionTitle =
+		report.addedRows.length > 0 ? "Cloudreve 新增文件夹" : "本次同步新增游戏";
 	const hasIssue =
 		report.added > 0 ||
 		report.updated > 0 ||
@@ -984,18 +1237,13 @@ function CloudreveReport({ report }: { report: CloudreveCheckResult }) {
 				</div>
 			)}
 
-			{report.addedRows.length > 0 && (
-				<div className="flex flex-col gap-1">
-					<p className="text-sm font-medium">Cloudreve 新增文件夹</p>
-					<div className="flex overflow-y-auto flex-col gap-1 p-3 max-h-40 font-mono text-xs bg-muted/40 rounded-xl ring-1 ring-border/60">
-						{report.addedRows.map((row) => (
-							<div key={row.displayId}>
-								<span className="text-primary">{row.displayId}</span>{" "}
-								{row.paths.join(" / ")}
-							</div>
-						))}
-					</div>
-				</div>
+			{displayedAddedRows.length > 0 && (
+				<AddedGamesSection
+					title={addedSectionTitle}
+					rows={displayedAddedRows}
+					onSyncGames={onSyncAddedGames}
+					isSyncing={isSyncingGames}
+				/>
 			)}
 
 			{(report.blockedRows?.length ?? 0) > 0 && (
